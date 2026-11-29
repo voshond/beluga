@@ -1,5 +1,6 @@
 import { globalShellDir, globalShellId, globalShellNumber, isGlobalShell, isOwnShell, isSshShell, sshHostOf, sshShellId, terminalLabel } from '@beluga/shared/terminal-keys.js';
 import { useApi, useApp, useBeluga, useUi } from './beluga.js';
+import { askStart, forgetStart } from './term-start.js';
 
 /** Picked after the last shell is closed: show "no shells" instead of starting a new one. */
 const NONE = 'shell:none';
@@ -50,6 +51,8 @@ export function useGlobalShells(): GlobalShells {
       // Numbered after the open ones; it starts once it's shown.
       const k = globalShellId(Math.max(0, ...numbered.map(globalShellNumber)) + 1);
       seen.delete(k);
+      // You asked for it: no Start Shell button first.
+      askStart(k);
       ui.patch({ termKey: k });
     },
     openSsh: (host) => {
@@ -63,6 +66,7 @@ export function useGlobalShells(): GlobalShells {
       const rest = shown.filter((x) => x !== k);
       if (k === key) ui.patch({ termKey: rest[Math.min(at, rest.length - 1)] ?? NONE });
       seen.add(k);
+      forgetStart(k);
       void api.terminals.close(k);
     },
     start: (k, size) => void (isSshShell(k) ? api.terminals.ssh(sshHostOf(k), size) : api.terminals.global(k, dir, size)),
