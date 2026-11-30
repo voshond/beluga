@@ -15,6 +15,7 @@ import { agentLabel, agentName } from '../shared/agent-label.js';
 import { laterUntil } from './triage/facts.js';
 import { followUpNews } from './initiatives/watch-notices.js';
 import { isWatchChat } from './initiatives/watches.js';
+import { promptFrom } from './prompts/model.js';
 
 /** The groups you can switch on or off in Settings → Notifications. */
 export type NoticeKind = 'done' | 'needsYou' | 'problems' | 'people' | 'pr' | 'mentions' | 'background';
@@ -411,6 +412,13 @@ function toolboxNews(prev: DomainState, next: DomainState): NoticeEvent[] {
   });
 }
 
+/** A prompt a running tool or an agent just opened (BLG-153): it waits for your answer. */
+function promptNews(prev: DomainState, next: DomainState): NoticeEvent[] {
+  if (prev.prompts === next.prompts) return [];
+  const seen = new Set(prev.prompts.map((p) => p.id));
+  return next.prompts.filter((p) => !seen.has(p.id)).map((p): NoticeEvent => ({ kind: 'needsYou', tag: 'question', title: p.title, body: promptFrom(p.origin), need: `prompt:${p.id}`, key: `prompt:${p.id}` }));
+}
+
 /** A shared skill your agent just proposed (BLG-98): noted in the bell, so it stays in your history once answered. */
 function skillNews(prev: DomainState, next: DomainState): NoticeEvent[] {
   if (prev.skillProposals === next.skillProposals) return [];
@@ -454,7 +462,7 @@ function dialogueNews(prev: DomainState, next: DomainState): NoticeEvent[] {
  * stopped, needs an answer or approval, a merge conflict, someone joined or invited you.
  */
 export function detectNotices(prev: DomainState, next: DomainState, now = Date.now()): NoticeEvent[] {
-  const out = [...finishedRuns(prev, next), ...finishedSetups(prev, next), ...messagesForYou(prev, next), ...taskMentions(prev, next, now), ...networkMessages(prev, next, now), ...planNews(prev, next), ...dialogueNews(prev, next), ...toolboxNews(prev, next), ...skillNews(prev, next), ...memoryNews(prev, next), ...followUpNews(prev, next)];
+  const out = [...finishedRuns(prev, next), ...finishedSetups(prev, next), ...messagesForYou(prev, next), ...taskMentions(prev, next, now), ...networkMessages(prev, next, now), ...planNews(prev, next), ...dialogueNews(prev, next), ...toolboxNews(prev, next), ...promptNews(prev, next), ...skillNews(prev, next), ...memoryNews(prev, next), ...followUpNews(prev, next)];
   if (prev.approvals !== next.approvals) {
     const seen = new Set(prev.approvals.map((a) => a.id));
     // Someone else's request waits for you either way; on Do Not Disturb it just doesn't make a sound.

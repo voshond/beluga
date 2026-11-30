@@ -42,8 +42,52 @@ rsync -a {{src}} {{dst}}
 Each param has a **kind**:
 - `host` — a dropdown of your `~/.ssh/config` hosts.
 - `text` — free text input.
+- `select` — a dropdown of fixed options, such as `claude, codex`. Set the options in the tool's editor, separated by commas.
 
 Values are POSIX-shell-quoted on substitution, so they are safe to pass to `sh -c`.
+
+A click on a tool with params opens a picker on its row, with one control for each `{{param}}` in the command. Run stays off until each param has a value. The daemon also refuses a run with a missing value, or with a `select` value that is not one of the options. Before BLG-153 only `host` params were asked, so a `text` param reached the command as the literal `{{name}}`.
+
+## Prompts: asking you during a run
+
+A tool can ask you for something in the middle of a run: a login code to paste, a choice, a yes or no. It prints a marker line, and Beluga opens a dialog on the screen you are at. That is every Mac or thin-client window, and the phone's Needs You. Nothing opens on the server machine. The first answer closes the dialog everywhere, and Beluga types the answer into the run's terminal.
+
+```
+::beluga prompt {"title":"Pick an environment","input":"select","options":["staging","prod"]}
+```
+
+| Field | What it is |
+|-------|------------|
+| `title` | The dialog's title (required) |
+| `content` | Markdown under the title |
+| `input` | `none` (OK only), `text`, `secret` (a masked field), `select` (needs `options`) or `confirm` (Yes or No). Default: `none` |
+| `options` | For `select`: strings, or `{"label", "description"}` objects |
+| `placeholder` | For `text` and `secret`: a hint in the empty field |
+| `when` | Wait until this text shows in the output, then open the dialog |
+
+What goes to the terminal:
+
+| Answer | Typed into the run |
+|--------|--------------------|
+| A text, secret or option | The value, then Return |
+| OK | Return |
+| Yes or No | `y` or `n`, then Return |
+| Cancel or Escape | Ctrl-C |
+
+The dialog lists the http(s) links the run printed, and they stay up to date while it is open. It also shows the run's last lines, for something like a device code. When the run ends, its open prompts close.
+
+A marker is a line of output, so it works through `ssh -t` and `docker exec`. A program that can't print the marker (such as `claude auth login`) gets `when`: the tool prints the marker first, and Beluga opens the dialog when that text shows. The text must be on one line of output.
+
+```sh
+printf '%s\n' '::beluga prompt {"when":"Paste code here","title":"Sign in to Claude","content":"Open the link, sign in, then paste the code.","input":"secret"}'
+ssh -t {{host}} docker exec -it ai-gateway node dist/login.js {{provider}}
+```
+
+Beluga never keeps a secret's value in its state, logs or notices. The program decides whether the terminal shows what it gets: a password prompt hides it, other programs echo it.
+
+A broken marker (bad JSON, a `select` with no options) opens a dialog that says what is wrong.
+
+Agents open the same dialog with `prompt_user` (see Agents).
 
 ## Agents
 
@@ -54,6 +98,8 @@ Agents in your own runs get three tools in the `beluga_tools` MCP server:
 | `tool_list` | Lists all Toolbox tools for the current project |
 | `tool_run` | Runs a tool by name, with optional param values |
 | `tool_propose` | Proposes a new tool — shows as a "Keep / Discard" card. With `replaces` (a tool's id), it proposes a new version of that tool — an "Update / Discard" card |
+
+Your own runs also get `prompt_user` in the `beluga_prompt` server. It opens the prompt dialog with a `title`, Markdown `content` and one `input` (`none`, `text`, `secret`, `select` with `options`, or `confirm`). It waits for the answer and returns the value, `yes` or `no` for confirm, `ok` for none, or `cancelled`. Its fields follow AskUserQuestion: `title` is the header, `content` is the question, and each option has a `label` and a `description`.
 
 `tool_propose` creates a pending proposal in Needs You. You review it on the Mac or phone and choose Keep (saves the tool), Update (changes the existing tool's name, command and params in place; a team tool stays a team tool) or Discard.
 
@@ -95,3 +141,5 @@ The paused-by-default **Toolbox scout** recipe runs weekly and proposes new tool
 | `toolbox.sshHosts` | Mac |
 | `toolbox.dismissSuggestion` | Mac |
 | `toolbox.acceptProposal` | Mac |
+| `prompts.answer` | Mac + Phone |
+| `prompts.cancel` | Mac + Phone |

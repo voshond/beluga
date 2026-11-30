@@ -36,6 +36,7 @@ import { MessageBanner } from './network/MessageBanner.js';
 import { RequestSheet } from './gateway/RequestSheet.js';
 import { useRequestNative } from './gateway/request-native.js';
 import { SupportSheets } from './dialogs/SupportSheets.js';
+import { PromptDialog } from './dialogs/PromptDialog.js';
 import { useIdleAway, useTrayPresence } from './network/net-native.js';
 import { useUpdateActivity } from './lib/updates.js';
 import { useChunkCare } from './lib/lazy-view.js';
@@ -250,6 +251,8 @@ export function App() {
       <NetworkSheets />
       <RequestSheet />
       {welcome.open ? null : <SupportSheets />}
+      {/* A running tool or an agent asks you one thing (BLG-153); every window you have open shows it. */}
+      {welcome.open ? null : <PromptDialog />}
       {joining ? <JoinSheet invite={joining} onCancel={() => setJoining(undefined)} onJoin={() => void joinRoom(joining)} /> : null}
       {/* One per window, over whatever opened it (a chat, a sub-agent's activity, a graph). */}
       <Lightbox />

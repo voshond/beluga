@@ -5,12 +5,14 @@ import { z } from 'zod';
  * projects.json; team tools shared via beluga.json need approval before their first run.
  */
 
-export const TOOLBOX_PARAM_KINDS = ['host', 'text'] as const;
+export const TOOLBOX_PARAM_KINDS = ['host', 'text', 'select'] as const;
 export type ToolParamKind = (typeof TOOLBOX_PARAM_KINDS)[number];
 
 export interface ToolParam {
   readonly name: string;
   readonly kind: ToolParamKind;
+  /** A `select` param's fixed choices (BLG-153): the run takes only one of them. */
+  readonly options?: readonly string[];
 }
 
 export type ToolSource = 'personal' | 'team';
@@ -75,6 +77,28 @@ export function substituteParams(command: string, params: Readonly<Record<string
     return shellQuote(value);
   });
 }
+
+/**
+ * Why these values can't run the tool, or undefined when they can: every param in the command needs
+ * a value, and a `select` param one of its options. A missing value would reach the command as the
+ * literal `{{name}}`.
+ */
+export function paramProblem(command: string, params: readonly ToolParam[] | undefined, values: Readonly<Record<string, string>>): string | undefined {
+  const missing = extractParamNames(command).filter((name) => !values[name]);
+  if (missing.length) return `Give a value for ${missing.map((n) => `{{${n}}}`).join(', ')}.`;
+  const wrong = (params ?? []).find((p) => p.kind === 'select' && p.options?.length && !p.options.includes(values[p.name] ?? ''));
+  if (wrong) return `{{${wrong.name}}} must be one of: ${wrong.options!.join(', ')}.`;
+  return undefined;
+}
+
+/** Every param the command uses, in order: as the tool declares it, else free text. */
+export const toolParamsOf = (tool: Pick<Tool, 'command' | 'params'>): ToolParam[] => extractParamNames(tool.command).map((name) => tool.params?.find((p) => p.name === name) ?? { name, kind: 'text' });
+
+/** A param's value before you choose: the first host or option, empty text. */
+export const firstValueOf = (param: ToolParam, hosts: readonly string[]): string => (param.kind === 'host' ? (hosts[0] ?? '') : param.kind === 'select' ? (param.options?.[0] ?? '') : '');
+
+/** Choices typed as one line ("claude, codex" or "claude|codex"), each once. */
+export const optionsFrom = (text: string): string[] => [...new Set(text.split(/[,|\n]/).map((o) => o.trim()).filter(Boolean))].slice(0, 20);
 
 /** All distinct param names from {{…}} in a command string, in order of first appearance. */
 export function extractParamNames(command: string): string[] {
@@ -160,10 +184,13 @@ export function toolOutcome(code: number | null, report: ToolReport | undefined)
 
 // ---- Zod schemas (browser-safe: zod only)
 
-const ToolParamSchema = z.object({
-  name: z.string().min(1).max(40),
-  kind: z.enum(TOOLBOX_PARAM_KINDS),
-});
+export const ToolParamSchema = z
+  .object({
+    name: z.string().min(1).max(40),
+    kind: z.enum(TOOLBOX_PARAM_KINDS),
+    options: z.array(z.string().trim().min(1).max(100)).max(20).optional(),
+  })
+  .refine((p) => p.kind !== 'select' || (p.options?.length ?? 0) > 0, { message: 'A select param needs its options.' });
 
 export const ToolSchema = z.object({
   id: z.string().min(1).max(80),

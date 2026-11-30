@@ -118,6 +118,8 @@ export interface AgentHostDeps {
   readonly sentinel?: (channel: string, from: string) => { readonly tools: import('../agent/types.js').SentinelTools; readonly dashboard?: import('../agent/types.js').DashboardTools; readonly brief: string; readonly inRun: boolean } | undefined;
   /** Project Toolbox (your own runs): the agent's list/run/propose tools for the project in `channel` (BLG-75). */
   readonly toolbox?: (channel: string) => import('../agent/types.js').ToolboxTools | undefined;
+  /** Prompts (your own runs): ask you one thing in a dialog; `agent` is who asks ("Claude") (BLG-153). */
+  readonly prompts?: (channel: string, agent: string) => import('../agent/types.js').PromptTools | undefined;
   /** Your shared skills (your own runs): read them and propose new ones or fixes behind a card (BLG-98); `agent` is who proposes ("Claude"), `learn` marks each proposal on the run's card (BLG-102). */
   readonly skills?: (agent: string, learn?: Learn) => import('../agent/types.js').SkillTools | undefined;
   /** Beluga's memory for one of your own runs (core/memory, BLG-95): the user's, and the project's when the run is in one. `learn` marks each write on the run's card (BLG-102). */
@@ -1645,6 +1647,7 @@ export class AgentHost {
       // Sentinels (your own runs): a sentinel run's Claude step gets its brief, and the task tools (it makes tasks).
       const sentinel = from === this.selfId && !place?.syncMain ? this.deps.sentinel?.(body.channel, from) : undefined;
       const toolboxTools = from === this.selfId ? this.deps.toolbox?.(body.channel) : undefined;
+      const promptTools = from === this.selfId && !external ? this.deps.prompts?.(body.channel, (named ?? this.deps.agentRef?.(body.channel) ?? CLAUDE_AGENT).label) : undefined;
       // Your shared skills (BLG-98): runs you asked for, never a friend's, a guest's or an external agent's, nor syncing main.
       const skillTools = from === this.selfId && !external && !place?.syncMain ? this.deps.skills?.((named ?? this.deps.agentRef?.(body.channel) ?? CLAUDE_AGENT).label, learn) : undefined;
       const checking = Boolean(place?.askOnly && plans?.checker && !sentinel?.inRun);
@@ -1716,6 +1719,7 @@ export class AgentHost {
         ...this.writingOf(),
         ...(sentinel ? { sentinelTools: sentinel.tools, sentinelBrief: sentinel.brief, ...(sentinel.dashboard ? { dashboardTools: sentinel.dashboard } : {}) } : {}),
         ...(toolboxTools ? { toolboxTools } : {}),
+        ...(promptTools ? { promptTools } : {}),
         ...(skillTools ? { skillTools } : {}),
         // What MCP Apps here said for the model: your own runs only, wrapped as data (apps are third-party).
         prompt: withAppContext(this.promptOf(body, from, lane.sent), from === this.selfId ? (this.deps.appContext?.(body.channel) ?? []) : []),

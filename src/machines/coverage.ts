@@ -814,6 +814,8 @@ export const MACHINE: Record<Method, MachineSide> = {
   'toolbox.sshHosts': 'drive',
   'toolbox.dismissSuggestion': 'drive',
   'toolbox.acceptProposal': 'drive',
+  'prompts.answer': 'drive',
+  'prompts.cancel': 'drive',
 
   // ---- Beluga's memory (BLG-95): drive all of them, as Settings does on that computer
   'memory.list': 'drive',

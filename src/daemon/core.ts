@@ -61,6 +61,8 @@ import { TerminalManager } from '../terminal/index.js';
 import { WorkspaceManager } from '../workspaces/manager.js';
 import { attachToolbox } from '../core/toolbox/registry.js';
 import { ToolboxService } from '../core/toolbox/service.js';
+import { attachPrompts } from '../core/prompts/registry.js';
+import { PromptService } from '../core/prompts/service.js';
 import { belugaHome } from '../workspaces/store.js';
 import { belugaEnv } from '../core/beluga-env.js';
 import { loadDismissedNeeds } from '../core/dismissed-needs.js';
@@ -459,8 +461,11 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     // Sentinel: watchers that run on a schedule or by hand, do a few steps and leave a report (docs/sentinel.md).
     if (opts.network) stopSentinel = launchSentinel({ session, store, demo: Boolean(demo) });
     if (opts.network) stopInitiatives = launchInitiatives({ session, store, demo: Boolean(demo) });
+    // Prompts: a dialog a running tool or an agent opens to ask you one thing (BLG-153).
+    const prompts = new PromptService({ store });
+    attachPrompts(session, prompts);
     // Toolbox: named commands saved per-project, run without an agent (BLG-75).
-    const toolbox = new ToolboxService({ store: workspaces.store, workbench: session.workbench });
+    const toolbox = new ToolboxService({ store: workspaces.store, workbench: session.workbench, prompts });
     // Tools an older detection saved under a worktree's folder show in their project's Toolbox again.
     toolbox.adoptStrays();
     attachToolbox(session, toolbox);

@@ -1038,6 +1038,8 @@ export const NOT_EXPOSED: Readonly<Record<string, 'chat_only' | 'checker_only'>>
   tool_list: 'chat_only',
   tool_propose: 'chat_only',
   tool_run: 'chat_only',
+  // A prompt dialog asks the person behind your own run (BLG-153): an external agent has none to ask.
+  prompt_user: 'chat_only',
   // Your shared skills (BLG-98): your own runs propose them behind a card; external agents are refused them.
   skill_read: 'chat_only',
   skill_propose: 'chat_only',

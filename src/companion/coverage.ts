@@ -861,6 +861,9 @@ export const PHONE: Record<Method, Side> = {
   'toolbox.sshHosts': 'mac',
   'toolbox.dismissSuggestion': 'mac',
   'toolbox.acceptProposal': 'mac',
+  // A prompt a running tool or an agent opened (BLG-153): answered wherever you are.
+  'prompts.answer': 'phone',
+  'prompts.cancel': 'phone',
 
   // ---- Beluga's memory (BLG-95): the phone reads it; adding, changing and deleting are Mac-only
   'memory.list': 'phone',

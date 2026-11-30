@@ -3,11 +3,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { projectFileName } from '../../workspaces/scripts.js';
-import { type Tool, type ToolDraft, type ToolPatch, type ToolboxSig, isToolWorthy, normalizeCommandSig, substituteParams, toolCommandFrom, toolNameFor } from '../../workspaces/toolbox.js';
+import { type Tool, type ToolDraft, type ToolPatch, type ToolboxSig, isToolWorthy, normalizeCommandSig, paramProblem, substituteParams, toolCommandFrom, toolNameFor } from '../../workspaces/toolbox.js';
 import type { WorkspaceStore } from '../../workspaces/store.js';
 import type { Workbench } from '../workbench.js';
 import { toolboxTermId } from '../../shared/terminal-keys.js';
 import { readSshHosts } from '../ssh-hosts.js';
+import type { PromptService } from '../prompts/service.js';
+import { watchToolPrompts } from './prompts.js';
 
 const toolCommandHash = (command: string): string => createHash('sha256').update(command.trim()).digest('hex').slice(0, 16);
 const sigId = (projectRoot: string, sig: string): string => createHash('sha256').update(`${projectRoot}\0${sig}`).digest('hex').slice(0, 12);
@@ -15,6 +17,8 @@ const sigId = (projectRoot: string, sig: string): string => createHash('sha256')
 export interface ToolboxDeps {
   readonly store: WorkspaceStore;
   readonly workbench?: Workbench;
+  /** Where a run's `::beluga prompt` lines go (BLG-153). */
+  readonly prompts?: PromptService;
 }
 
 const SIG_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
@@ -141,12 +145,16 @@ export class ToolboxService {
       throw new Error('This tool comes from the repository and needs your approval before running. Approve it in the Toolbox settings.');
     }
 
+    const problem = paramProblem(tool.command, tool.params, params);
+    if (problem) throw new Error(problem);
+
     const command = substituteParams(tool.command, params);
     const termKey = toolboxTermId(projectId, toolId);
 
     if (!this.deps.workbench) throw new Error('No workbench available');
 
-    this.deps.workbench.runToolCommand(projectRoot, projectId, termKey, command, tool.name);
+    const session = this.deps.workbench.runToolCommand(projectRoot, projectId, termKey, command, tool.name);
+    if (session && this.deps.prompts) watchToolPrompts(session, this.deps.prompts, { termKey, tool: tool.name });
     return termKey;
   }
 

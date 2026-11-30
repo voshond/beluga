@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { tool, toolSuite } from './tool-kit.js';
-import { ToolDraftSchema } from '../workspaces/toolbox.js';
+import { type ToolParam, ToolParamSchema } from '../workspaces/toolbox.js';
 
 /**
  * Project Toolbox as Claude's tools (server `beluga_tools`, BLG-75): list, run and propose tools.
@@ -29,7 +29,7 @@ export interface ToolboxTools {
    * Propose a new personal tool (createdBy: 'claude'): it appears as a NeedsYou card ("Keep /
    * Discard") and is saved only when the user keeps it. Never call without explicit user intent.
    */
-  propose(draft: { name: string; command: string; params?: Array<{ name: string; kind: 'host' | 'text' }>; projectRoot?: string; replaces?: string }): string | Promise<string>;
+  propose(draft: { name: string; command: string; params?: Array<ToolParam>; projectRoot?: string; replaces?: string }): string | Promise<string>;
 }
 
 export function createToolboxToolDefs(toolbox: ToolboxTools) {
@@ -52,15 +52,15 @@ export function createToolboxToolDefs(toolbox: ToolboxTools) {
     ),
     tool(
       'tool_propose',
-      "Propose a new personal Toolbox tool for this project, or a revision of an existing one (pass `replaces`), only when the user explicitly asked for one or agreed to your offer. It appears as a \"Keep / Discard\" card (\"Update / Discard\" for a revision) and is saved only when the user keeps it. Use {{param}} placeholders for values that change between runs.",
+      "Propose a new personal Toolbox tool for this project, or a revision of an existing one (pass `replaces`), only when the user explicitly asked for one or agreed to your offer. It appears as a \"Keep / Discard\" card (\"Update / Discard\" for a revision) and is saved only when the user keeps it. Use {{param}} placeholders for values that change between runs. A command that needs the user mid-run (a login code) prints a `::beluga prompt {json}` line: Beluga shows a dialog and types the answer into the run (docs/toolbox.md, Prompts).",
       {
         name: z.string().trim().min(1).max(100).describe('Short, action-oriented name ("Deploy to <host>", "Run tests", "Start dev server")'),
         command: z.string().trim().min(1).max(2000).describe('The command to run; use {{param}} placeholders for host names and other varying values'),
         params: z
-          .array(z.object({ name: z.string().min(1).max(40), kind: z.enum(['host', 'text'] as const) }))
+          .array(ToolParamSchema)
           .max(10)
           .optional()
-          .describe('The params this command takes (kind "host" offers ~/.ssh/config hosts; "text" is free input)'),
+          .describe('The params this command takes (kind "host" offers ~/.ssh/config hosts; "text" is free input; "select" offers only its `options`, such as ["claude", "codex"])'),
         project_root: z.string().max(4096).optional().describe("The project root; leave out for the current worktree's project"),
         replaces: z.string().min(1).max(100).optional().describe('The id (or exact name) of the existing tool this revises, from tool_list; Keep then updates it in place instead of adding a new tool'),
       },

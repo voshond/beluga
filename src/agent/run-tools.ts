@@ -14,6 +14,7 @@ import { createSkillTools } from './skill-tools.js';
 import { createTaskTools } from './task-tools.js';
 import { createThreadTools } from './thread-tools.js';
 import { createToolboxTools } from './toolbox-tools.js';
+import { createPromptTools } from './prompt-tools.js';
 import type { ToolSuite } from './tool-kit.js';
 import { createRoomTools } from './tools.js';
 import type { AgentRunInput, RoomBridge } from './types.js';
@@ -52,6 +53,8 @@ export function runToolSuites(input: AgentRunInput, bridge: RoomBridge, shelf: V
     ...(input.threadTools ? { beluga_threads: createThreadTools(input.threadTools) } : {}),
     // Your own runs: list, run and propose Toolbox tools without an agent (BLG-75).
     ...(input.toolboxTools ? { beluga_tools: createToolboxTools(input.toolboxTools) } : {}),
+    // Your own runs: ask you one thing in a dialog on the screen you're at (BLG-153).
+    ...(input.promptTools ? { beluga_prompt: createPromptTools(input.promptTools) } : {}),
     // Your own runs: read your shared skills and propose new ones or fixes, behind a card (BLG-98).
     ...(input.skillTools ? { beluga_skills: createSkillTools(input.skillTools) } : {}),
     // Your own runs keep Beluga's memory, about you and the project (core/memory, BLG-95).

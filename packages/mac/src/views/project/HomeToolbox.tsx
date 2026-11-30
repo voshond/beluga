@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
-import { type Tool, type ToolReport, toolOutcome } from "@beluga/workspaces/toolbox.js";
+import { type Tool, type ToolReport, toolOutcome, toolParamsOf } from "@beluga/workspaces/toolbox.js";
 import { toolboxTermId } from "@beluga/shared/terminal-keys.js";
-import { Icon } from "../../components/Icon.js";
-import { Select } from "../../components/Select.js";
-import { Button, Working } from "../../components/ui.js";
+import { Button } from "../../components/ui.js";
 import { toast, useApi, useApp, useBeluga } from "../../lib/beluga.js";
 import { useLateArrival } from "../../lib/last-seen.js";
 import { sameFields } from "../../lib/stable.js";
 import { Section } from "./HomeSection.js";
 import { ToolRow, type ToolView } from "./HomeToolboxRow.js";
+import { ToolParamsPicker } from "./ToolParamsPicker.js";
 import t from "./home-toolbox.module.css";
 
 /** Where a tool's last run is: still going, or how it ended (its exit code and its own `::beluga status=` line). */
@@ -16,16 +15,15 @@ type ToolRunState = { readonly running: true; readonly report?: ToolReport } | {
 
 /**
  * The project's Toolbox: named commands run without an agent. A click runs one; its terminal
- * button runs it in a popup to watch (or shows the run that's there). Host-param tools ask for
- * the SSH host first. A row shows the last line its tool printed and how its last run ended.
+ * button runs it in a popup to watch (or shows the run that's there). A tool with params asks for
+ * each on its row first: an SSH host, one of its options, or text. A row shows the last line its tool printed and how its last run ended.
  */
 export function HomeToolbox({ projectId, projectRoot }: { projectId: string; projectRoot: string }) {
   const api = useApi();
   const { ui, client } = useBeluga();
   const [tools, setTools] = useState<Tool[]>([]);
   const [hosts, setHosts] = useState<string[]>([]);
-  const [hostFor, setHostFor] = useState<{ id: string; watch: boolean } | null>(null);
-  const [hostValue, setHostValue] = useState("");
+  const [paramsFor, setParamsFor] = useState<{ id: string; watch: boolean } | null>(null);
   const [startingId, setStartingId] = useState<string | null>(null);
   const [watchingId, setWatchingId] = useState<string | null>(null);
   const [runs, setRuns] = useState<Readonly<Record<string, number>>>({});
@@ -58,7 +56,7 @@ export function HomeToolbox({ projectId, projectRoot }: { projectId: string; pro
       running: startingId === tool.id || Boolean(state?.running),
       result,
       line: report?.message || terms.termTrails[termKey],
-      needsHost: (tool.params?.some((p) => p.kind === "host") ?? false) && hosts.length > 0,
+      needsParams: toolParamsOf(tool).length > 0,
     };
   };
 
@@ -75,18 +73,16 @@ export function HomeToolbox({ projectId, projectRoot }: { projectId: string; pro
 
   const handleRun = (tool: Tool, watch: boolean): void => {
     if (startingId !== null || runStateOf(toolboxTermId(projectId, tool.id))?.running) return;
-    if (viewOf(tool).needsHost) {
-      setHostFor({ id: tool.id, watch });
-      setHostValue(hosts[0] ?? "");
+    if (viewOf(tool).needsParams) {
+      setParamsFor({ id: tool.id, watch });
       return;
     }
     run(tool, watch);
   };
 
-  const handleRunOnHost = (tool: Tool, watch: boolean): void => {
-    setHostFor(null);
-    const hostParam = tool.params?.find((p) => p.kind === "host");
-    run(tool, watch, hostParam ? { [hostParam.name]: hostValue } : {});
+  const handleRunWith = (tool: Tool, watch: boolean, values: Record<string, string>): void => {
+    setParamsFor(null);
+    run(tool, watch, values);
   };
 
   return (
@@ -103,17 +99,9 @@ export function HomeToolbox({ projectId, projectRoot }: { projectId: string; pro
       }
     >
       <div className={t.list} role="list">
-        {tools.map((tool) => hostFor?.id === tool.id ? (
+        {tools.map((tool) => paramsFor?.id === tool.id ? (
           <div key={tool.id} role="listitem" className={t.listItem}>
-            <div className={t.picker}>
-              <Icon name="wrench" size={12} className={t.pickerIcon} />
-              <span className={t.name}>{tool.name}</span>
-              <Select className={t.hostSelect} value={hostValue} options={hosts.map((h) => ({ value: h, label: h }))} onChange={setHostValue} label="Host" />
-              <Button size="small" disabled={startingId !== null} onClick={() => handleRunOnHost(tool, hostFor.watch)}>
-                {startingId === tool.id ? <Working /> : "Run"}
-              </Button>
-              <Button size="small" variant="quiet" onClick={() => setHostFor(null)}>Cancel</Button>
-            </div>
+            <ToolParamsPicker tool={tool} hosts={hosts} starting={startingId !== null} onRun={(values) => handleRunWith(tool, paramsFor.watch, values)} onCancel={() => setParamsFor(null)} />
           </div>
         ) : (
           <ToolRow

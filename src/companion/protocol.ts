@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 68 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 69 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -181,6 +181,8 @@ export const COMPANION_PROTO = { major: 1, minor: 68 } as const;
  * 1.68 (upstream's 1.61): a plan's task says who works it (`PlanTaskView.agent`, `agentAtWork`), as the Mac's task
  * cards do: its worktree's agent once it's at work, else who will. An older Mac sends neither; an
  * older phone shows neither.
+ * 1.69 (BLG-153): a prompt a running Toolbox tool or an agent opened shows as a question, and a secret
+ * answer says so (`NeedsYou.secret`): the phone masks what you type. An older phone shows the words.
  */
 export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64 } as const;
 
@@ -329,6 +331,8 @@ export const NeedsYou = z.object({
   multi: z.boolean().optional(),
   /** Free words are taken too. */
   freeText: z.boolean().optional(),
+  /** 1.69: the words are a secret (a password, a login code): masked while typed, never kept. */
+  secret: z.boolean().optional(),
   /** Buttons: what they say and the call they make. `tone` main is the swipe-right one, danger the swipe-left. */
   actions: z
     .array(z.object({ label: z.string().max(40), tone: z.enum(['main', 'danger', 'plain']), method: z.string().max(80), args: z.array(z.unknown()).max(8) }))

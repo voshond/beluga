@@ -38,12 +38,14 @@ import { AgentTerminals } from './agent-term.js';
 import { claudeHome } from './claude-code/launch.js';
 import { callNotesToolsOf } from './calls/launch.js';
 import { toolboxOf } from './toolbox/registry.js';
+import { promptsOf } from './prompts/registry.js';
 import { maybeHonchoOf } from './honcho/feed.js';
 import { honchoForRun } from './honcho/run.js';
 import { memoryForRun } from './memory/run.js';
 import type { MemoryChange } from '../shared/memory.js';
 import { MemoryStore } from './memory/store.js';
 import type { ToolboxTools } from '../agent/types.js';
+import type { ToolParam } from '../workspaces/toolbox.js';
 import { listSharedSkills, readSharedSkill } from './agent-setup.js';
 import { proposeNewSkill, proposeSkillChange } from './skill-proposals.js';
 import { guestPlace, sharedWorktreeBrief } from './shared-guest.js';
@@ -322,7 +324,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
             const termKey = service.run(r, projectId, tool.id, params ?? {});
             return `Running "${tool.name}" in terminal ${termKey}.`;
           },
-          propose: (draft: { name: string; command: string; params?: Array<{ name: string; kind: 'host' | 'text' }>; projectRoot?: string; replaces?: string }) => {
+          propose: (draft: { name: string; command: string; params?: Array<ToolParam>; projectRoot?: string; replaces?: string }) => {
             const r = draft.projectRoot ?? root;
             const replaced = draft.replaces ? service.list(r).find((t) => t.id === draft.replaces || t.name === draft.replaces) : undefined;
             if (draft.replaces && !replaced) return Promise.reject(new Error(`No tool "${draft.replaces}" to replace in this project. Use tool_list to see available tools.`));
@@ -333,6 +335,10 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
               : `Proposed tool "${draft.name}". It will appear as a "Keep / Discard" card.`;
           },
         } satisfies ToolboxTools;
+      },
+      prompts: (channel, agent) => {
+        const service = promptsOf(session);
+        return service ? { ask: (spec) => service.ask(spec, { kind: 'agent', channel, agent: `your ${agent}` }).answer } : undefined;
       },
       skills: (agent, learn) => ({
         read: (name?: string) => {
