@@ -344,6 +344,7 @@ export const HANDLERS = {
   'workbench.setScript': (s, projectId, kind, command, team) => bench(s)?.setScript(projectId, kind, command, team),
   'workbench.shareScripts': (s, projectId) => bench(s)?.shareScripts(projectId),
   'workbench.setPrInstructions': (s, projectId, text) => bench(s)?.setPrInstructions(projectId, text),
+  'workbench.setPrSettings': (s, projectId, settings) => bench(s)?.setPrSettings(projectId, settings),
   'workbench.reviewGuide': (s, projectId) => bench(s)?.reviewGuide(projectId),
   'workbench.setReviewGuidePrompt': (s, projectId, text) => bench(s)?.setReviewGuidePrompt(projectId, text),
   'workbench.generateReviewGuide': (s, projectId) => bench(s)?.generateReviewGuide(projectId),

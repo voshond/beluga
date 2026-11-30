@@ -147,6 +147,8 @@ export interface AgentRunInput {
   readonly setup?: SetupTools;
   /** Your own runs in a project with a review guide (workspaces/review-guide.ts): its brief, and to check pull requests against it. */
   readonly reviewGuideBrief?: string;
+  /** Your own runs in a project with its own pull request settings (workspaces/pr-settings.ts): how they merge and their description template. */
+  readonly prSettingsBrief?: string;
   /** A friend's task: the extra tools its owner allowed (the screen, device info). */
   readonly taskTools?: TaskTools;
   /** Your own runs: the task board (Claude reads and keeps tasks true; see core/board). */

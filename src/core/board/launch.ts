@@ -107,7 +107,7 @@ export function launchBoard(host: BoardHost): () => void {
     prPrompt: (ws) => {
       const project = projectOf(ws.projectId);
       const titleRule = namingFor(store.getState().prefs, project).prTitle?.value;
-      return buildPrPrompt({ branch: ws.branch ?? ws.name, base: ws.base ?? project?.base ?? 'origin/main', project: project?.name ?? '', ...(project?.scripts?.prPrompt ? { projectPrompt: project.scripts.prPrompt } : {}), ...(project?.scripts?.yourPrPrompt ? { yourPrompt: project.scripts.yourPrPrompt } : {}), ...(titleRule ? { titleRule } : {}), ...(ws.ticket ? { ticket: ws.ticket } : {}), ...(project?.root && project.scripts?.reviewGuide ? { reviewGuide: reviewGuideFile(project.root) } : {}) });
+      return buildPrPrompt({ branch: ws.branch ?? ws.name, base: ws.base ?? project?.base ?? 'origin/main', project: project?.name ?? '', ...(project?.scripts?.prPrompt ? { projectPrompt: project.scripts.prPrompt } : {}), ...(project?.scripts?.yourPrPrompt ? { yourPrompt: project.scripts.yourPrPrompt } : {}), ...(titleRule ? { titleRule } : {}), ...(ws.ticket ? { ticket: ws.ticket } : {}), ...(project?.root && project.scripts?.reviewGuide ? { reviewGuide: reviewGuideFile(project.root) } : {}), ...(project?.scripts?.prTemplate ? { template: project.scripts.prTemplate } : {}) });
     },
   });
   attachIssues(session, issues);

@@ -3,6 +3,7 @@ import { Segmented } from '../../components/ui.js';
 import { EnvEditor } from '../EnvEditor.js';
 import { EnvAgentGroups } from '../EnvironmentSettings.js';
 import { EnvWorktreeGroups } from '../EnvWorktreeGroups.js';
+import { PullRequestSettings } from '../PullRequestSettings.js';
 import { ReviewGuideSettings } from '../ReviewGuideSettings.js';
 import e from '../env-settings.module.css';
 import type { ResolvedScripts } from '@beluga/workspaces/scripts.js';
@@ -25,13 +26,14 @@ const SOURCE: Record<Source, { label: string; tone: 'team' | 'mine' | 'guess'; d
   detected: { label: 'Guessed', tone: 'guess', detail: 'Beluga guessed it from the project. Change it if it’s wrong' },
 };
 
-export type ProjectTab = 'general' | 'environment' | 'worktrees' | 'review';
+export type ProjectTab = 'general' | 'environment' | 'worktrees' | 'review' | 'pulls';
 
 const TABS: ReadonlyArray<{ value: ProjectTab; label: string; hint: string }> = [
   { value: 'general', label: 'General', hint: 'Setup, Run, naming, new worktrees and its agent' },
   { value: 'environment', label: 'Environment', hint: 'Its variables and .env' },
   { value: 'worktrees', label: 'Worktrees', hint: 'How worktrees share env' },
   { value: 'review', label: 'Review Guide', hint: 'What pull requests are checked against' },
+  { value: 'pulls', label: 'Pull Requests', hint: 'How they merge and their description template' },
 ];
 
 /** ⌘K › Project Settings…, a terminal's Commands…: the General tab. */
@@ -40,10 +42,10 @@ export function ProjectSettingsSheet({ menu, close }: NativeMenuProps<'scripts'>
 }
 
 /**
- * A project's settings in one sheet (BLG-926), on four tabs: General (its Setup and Run commands,
+ * A project's settings in one sheet (BLG-926), on five tabs: General (its Setup and Run commands,
  * where each one comes from now and whether they go in beluga.json, and its agent), Environment
  * (its variables beside its main folder's .env, saved as you go), Worktrees (how they share env,
- * and the ones with variables of their own) and Review Guide (ReviewGuideSettings). Done saves General's changes too.
+ * and the ones with variables of their own), Review Guide (ReviewGuideSettings) and Pull Requests (PullRequestSettings). Done saves General's changes too.
  */
 export function ProjectSettings({ projectId, tab: first, close }: { projectId: string; tab: ProjectTab; close: () => void }) {
   const api = useApi();
@@ -113,6 +115,8 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
             </>
           ) : tab === 'review' ? (
             <ReviewGuideSettings projectId={project.id} close={close} />
+          ) : tab === 'pulls' ? (
+            <PullRequestSettings projectId={project.id} />
           ) : (
             <EnvWorktreeGroups projectId={project.id} />
           )}

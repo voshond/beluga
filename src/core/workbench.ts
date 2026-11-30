@@ -18,9 +18,10 @@ import { parseToolReport, toolTrailLine } from '../workspaces/toolbox.js';
 import { folderSize, formatBytes, measureAll, ownSize } from '../workspaces/disk.js';
 import { contentIn, resetTo } from '../workspaces/git.js';
 import { fetchRemote } from '../workspaces/sync.js';
-import { type MergeOptions, type MergeProblem, type PrStepKind, buildPrPrompt, catchUpPrompt, commitSubjects, createPr, disableAutoMerge, prFromCommits, titleOfBranch, resolvePrConflictsPrompt, customPrPrompt, deleteRemoteBranch, ensurePrPromptFile, explainMergeError, findPr, fixChecksPrompt, forgetGh, ghState, gitSetup, hasGh, headCarries, listPrs, useHttpsRemote, mergePr, mergeToBase, prStep, pushForPr, pushToFork, remoteRef, rerunFailed, cancelRun, resetPrPrompt, setPrTarget, unpushedCommits } from '../workspaces/pr.js';
+import { type MergeMethod, type MergeOptions, type MergeProblem, type PrStepKind, buildPrPrompt, catchUpPrompt, commitSubjects, createPr, disableAutoMerge, prFromCommits, titleOfBranch, resolvePrConflictsPrompt, customPrPrompt, deleteRemoteBranch, ensurePrPromptFile, explainMergeError, findPr, fixChecksPrompt, forgetGh, ghState, gitSetup, hasGh, headCarries, listPrs, useHttpsRemote, mergePr, mergeToBase, prStep, pushForPr, pushToFork, remoteRef, rerunFailed, cancelRun, resetPrPrompt, setPrTarget, unpushedCommits } from '../workspaces/pr.js';
 import { prTargetOf, pullOfBranch } from '../workspaces/github.js';
 import { failedRunIds, prOnOriginal, runningRunIds } from './branch-state.js';
+import { buildPrSettingsAppend } from '../workspaces/pr-settings.js';
 import { PROJECT_FILES, type ProjectScripts, checkSetup, projectFileName, sameLockfiles, scriptEnv } from '../workspaces/scripts.js';
 import { DEFAULT_REVIEW_GUIDE_PROMPT, type ReviewGuideInfo, buildReviewGuideAppend, customReviewGuidePrompt, ensureReviewGuideDir, removeReviewGuide, reviewGuideFile, reviewGuideInfo, reviewGuidePrompt, saveReviewGuidePrompt } from '../workspaces/review-guide.js';
 import { isVenv, leaveOut } from '../workspaces/clone-tree.js';
@@ -522,7 +523,7 @@ export class Workbench {
     const scripts = project ? this.manager.scripts(project.id) : {};
     const guide = project?.root && scripts.reviewGuide ? reviewGuideFile(project.root) : undefined;
     const titleRule = namingFor(this.deps.store.getState().prefs, project).prTitle?.value;
-    const prompt = buildPrPrompt({ branch: ws.branch, base: ws.base ?? project?.base ?? 'origin/main', project: project?.name ?? '', projectPrompt: scripts.prPrompt, yourPrompt: scripts.yourPrPrompt, extra, ...(titleRule ? { titleRule } : {}), ...(ws.ticket ? { ticket: ws.ticket } : {}), ...(guide ? { reviewGuide: guide } : {}) });
+    const prompt = buildPrPrompt({ branch: ws.branch, base: ws.base ?? project?.base ?? 'origin/main', project: project?.name ?? '', projectPrompt: scripts.prPrompt, yourPrompt: scripts.yourPrPrompt, extra, ...(titleRule ? { titleRule } : {}), ...(ws.ticket ? { ticket: ws.ticket } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(scripts.prTemplate ? { template: scripts.prTemplate } : {}) });
     if (!this.deps.store.getState().prs[ws.id]) this.prAsked.add(ws.id);
     if (!opts.auto) this.deps.controller.open(ws.id);
     const ask = (): void => this.deps.askClaude(prompt, `ws:${ws.id}`);
@@ -871,8 +872,14 @@ export class Workbench {
    * then look at it again at once, so it shows Merged. GitHub's "no" comes back as a reason and a
    * sentence (a review is required, it conflicts…).
    */
-  async mergePr(id: string, opts: MergeOptions): Promise<MergeOutcome> {
-    return this.mergeOnGitHub(id, opts, false);
+  async mergePr(id: string, opts: Omit<MergeOptions, 'method'> & { readonly method?: MergeMethod }): Promise<MergeOutcome> {
+    return this.mergeOnGitHub(id, { ...opts, method: opts.method ?? this.mergeMethodOf(id) }, false);
+  }
+
+  /** How a worktree's project merges its pull requests: the project's setting, else squash. */
+  private mergeMethodOf(id: string): MergeMethod {
+    const projectId = this.worktree(id)?.projectId;
+    return (projectId && this.manager.yourScripts(projectId).mergeMethod) || 'squash';
   }
 
   /**
@@ -2126,6 +2133,28 @@ export class Workbench {
     } catch (err) {
       this.deps.toast(err instanceof Error ? err.message : String(err), 'error');
     }
+  }
+
+  /** A project's own pull request settings (Project Settings › Pull Requests): how they merge and their description template. Kept in Beluga, not in the repo. */
+  setPrSettings(projectId: string, settings: { readonly mergeMethod?: MergeMethod | null; readonly prTemplate?: string }): void {
+    try {
+      const change: ProjectScripts = {
+        ...('mergeMethod' in settings ? { mergeMethod: settings.mergeMethod ?? undefined } : {}),
+        ...(settings.prTemplate !== undefined ? { prTemplate: settings.prTemplate.trim() || undefined } : {}),
+      };
+      this.manager.setScripts(projectId, change);
+      void this.deps.controller.refresh();
+      const name = this.manager.list.find((x) => x.id === projectId)?.name ?? 'this project';
+      this.deps.toast(`Saved ${name}’s pull request settings`, 'success');
+    } catch (err) {
+      this.deps.toast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  }
+
+  /** What your own runs in a project's chats and worktrees are told about its pull request settings (undefined: it has none). */
+  prSettingsForRun(channel: string): string | undefined {
+    const ws = this.manager.find(channel.slice(3));
+    return (ws && buildPrSettingsAppend(this.manager.yourScripts(ws.projectId))) || undefined;
   }
 
   /** The project's review guide file, when it has one: pull requests your agent opens there are checked against it. */

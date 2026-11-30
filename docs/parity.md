@@ -418,12 +418,13 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `workbench.runSetup` | ✓ |
 | `workbench.setScript` | ✓ |
 | `workbench.shareScripts` | ✓ |
-| `workbench.setPrInstructions` | Create PR with Instructions… › “Use these for every pull request in <project>” (yours, kept in Beluga; every agent-written PR in that project follows them, beside beluga.json's `prPrompt`) |
+| `workbench.setPrInstructions` | Create PR with Instructions… › “Use these for every pull request in <project>”, and Project Settings › Pull Requests › Your instructions (yours, kept in Beluga; every agent-written PR in that project follows them, beside beluga.json's `prPrompt`) |
 | `workbench.reviewGuide` | Project Settings › Review Guide: the guide as it is now (updated, size, whether it has a brief) and the prompt that writes it (docs/review-guide.md) |
 | `workbench.setReviewGuidePrompt` | Project Settings › Review Guide › Save, Use the Built-in Prompt |
 | `workbench.generateReviewGuide` | Project Settings › Review Guide › Generate / Regenerate (a chat of its own in Beluga's folder for the guide) |
 | `workbench.openReviewGuide` | Project Settings › Review Guide › Open (your editor) |
 | `workbench.removeReviewGuide` | Project Settings › Review Guide › Remove |
+| `workbench.setPrSettings` | Project Settings › Pull Requests: the merge method (Last Used, Squash, Merge Commit, Rebase) and the description template (Save, Use the Global Format). Kept in Beluga per project; Create PR, the Merge buttons, the phone's Merge and every run there follow them (docs/pull-request-settings.md) |
 | `workbench.setModel` | ✓ (the composer's agent picker: a model of the same runtime, for this conversation or new ones; the phone's picker since 1.32. In an initiative's chat it is that chat's own model, kept in its `chats.json`, never the default for new conversations) |
 | `workbench.setEffort` | ✓ (the composer's agent picker: Thinking, Auto to Max, for this conversation or new ones) |
 | `workbench.setAgent` | ✓ (the agent picker's other runtimes, grouped Claude › Codex › Local model; a runtime this Mac doesn't run is greyed with why; the phone's picker since 1.32) |
@@ -437,7 +438,7 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `workbench.continueAfterMerge` | ✓ Continue After Merge… (⋯, PR sheet, the PR strip) once the PR merged; the chat then shows a divider where that PR ends (the phone shows its words). A merge itself (Merge, Merge When Ready, on GitHub or anywhere else, Merge into its base, into the main folder) draws its own line in the chat as it's seen, “Above was merged into main in PR #N”, also on the phone; one that merged while Beluga was closed shows on the next start if nothing was said there since |
 | `workbench.openPr` | ✓ |
 | `workbench.refreshPrs` | ✓ |
-| `workbench.mergePr` | ✓ the PR sheet › Merge on GitHub (squash, merge or rebase; Merge When Checks Pass; Merge Now, Skipping Checks), also in the PR strip above the chat. With commits here the PR doesn't have it's Push and Merge: the daemon pushes them first and merges only the head that has them (BLG-840), on the Mac and the phone alike |
+| `workbench.mergePr` | ✓ the PR sheet › Merge on GitHub (squash, merge or rebase; Merge When Checks Pass; Merge Now, Skipping Checks), also in the PR strip above the chat. With commits here the PR doesn't have it's Push and Merge: the daemon pushes them first and merges only the head that has them (BLG-840), on the Mac and the phone alike. Without a method it merges the project's way (Project Settings › Pull Requests), else squash: the phone's Merge sends none |
 | `workbench.prStep` | ✓ the toolbar's branch state › Update Branch (the PR is behind its base), Mark Ready for Review (a draft) |
 | `workbench.pushPr` | ✓ the toolbar's branch state "N commits not on PR #n" › Push N Commits to PR #n: the worktree has commits its open PR doesn't, so merging would leave them out and GitHub's checks and conflicts are for an older commit (its menu: Push and Merge When Ready; the sidebar row's ↑N chip says the same; phone: the branch band's Push). Someone's fork's pull request goes to the fork's branch when its author lets maintainers edit it; otherwise the step is Open Your Own PR |
 | `workbench.rerunChecks` | ✓ the toolbar's branch state "Checks failed" › its chevron › Re-run Failed Checks (`gh run rerun --failed`, for a flaky test; phone: the branch band's ••• too) |

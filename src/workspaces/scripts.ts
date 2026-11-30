@@ -3,6 +3,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { belugaEnvBoth } from '../core/beluga-env.js';
 import { NamingRules } from '../shared/naming.js';
+import type { MergeMethod } from './pr-settings.js';
 import { type ReviewGuideInfo, reviewGuideInfo } from './review-guide.js';
 import { ToolSchema } from './toolbox.js';
 import { COPY_MODES, type CopyMode } from '../shared/worktree-copy.js';
@@ -21,6 +22,10 @@ export interface ProjectScripts {
   readonly prPrompt?: string;
   /** How new worktrees are made (BLG-1051): Automatic when unset. */
   readonly copy?: CopyMode;
+  /** Yours only: how this project's pull requests merge (pr-settings.ts); the way you last merged when unset. */
+  readonly mergeMethod?: MergeMethod;
+  /** Yours only: the description every pull request here is written in (pr-settings.ts); the global format when unset. */
+  readonly prTemplate?: string;
 }
 
 /** The project's own file: beluga.json, or klaud.json from before the rename (read, and kept up to date, where it's the one there). */
@@ -38,6 +43,10 @@ export interface ResolvedScripts {
   readonly yourPrPrompt?: string;
   /** The project's review guide, when it has one (kept in Beluga, not committed: review-guide.ts). */
   readonly reviewGuide?: ReviewGuideInfo;
+  /** How this project's pull requests merge, when you set it (kept in Beluga, not committed). */
+  readonly mergeMethod?: MergeMethod;
+  /** The description template this project's pull requests follow, when you set one (kept in Beluga, not committed). */
+  readonly prTemplate?: string;
   /** The team's naming rules (beluga.json "naming": branchPrefix, prTitle; BLG-1033). */
   readonly naming?: NamingRules;
   /** How new worktrees are made, when it's set (yours, else beluga.json "worktreeCopy"). */
@@ -273,7 +282,7 @@ export function resolveScripts(root: string, yours: ProjectScripts = {}): Resolv
   const run = pick('run', detectRun);
   const guide = reviewGuideInfo(root);
   const copy = yours.copy ? { mode: yours.copy, source: 'yours' as const } : file?.worktreeCopy ? { mode: file.worktreeCopy, source: name } : undefined;
-  return { ...(setup ? { setup } : {}), ...(run ? { run } : {}), ...(copy ? { copy } : {}), ...(file?.prPrompt ? { prPrompt: file.prPrompt } : {}), ...(yours.prPrompt?.trim() ? { yourPrPrompt: yours.prPrompt.trim() } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(file?.naming && Object.keys(file.naming).length ? { naming: file.naming } : {}) };
+  return { ...(setup ? { setup } : {}), ...(run ? { run } : {}), ...(copy ? { copy } : {}), ...(file?.prPrompt ? { prPrompt: file.prPrompt } : {}), ...(yours.prPrompt?.trim() ? { yourPrPrompt: yours.prPrompt.trim() } : {}), ...(yours.mergeMethod ? { mergeMethod: yours.mergeMethod } : {}), ...(yours.prTemplate?.trim() ? { prTemplate: yours.prTemplate.trim() } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(file?.naming && Object.keys(file.naming).length ? { naming: file.naming } : {}) };
 }
 
 /** Write the scripts into the project's beluga.json (or its older klaud.json) so teammates get them too (keeps other fields). */

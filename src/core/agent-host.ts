@@ -153,6 +153,8 @@ export interface AgentHostDeps {
   readonly initiativeReport?: (channel: string) => import('../agent/types.js').InitiativeReportTools | undefined;
   /** What your own runs in a project's chat or worktree are told about its review guide (undefined: it has none). */
   readonly reviewGuide?: (channel: string) => string | undefined;
+  /** What your own runs in a project's chat or worktree are told about its pull request settings (undefined: it has none). */
+  readonly prSettings?: (channel: string) => string | undefined;
   readonly phoneUse?: () => 'off' | 'ask' | 'use' | 'full';
   /** The agent's own terminal is driving this conversation now (BLG-534): the chat waits until you take over. */
   readonly terminalDriving?: (channel: string) => boolean;
@@ -1769,6 +1771,7 @@ export class AgentHost {
         ...(worktree && from === this.selfId && body.channel.startsWith('ws:') ? (({ setup }) => (setup ? { setup } : {}))({ setup: this.deps.setup?.(body.channel) }) : {}),
         ...(worktree && from === this.selfId && !external && body.channel.startsWith('ws:') ? (({ initiativeReport }) => (initiativeReport ? { initiativeReport } : {}))({ initiativeReport: this.deps.initiativeReport?.(body.channel) }) : {}),
         ...(yours && !external && body.channel.startsWith('ws:') ? (({ reviewGuideBrief }) => (reviewGuideBrief ? { reviewGuideBrief } : {}))({ reviewGuideBrief: this.deps.reviewGuide?.(body.channel) }) : {}),
+        ...(yours && !external && body.channel.startsWith('ws:') ? (({ prSettingsBrief }) => (prSettingsBrief ? { prSettingsBrief } : {}))({ prSettingsBrief: this.deps.prSettings?.(body.channel) }) : {}),
         onProcess: (p) => {
           proc = p;
           watch(p);
