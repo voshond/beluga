@@ -17,8 +17,8 @@ export interface PickerState {
   readonly runtimes: readonly RuntimeChoice[];
   /** Claude Code's own models (the 'claude' runtime's). */
   readonly models: readonly RuntimeModel[];
-  readonly prefs: { readonly model?: string; readonly initiativeModel?: string };
-  readonly projects: ReadonlyArray<{ readonly workspaces: ReadonlyArray<{ readonly id: string; readonly agent?: AgentRef; readonly model?: string }> }>;
+  readonly prefs: { readonly model?: string; readonly initiativeModel?: string; readonly projectAgents?: Readonly<Record<string, AgentRef>> };
+  readonly projects: ReadonlyArray<{ readonly name?: string; readonly workspaces: ReadonlyArray<{ readonly id: string; readonly agent?: AgentRef; readonly model?: string }> }>;
   /** Your Mac's chats, each with its own agent when it picked one. */
   readonly assistant?: { readonly chats: ReadonlyArray<{ readonly channel: string; readonly agent?: AgentRef }> };
   /** The initiatives' chats, each with its own model when it picked one. */
@@ -49,6 +49,8 @@ export interface AgentPicker {
   readonly model: string;
   /** The chip: "Opus", or "Codex · GPT-5" for a runtime other than your default. */
   readonly label: string;
+  /** The runtime a worktree runs on without a pick of its own, when its project picked one (Project Settings). */
+  readonly follows?: string;
   /** Default first, then the rest in Beluga's order. */
   readonly groups: readonly PickerGroup[];
 }
@@ -77,6 +79,13 @@ const workspaceOf = (state: PickerState, channel: string, defaultRuntime: string
   return id ? state.projects.flatMap((p) => p.workspaces).find((w) => w.id === id) : undefined;
 };
 
+/** A worktree's project's own agent (Project Settings), what it runs on when it picked none. */
+const followedIn = (state: PickerState, channel: string): AgentRef | undefined => {
+  const id = channel.startsWith('ws:') ? channel.slice(3) : undefined;
+  const project = id ? state.projects.find((p) => p.workspaces.some((w) => w.id === id))?.name : undefined;
+  return project ? state.prefs.projectAgents?.[project] : undefined;
+};
+
 /** What the effort reads of the app's state: the default, and each conversation's own pick. */
 export interface EffortState {
   readonly prefs: { readonly effort?: Effort };
@@ -93,9 +102,9 @@ export function effortIn(state: EffortState, channel: string): Effort | undefine
   return own === null ? undefined : (own ?? state.prefs.effort);
 }
 
-/** The runtime a conversation runs on (its pick, else your default agent's). */
+/** The runtime a conversation runs on (its pick, else its project's agent's, else your default agent's). */
 export function runtimeOf(state: PickerState, channel: string, defaultRuntime = DEFAULT_RUNTIME): string {
-  return workspaceOf(state, channel, defaultRuntime)?.agent?.runtime ?? defaultRuntime;
+  return (workspaceOf(state, channel, defaultRuntime)?.agent ?? followedIn(state, channel))?.runtime ?? defaultRuntime;
 }
 
 function modelsOf(state: PickerState, r: RuntimeChoice, keep: readonly string[] = []): readonly RuntimeModel[] {
@@ -112,9 +121,11 @@ const withAuto = (models: readonly RuntimeModel[], auto: AutoChoice): readonly R
 export function agentPicker(state: PickerState, channel: string, defaultRuntime = DEFAULT_RUNTIME, draft?: AgentRef, auto?: AutoChoice): AgentPicker {
   const conversation = channel === 'room' || channel === 'draft' ? undefined : channel;
   const ws = conversation ? workspaceOf(state, conversation, defaultRuntime) : undefined;
-  const pinned = ws?.agent ?? (conversation ? undefined : draft);
+  const followed = conversation ? followedIn(state, conversation) : undefined;
+  const pinned = ws?.agent ?? (conversation ? followed : draft);
   const runtime = pinned?.runtime ?? defaultRuntime;
-  const model = (ws ? ws.model : draft?.model) ?? (runtime === defaultRuntime ? state.prefs.model : undefined) ?? '';
+  const own = ws ? (ws.model ?? (ws.agent ? undefined : followed?.model)) : draft?.model;
+  const model = own ?? (runtime === defaultRuntime ? state.prefs.model : undefined) ?? '';
   const order = [...state.runtimes].sort((a, b) => Number(b.id === defaultRuntime) - Number(a.id === defaultRuntime));
   const groups = order.map((r): PickerGroup => ({
     runtime: r.id,
@@ -129,19 +140,20 @@ export function agentPicker(state: PickerState, channel: string, defaultRuntime 
   const picked = group?.models.find((m) => m.on);
   const modelWords = auto?.active && auto.runtime === runtime ? auto.chip : (picked?.label ?? (model ? modelName(model) : 'Default'));
   const label = runtime === defaultRuntime ? modelWords : `${group?.label ?? runtime} · ${modelWords}`;
-  return { ...(conversation ? { conversation } : {}), runtime, model, label, groups };
+  return { ...(conversation ? { conversation } : {}), runtime, model, label, ...(followed ? { follows: followed.runtime } : {}), groups };
 }
 
 /**
  * What picking `model` of `runtime` does here. Same runtime: a model change (no new conversation).
  * Another runtime: an agent change (BLG-447 hands the conversation off). Your default's runtime
- * picked back: the conversation follows your default agent again (null). New conversations only
+ * picked back (its project's, when it has one): the conversation follows it again (null). New conversations only
  * take your default agent's models here; another runtime is the new worktree's own pick.
  */
 export function pickAction(picker: AgentPicker, group: Pick<PickerGroup, 'runtime' | 'label' | 'isDefault'>, model: string): PickAction | undefined {
   if (group.runtime === picker.runtime) return { kind: 'model', value: model };
   if (!picker.conversation) return group.isDefault ? { kind: 'model', value: model } : undefined;
-  if (group.isDefault) return { kind: 'agent', agent: model ? { runtime: group.runtime, label: group.label, model } : null };
+  const followed = picker.follows ? group.runtime === picker.follows : group.isDefault;
+  if (followed) return { kind: 'agent', agent: model ? { runtime: group.runtime, label: group.label, model } : null };
   return { kind: 'agent', agent: { runtime: group.runtime, label: group.label, ...(model ? { model } : {}) } };
 }
 

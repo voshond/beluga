@@ -9,7 +9,7 @@ import { Avatar, Empty, Working, cx } from '../components/ui.js';
 import { toast, useApi, useApp, useBeluga, useUi } from '../lib/beluga.js';
 import { usePrefs } from '../lib/prefs.js';
 import { dayLabel, sameDay } from '../network/net-model.js';
-import { agentName, useMyAgent } from '../lib/agent-words.js';
+import { agentName, useAgentIn } from '../lib/agent-words.js';
 import { keepSameLists, sameItems } from '../lib/stable.js';
 import { FindBar } from './FindBar.js';
 import { AgentCard, ChatRow, ShellCard, SystemRow } from './Items.js';
@@ -159,13 +159,8 @@ export function ChatLog({ channel, empty, ahead, starting: startingHere = false 
   const mine = useMemo(() => (ahead?.length ? [...logged, ...ahead] : logged), [logged, ahead]);
   const selfId = useApp((st) => st.selfId);
   const prefs = usePrefs();
-  // The agent this conversation runs on: a worktree's own pick, else yours.
-  const myAgent = useMyAgent();
-  const ownAgent = useApp(
-    (st) => (channel.startsWith('ws:') ? st.projects.flatMap((p) => p.workspaces).find((w) => w.id === channel.slice(3))?.agent : undefined),
-    (a, b) => a?.runtime === b?.runtime && a?.label === b?.label,
-  );
-  const agentRef = ownAgent ?? myAgent;
+  // The agent this conversation runs on: a worktree's own pick, else its project's, else yours.
+  const agentRef = useAgentIn(channel);
   const agent = agentName(agentRef);
   // A shared workspace's earlier messages arrive as system lines; drawn here as normal messages.
   const items = useMemo(() => withoutDoubleMerge(mine.map(chatRowOf)), [mine]);

@@ -1,5 +1,6 @@
 import { type AgentRef, defaultAgentOf } from '@beluga/protocol.js';
 import { agentBadge, agentLabel, agentName } from '@beluga/shared/agent-label.js';
+import { workspaceHarness } from '@beluga/ui/thread-tree.js';
 import { useApp } from './beluga';
 
 /**
@@ -18,14 +19,20 @@ export function useMyAgentName(): string {
   return agentName(useMyAgent());
 }
 
-/** The name of the agent a conversation runs on: a worktree's own pick, else yours. */
-export function useAgentNameIn(channel: string): string {
-  const mine = useMyAgent();
-  const own = useApp(
-    (s) => (channel.startsWith('ws:') ? s.projects.flatMap((p) => p.workspaces).find((w) => w.id === channel.slice(3))?.agent : undefined),
-    (a, b) => a?.runtime === b?.runtime && a?.label === b?.label,
+/** The agent a conversation runs on: a worktree's own pick, else its project's, else yours. */
+export function useAgentIn(channel: string): AgentRef {
+  return useApp(
+    (s) => {
+      const ws = channel.startsWith('ws:') ? s.projects.flatMap((p) => p.workspaces).find((w) => w.id === channel.slice(3)) : undefined;
+      return ws ? workspaceHarness(s, ws) : defaultAgentOf(s.self);
+    },
+    (a, b) => a.runtime === b.runtime && a.label === b.label && a.model === b.model,
   );
-  return agentName(own ?? mine);
+}
+
+/** The name of the agent a conversation runs on. */
+export function useAgentNameIn(channel: string): string {
+  return agentName(useAgentIn(channel));
 }
 
 export { agentBadge, agentLabel, agentName };

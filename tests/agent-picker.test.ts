@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { type PickerState, agentPicker, effortIn, pickAction } from '../src/shared/agent-picker.js';
+import { type PickerState, agentPicker, effortIn, pickAction, runtimeOf } from '../src/shared/agent-picker.js';
+import type { AgentRef } from '../src/protocol.js';
 import { runtimeChoices } from '../src/shared/agent-runtimes.js';
 import { modelMenu } from '../src/ui/settings-menus.js';
 import type { AppState } from '../src/core/store.js';
@@ -98,6 +99,30 @@ describe('agentPicker', () => {
     // Once Codex is the draft runtime, same-runtime picks are model changes (not undefined).
     const codexGroup = withCodex.groups.find((g) => g.runtime === 'codex')!;
     expect(pickAction(withCodex, codexGroup, 'gpt-5-codex')).toEqual({ kind: 'model', value: 'gpt-5-codex' });
+  });
+});
+
+describe("agentPicker in a worktree that follows its project's agent", () => {
+  const withProject = (agent?: AgentRef): PickerState => {
+    const base = state([{ id: 'a', ...(agent ? { agent } : {}) }]);
+    return { ...base, prefs: { model: 'opus', projectAgents: { api: { runtime: 'codex', label: 'Codex', model: 'gpt-5-codex' } } }, projects: [{ name: 'api', workspaces: base.projects[0]!.workspaces }] };
+  };
+
+  it('shows the project’s Codex, not your default Claude', () => {
+    const p = agentPicker(withProject(), 'ws:a');
+    expect(p).toMatchObject({ runtime: 'codex', model: 'gpt-5-codex', label: 'Codex · GPT-5 Codex', follows: 'codex' });
+    expect(runtimeOf(withProject(), 'ws:a')).toBe('codex');
+    expect(runtimeOf(withProject(), 'ws:other')).toBe('claude');
+  });
+
+  it('picking Claude pins it; picking the project’s runtime back follows the project again', () => {
+    const p = agentPicker(withProject(), 'ws:a');
+    const claude = p.groups.find((g) => g.runtime === 'claude')!;
+    expect(pickAction(p, claude, '')).toEqual({ kind: 'agent', agent: { runtime: 'claude', label: 'Claude' } });
+    const pinned = agentPicker(withProject({ runtime: 'claude', label: 'Claude' }), 'ws:a');
+    expect(pinned.runtime).toBe('claude');
+    const codex = pinned.groups.find((g) => g.runtime === 'codex')!;
+    expect(pickAction(pinned, codex, '')).toEqual({ kind: 'agent', agent: null });
   });
 });
 

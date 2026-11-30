@@ -9,20 +9,21 @@ import { composeState, queueIn } from '@beluga/ui/compose.js';
 import { isRunning } from '@beluga/ui/format.js';
 import { caretAfter, localDirOf, mentionDir, openTarget, suggest, suggestAt, type Suggestion, typedMention } from '@beluga/ui/suggest.js';
 import { worktreeMode } from '@beluga/ui/submit.js';
+import { workspaceHarness } from '@beluga/ui/thread-tree.js';
 import { resolveChat } from '@beluga/core/chat-links/resolve.js';
 import { chatChipOf, chatLinksToMentions, chatMentionsIn, isAddressableChannel, parseChatRef, withChatWords } from '@beluga/shared/chat-ref.js';
 import { roomAgentTags } from '@beluga/shared/agent-tags.js';
 import { shareNameOf } from '@beluga/shared/share-names.js';
 import { secretIn } from '@beluga/shared/secret-text.js';
 import { steeredMessages } from '@beluga/shared/claude-notices.js';
-import { fallbackFor, runtimeHas, runtimeHere } from '@beluga/shared/runtime-fallbacks.js';
+import { fallbackFor, runtimeHas } from '@beluga/shared/runtime-fallbacks.js';
 import { defaultAgentOf } from '@beluga/protocol.js';
 import { Icon } from '../components/Icon.js';
 import { Kbd, Tip, cx } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
 import { recipientLabel, recipientPrefix, toast, useApi, useApp, useBeluga, useUi, useMachine, useScopedKey } from '../lib/beluga.js';
 import { makeAhead } from '../lib/make-ahead.js';
-import { agentName, useAgentNameIn, useMyAgentName } from '../lib/agent-words.js';
+import { agentName, useAgentIn, useAgentNameIn, useMyAgentName } from '../lib/agent-words.js';
 import { sameDeep, sameFields } from '../lib/stable.js';
 import { getPrefs, usePrefs } from '../lib/prefs.js';
 import { sendsToTerminal } from '../lib/convo-mode.js';
@@ -134,8 +135,8 @@ function placeholderOf(state: AppState, ui: { pending?: { kind: string; projectI
     if (ws?.turn && ws.turnAt !== 'holding') return 'Write to it: its agent reads this when it gets the main folder…';
     if (ws?.turn) return 'Ask for a change…';
     if (ws?.askOnly) return `Ask about ${state.projects.find((x) => x.root && x.workspaces.includes(ws))?.name ?? 'this project'}…`;
-    // The worktree's own agent (a Codex worktree says Codex), else yours.
-    return `Tell ${ws?.agent ? agentName(ws.agent) : agent} what to do in ${ws?.name ?? 'this workspace'}`;
+    // The worktree's own agent (a Codex worktree says Codex), else its project's, else yours.
+    return `Tell ${ws ? agentName(workspaceHarness(state, ws)) : agent} what to do in ${ws?.name ?? 'this workspace'}`;
   }
   if (v.kind === 'shared') {
     const w = state.shared.find((x) => x.id === v.id);
@@ -220,6 +221,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   const boxRef = useRef<HTMLDivElement>(null);
   const channel = channelOf(state.view);
   const agentHere = useAgentNameIn(channel);
+  const runtimeNow = useAgentIn(channel).runtime;
   const draftKey = draftKeyOf(state.view);
   // The window's memories of this box (its words, Plan with Tasks, a new worktree's branch) are per computer (BLG-784).
   const machine = useMachine();
@@ -350,7 +352,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
 
   // A side question (/btw): "/btw " turns the box into one; it's answered in the card above, never in the chat.
   // Only where its agent has one (it forks the conversation's session: Claude's, OpenCode's; not Codex's).
-  const btwHere = useApp((st) => runtimeHas(runtimeHere(st.projects.flatMap((p) => p.workspaces).find((w) => `ws:${w.id}` === channel)?.agent, st.self), 'btw'));
+  const btwHere = runtimeHas(runtimeNow, 'btw');
   const canBtw = channel.startsWith('ws:') && !shared && btwHere;
   // A schedule for this chat (BLG-400, BLG-1023): '/schedule ' turns the box into one (schedule-mode.tsx).
   // Not in a Your Mac chat Beluga made for itself (a sentinel run's).
@@ -379,7 +381,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   // "/fron…": Claude's skills and custom commands here, beside Beluga's commands.
   const skills = useSkills(channel, !shared && buffer.startsWith('/') && !buffer.includes(' '));
   // On Codex they're translated: each says what doesn't carry over (BLG-461).
-  const skillsOn = useApp((st) => (fallbackFor(runtimeHere(st.projects.flatMap((p) => p.workspaces).find((w) => w.id === wsId)?.agent, st.self), 'skills') ? 'mapped' : 'native'));
+  const skillsOn = fallbackFor(runtimeNow, 'skills') ? 'mapped' : 'native';
 
   // Your agents (which run on this Mac), for the room's "@codex" (BLG-520).
   const runtimes = useApp((st) => st.runtimes);
