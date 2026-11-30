@@ -1,5 +1,6 @@
 import type { PromptInput } from '@beluga/core/prompts/model.js';
 import { PickList, TextInput } from '../components/FormSheet.js';
+import s from './prompt-dialog.module.css';
 
 type PromptFieldProps = {
   readonly input: PromptInput;
@@ -18,6 +19,7 @@ export const PromptField = ({ input, value, onChange, onChoose }: PromptFieldPro
     return (
       <TextInput
         type={input.type === 'secret' ? 'password' : 'text'}
+        className={s.field}
         value={value}
         onChange={onChange}
         placeholder={input.placeholder ?? (input.type === 'secret' ? 'Hidden as you type' : '')}
