@@ -131,3 +131,15 @@ describe('OpenUI never phones home', () => {
     expect(read('packages/mac/vite.config.ts')).toContain("'@openuidev/devtools': path.join(import.meta.dirname, 'src/components/openui/no-devtools.ts')");
   });
 });
+
+describe('agent UI look', () => {
+  it('maps every colour react-ui uses to Beluga’s tokens, so dark mode never gets its light palette', () => {
+    const css = read('packages/mac/node_modules/@openuidev/react-ui/dist/layered/styles/index.css');
+    const ours = new Set([...read('packages/mac/src/components/openui/openui-theme.css').matchAll(/(--openui-[\w-]+):/g)].map((m) => m[1]));
+    const start = css.indexOf(':root{');
+    const defaults = new Map([...css.slice(start, css.indexOf('}', start)).matchAll(/(--openui-[\w-]+):\s*([^;]+)/g)].map((m) => [m[1], m[2]]));
+    const used = new Set([...css.matchAll(/var\((--openui-[\w-]+)/g)].map((m) => m[1]));
+    const colours = [...used].filter((v) => /oklch|rgb|#|hsl/.test(defaults.get(v!) ?? ''));
+    expect(colours.filter((v) => !ours.has(v))).toEqual([]);
+  });
+});
