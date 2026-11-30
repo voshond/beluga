@@ -214,6 +214,16 @@ describe('Continue in a new worktree with another agent (BLG-506)', () => {
   });
 });
 
+describe("a worktree that picked no agent runs its project's", () => {
+  it('names the project’s agent for its conversation, over your default', async () => {
+    const t = await controllerSetup({ defaultAgent: CODEX });
+    const ws = (await t.ctl.newWorktree(t.projectId, 'login', { quiet: true }))!;
+    const claude: AgentRef = { runtime: 'claude', label: 'Claude' };
+    expect(t.ctl.agentOf(`ws:${ws.id}`, claude)).toEqual(CODEX);
+    expect(t.ctl.followedIn(`ws:${ws.id}`)).toEqual(CODEX);
+  });
+});
+
 describe('a Claude Code conversation brought in (BLG-506 wording)', () => {
   const convo = { sessionId: 'outside', title: 'Login work', lastModified: 1, items: [{ id: 't-0', type: 'chat' as const, channel: '', from: 'me', name: 'kay', text: 'Fix the login', ts: 1, byAgent: false }] };
 

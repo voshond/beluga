@@ -170,7 +170,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
               start: (prompt, ch) => void session.askOwnClaude(prompt, ch, false, false),
               system: (ch, text, level) => session.store.dispatch({ type: 'system', channel: ch, text, level: level ?? 'info' }),
               log: () => session.store.getState().log,
-              defaultAgent: () => session.agentRef,
+              defaultAgent: (ch) => workspaces?.followedIn(ch) ?? session.agentRef,
               canResume: (id) => opts.runtime?.runtimes(id)?.capabilities.canResume ?? true,
             },
             channel,
