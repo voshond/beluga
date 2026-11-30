@@ -5,6 +5,8 @@
 # window as it starts).
 #   DRY_RUN=1 bash scripts/linux-dev/redeploy.sh    says what it would do, changes nothing
 set -euo pipefail
+# OpenUI's lang-core sends an install event from its postinstall unless this is set (docs/agent-ui.md).
+export OPENUI_TELEMETRY_DISABLED=1
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 state="${XDG_STATE_HOME:-$HOME/.local/state}/beluga-dev"

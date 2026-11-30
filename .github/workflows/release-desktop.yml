@@ -25,6 +25,10 @@ permissions:
 concurrency:
   group: release-desktop-${{ github.event.release.tag_name || inputs.tag }}
 
+# OpenUI's lang-core sends an install event from its postinstall unless this is set (docs/agent-ui.md).
+env:
+  OPENUI_TELEMETRY_DISABLED: '1'
+
 jobs:
   build:
     # Only the app's releases (CI's npm releases are tagged v<version> without -mac).

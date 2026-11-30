@@ -4,6 +4,8 @@
 # Build first and install: bash scripts/install-linux-app.sh --build
 # Install what's already built: bash scripts/install-linux-app.sh
 set -euo pipefail
+# OpenUI's lang-core sends an install event from its postinstall unless this is set (docs/agent-ui.md).
+export OPENUI_TELEMETRY_DISABLED=1
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tauri="$repo/packages/mac/src-tauri"
