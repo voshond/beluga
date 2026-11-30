@@ -6,6 +6,7 @@ import { watchToolPrompts } from '../src/core/toolbox/prompts.js';
 import { promptItems } from '../src/companion/prompt-needs.js';
 import { allNeeds } from '../src/companion/needs-you.js';
 import { createPromptToolDefs } from '../src/agent/prompt-tools.js';
+import type { PtyExit } from '../src/terminal/pty-host.js';
 
 const setup = () => {
   const store = new Store(initialState('room'));
@@ -15,12 +16,12 @@ const setup = () => {
 /** A PTY that takes output from the test and keeps what Beluga typed into it. */
 const fakePty = () => {
   const data: Array<(d: string) => void> = [];
-  const exits: Array<() => void> = [];
+  const exits: Array<(exit: PtyExit) => void> = [];
   const typed: string[] = [];
   const pty = {
     running: true,
     onData: (fn: (d: string) => void) => (data.push(fn), () => undefined),
-    onExit: (fn: () => void) => (exits.push(fn), () => undefined),
+    onExit: (fn: (exit: PtyExit) => void) => (exits.push(fn), () => undefined),
     write: (d: string) => void typed.push(d),
   };
   return {
@@ -29,7 +30,7 @@ const fakePty = () => {
     print: (d: string) => data.forEach((fn) => fn(d)),
     exit: () => {
       pty.running = false;
-      exits.forEach((fn) => fn());
+      exits.forEach((fn) => fn({ code: 0 }));
     },
   };
 };
