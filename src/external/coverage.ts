@@ -783,6 +783,8 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'toolbox.sshHosts': { refused: NO_TOOL },
   'toolbox.dismissSuggestion': { refused: NO_TOOL },
   'toolbox.acceptProposal': { refused: NO_TOOL },
+  'prompts.answer': { refused: APPROVALS },
+  'prompts.cancel': { refused: APPROVALS },
   'memory.list': { refused: NO_TOOL },
   'memory.add': { refused: NO_TOOL },
   'memory.replace': { refused: NO_TOOL },

@@ -9,6 +9,7 @@ import { FETCH_EVERY_DEFAULT } from '../shared/background-fetch.js';
 import type { NamingRules } from '../shared/naming.js';
 import { AUTOPILOT_WAIT_DEFAULT } from '../shared/autopilot-wait.js';
 import type { Review } from '../workspaces/git.js';
+import type { Prompt } from './prompts/model.js';
 import type { Project, ProjectGroup } from '../workspaces/types.js';
 import type { EnvChange } from '../workspaces/env.js';
 import type { EnvSendAsk } from '../shared/env-send.js';
@@ -286,7 +287,7 @@ export interface ToolboxSuggestion {
   readonly projectRoot: string;
   readonly name: string;
   readonly command: string;
-  readonly params?: ReadonlyArray<{ readonly name: string; readonly kind: 'host' | 'text' }>;
+  readonly params?: ReadonlyArray<import('../workspaces/toolbox.js').ToolParam>;
   readonly count?: number;
   /** A proposal that revises an existing tool (its id): Keep updates it in place. */
   readonly replaces?: string;
@@ -759,6 +760,8 @@ export interface DomainState extends CollabState, WorkState, NetworkSlice, Suppo
   readonly skillProposals: readonly SkillProposal[];
   /** What the reflection pass proposes to remember, waiting for Keep / Update or Discard (BLG-96). */
   readonly memoryProposals: readonly MemoryProposal[];
+  /** Prompts a Toolbox tool or an agent opened, waiting for the user's answer (BLG-153). Never saved. */
+  readonly prompts: readonly Prompt[];
   readonly browser: BrowserDomain;
   readonly viewer?: ViewerDomain;
   /** When each watched file was last written (fileKey), so a preview of it reads it again: a picture shows the new one. */
@@ -865,6 +868,9 @@ export type Action =
   | { type: 'skill_proposal_remove'; id: string }
   | { type: 'memory_proposal_add'; proposal: MemoryProposal }
   | { type: 'memory_proposal_remove'; id: string }
+  | { type: 'prompt_add'; prompt: Prompt }
+  | { type: 'prompt_update'; id: string; links?: readonly string[]; output?: readonly string[] }
+  | { type: 'prompt_remove'; id: string }
   | { type: 'browser_root' }
   | { type: 'browser_loading'; at: Location }
   | { type: 'browser_entries'; at: Location; entries: readonly FsEntry[] }
@@ -1022,6 +1028,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     toolboxSuggestions: [],
     skillProposals: [],
     memoryProposals: [],
+    prompts: [],
     browser: { rows: [], loading: false },
     written: {},
     focus: {},
@@ -1453,6 +1460,12 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       };
     case 'approval_remove':
       return { ...state, approvals: state.approvals.filter((a) => a.id !== action.id) };
+    case 'prompt_add':
+      return { ...state, prompts: [...state.prompts.filter((p) => p.id !== action.prompt.id), action.prompt] };
+    case 'prompt_update':
+      return { ...state, prompts: state.prompts.map((p) => (p.id === action.id ? { ...p, ...(action.links ? { links: action.links } : {}), ...(action.output ? { output: action.output } : {}) } : p)) };
+    case 'prompt_remove':
+      return { ...state, prompts: state.prompts.filter((p) => p.id !== action.id) };
     case 'toolbox_suggestion_add':
       return { ...state, toolboxSuggestions: [...state.toolboxSuggestions.filter((s) => s.id !== action.suggestion.id), action.suggestion] };
     case 'toolbox_suggestion_remove':

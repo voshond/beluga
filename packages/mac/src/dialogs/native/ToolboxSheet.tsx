@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Tool, ToolParam } from '@beluga/workspaces/toolbox.js';
+import { type Tool, type ToolParam, optionsFrom } from '@beluga/workspaces/toolbox.js';
 import { Checkbox, Field, FormSheet, Popup, SourceTag, TextArea, TextInput } from '../../components/FormSheet.js';
 import { Button, cx } from '../../components/ui.js';
 import { Icon } from '../../components/Icon.js';
@@ -27,7 +27,7 @@ function paramsFrom(command: string): ToolParam[] {
 }
 
 function agentPrompt(ask: string, tool: Tool | null): string {
-  const shape = 'Use {{param}} placeholders for values that change between runs (kind "host" for SSH host names).';
+  const shape = 'Use {{param}} placeholders for values that change between runs (kind "host" for SSH host names, kind "select" with options for a fixed set of values).';
   if (!tool) {
     return `Make me a Toolbox tool for this project: ${ask}\n\nLook at the project (its scripts, README, how it is built and run) to get the command right. ${shape} Then propose it with tool_propose.`;
   }
@@ -56,17 +56,24 @@ function ToolRow({ tool, onEdit, onAgent, onApprove, onDelete, approved }: { too
 }
 
 function ParamRow({ param, onChange }: { param: ToolParam; onChange: (p: ToolParam) => void }) {
+  const [choices, setChoices] = useState(param.options?.join(', ') ?? '');
+  const handleChoices = (text: string): void => {
+    setChoices(text);
+    onChange({ ...param, options: optionsFrom(text) });
+  };
   return (
     <div className={s.paramRow}>
       <span className={s.paramName}>{`{{${param.name}}}`}</span>
       <Popup
         value={param.kind}
-        onChange={(v) => onChange({ ...param, kind: v as ToolParam['kind'] })}
+        onChange={(v) => onChange({ name: param.name, kind: v as ToolParam['kind'], ...(v === 'select' ? { options: optionsFrom(choices) } : {}) })}
         options={[
           { value: 'text', label: 'Text' },
+          { value: 'select', label: 'One of a few choices' },
           { value: 'host', label: 'SSH host (from ~/.ssh/config)' },
         ]}
       />
+      {param.kind === 'select' ? <TextInput value={choices} onChange={handleChoices} placeholder="claude, codex" aria-label={`Choices for ${param.name}`} /> : null}
     </div>
   );
 }
@@ -136,7 +143,9 @@ export function ToolboxSheet({ menu, close }: NativeMenuProps<'toolbox'>) {
     const command = form.command.trim();
     if (!name) return 'Enter a name for this tool.';
     if (!command) return 'Enter a command.';
-    const mutableParams = params.length ? (params.map((p) => ({ name: p.name, kind: p.kind }))) : undefined;
+    const unchosen = params.find((p) => p.kind === 'select' && !p.options?.length);
+    if (unchosen) return `Give the choices for {{${unchosen.name}}}, separated by commas.`;
+    const mutableParams = params.length ? params.map((p) => ({ name: p.name, kind: p.kind, ...(p.kind === 'select' ? { options: [...(p.options ?? [])] } : {}) })) : undefined;
     const apiArg = { name, command, ...(mutableParams ? { params: mutableParams } : {}), source: (form.team ? 'team' : 'personal') as 'team' | 'personal' };
     const p = editing
       ? api.toolbox.update(projectRoot, editing.id, apiArg)

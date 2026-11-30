@@ -244,3 +244,8 @@
 .tone_fail {
   color: var(--error);
 }
+.paramText {
+  flex-shrink: 1;
+  min-width: 80px;
+  max-width: 160px;
+}

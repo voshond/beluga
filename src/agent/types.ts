@@ -188,6 +188,8 @@ export interface AgentRunInput {
   readonly initiativeBrief?: string;
   /** Your own runs: project Toolbox tools (BLG-75): list, run and propose named commands. */
   readonly toolboxTools?: ToolboxTools;
+  /** Your own runs: ask you one thing in a dialog, wherever you are (BLG-153). */
+  readonly promptTools?: PromptTools;
   /** Your own runs: your shared skills (BLG-98): read them, and propose a new one or a fix behind a card. */
   readonly skillTools?: SkillTools;
   /** Your own runs: Beluga's memory (core/memory, BLG-95), what it holds and the tools to keep it. Never a friend's run. */
@@ -781,7 +783,12 @@ export interface CallNotesTools {
 export interface ToolboxTools {
   list(projectRoot?: string): string;
   run(nameOrId: string, params?: Readonly<Record<string, string>>, projectRoot?: string): string | Promise<string>;
-  propose(draft: { name: string; command: string; params?: Array<{ name: string; kind: 'host' | 'text' }>; projectRoot?: string }): string | Promise<string>;
+  propose(draft: { name: string; command: string; params?: Array<import('../workspaces/toolbox.js').ToolParam>; projectRoot?: string }): string | Promise<string>;
+}
+
+/** The prompt dialog as an agent tool (agent/prompt-tools.ts, server `beluga_prompt`, BLG-153): ask and wait for the answer. */
+export interface PromptTools {
+  ask(spec: import('../core/prompts/model.js').PromptSpec): Promise<import('../core/prompts/model.js').PromptAnswer>;
 }
 
 /** Your shared skills as agent tools (agent/skill-tools.ts, server `beluga_skills`, BLG-98). A refusal throws with its reason. */

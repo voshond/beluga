@@ -66,6 +66,8 @@ const ALWAYS_OK = new Set([
   ...['plan_get', 'plan_write', 'plan_update', 'plan_gate', 'plan_review', 'plan_start_task', 'plan_message_task', 'plan_stop_task', 'plan_pause', 'plan_ask', 'plan_handback'].map((n) => `mcp__beluga_plan__${n}`),
   // Toolbox (core/toolbox, BLG-75): only your own runs have them. tool_run opens a Terminal tab you see live; tool_propose creates a pending card you must keep or discard.
   ...['tool_list', 'tool_run', 'tool_propose'].map((n) => `mcp__beluga_tools__${n}`),
+  // Prompts (core/prompts, BLG-153): only your own runs have it. It only asks you; nothing happens until you answer.
+  'mcp__beluga_prompt__prompt_user',
   // Shared skills (core/skill-proposals, BLG-98): only your own runs have them. A proposal is a card you keep or discard; nothing is written before.
   ...['skill_read', 'skill_propose', 'skill_propose_change'].map((n) => `mcp__beluga_skills__${n}`),
   // Beluga's memory (core/memory, BLG-95): only your own runs have it. Each write is capped, refuses secrets, and you see and edit it all in Settings.

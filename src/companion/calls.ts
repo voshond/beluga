@@ -77,6 +77,9 @@ export const PhoneCalls = {
   'inbox.unread': entry('inbox.unread', done),
   'questions.answer': entry('questions.answer', done),
   'questions.pick': entry('questions.pick', done),
+  // 1.69 (BLG-153): a prompt a running tool or an agent opened, answered or closed.
+  'prompts.answer': entry('prompts.answer', done),
+  'prompts.cancel': entry('prompts.cancel', done),
   'invites.letIn': entry('invites.letIn', done),
   'invites.decline': entry('invites.decline', done),
   'workspaces.load': entry('workspaces.load', done),

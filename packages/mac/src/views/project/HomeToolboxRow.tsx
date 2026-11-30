@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useRef, useState } from "react";
-import type { Tool, ToolReport, ToolReportStatus } from "@beluga/workspaces/toolbox.js";
+import { type Tool, type ToolParam, type ToolReport, type ToolReportStatus, toolParamsOf } from "@beluga/workspaces/toolbox.js";
 import { Icon } from "../../components/Icon.js";
 import { Button, Working, cx } from "../../components/ui.js";
 import { Xterm } from "../Xterm.js";
@@ -15,7 +15,14 @@ export type ToolView = {
   readonly result: ToolReport | undefined;
   /** What the row says under the name: the tool's own report, else the last line it printed. */
   readonly line: string | undefined;
-  readonly needsHost: boolean;
+  /** It has params to fill before it runs. */
+  readonly needsParams: boolean;
+};
+
+const paramHint = (p: ToolParam): string => {
+  if (p.kind === "host") return "Asks for an SSH host";
+  if (p.kind === "select") return `Asks for one of: ${(p.options ?? []).join(", ")}`;
+  return "Asks for a value";
 };
 
 type ToolRowProps = {
@@ -81,7 +88,7 @@ function WatchPopup({ view, run, busy, onRun }: { view: ToolView; run: number; b
 
 export function ToolRow({ view, run, busy, watching, onWatch, onRun }: ToolRowProps) {
   const flash = useFlash(view.running, view.result?.status);
-  const params = view.tool.params ?? [];
+  const params = toolParamsOf(view.tool);
   const tone = view.result && !view.running ? t[`tone_${view.result.status}`] : undefined;
 
   const handleWatch = (): void => {
@@ -101,7 +108,7 @@ export function ToolRow({ view, run, busy, watching, onWatch, onRun }: ToolRowPr
           <span className={t.nameLine}>
             <span className={t.name}>{view.tool.name}</span>
             {params.map((p) => (
-              <span key={p.name} className={t.param} title={p.kind === "host" ? "Asks for an SSH host" : "Asks for a value"}>{`{{${p.name}}}`}</span>
+              <span key={p.name} className={t.param} title={paramHint(p)}>{`{{${p.name}}}`}</span>
             ))}
           </span>
           {view.line ? <span className={cx(t.trail, tone)}>{view.line}</span> : null}

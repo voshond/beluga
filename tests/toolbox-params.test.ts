@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { shellQuote, substituteParams, extractParamNames, normalizeCommandSig } from '../src/workspaces/toolbox.js';
+import { ToolParamSchema, extractParamNames, firstValueOf, normalizeCommandSig, optionsFrom, paramProblem, shellQuote, substituteParams, toolParamsOf } from '../src/workspaces/toolbox.js';
 
 describe('shellQuote', () => {
   it('passes safe values through', () => {
@@ -93,5 +93,35 @@ describe('normalizeCommandSig', () => {
   it('truncates long commands at 200 chars', () => {
     const long = 'echo ' + 'x'.repeat(300);
     expect(normalizeCommandSig(long).length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe('select params and what a run needs (BLG-153)', () => {
+  const command = 'ssh -t {{host}} node dist/login.js {{provider}}';
+  const params = [{ name: 'host', kind: 'host' as const }, { name: 'provider', kind: 'select' as const, options: ['claude', 'codex'] }];
+
+  it('refuses a run with a param left out, which would reach the command as {{name}}', () => {
+    expect(paramProblem(command, params, { host: 'nas' })).toBe('Give a value for {{provider}}.');
+    expect(paramProblem('echo {{msg}}', undefined, {})).toBe('Give a value for {{msg}}.');
+  });
+
+  it('takes only one of a select param’s options', () => {
+    expect(paramProblem(command, params, { host: 'nas', provider: 'gemini' })).toBe('{{provider}} must be one of: claude, codex.');
+    expect(paramProblem(command, params, { host: 'nas', provider: 'codex' })).toBeUndefined();
+  });
+
+  it('lists every param in the command, undeclared ones as text, and picks the first option', () => {
+    expect(toolParamsOf({ command: `${command} {{extra}}`, params })).toEqual([...params, { name: 'extra', kind: 'text' }]);
+    expect(firstValueOf(params[1]!, [])).toBe('claude');
+    expect(firstValueOf(params[0]!, ['arch', 'nas'])).toBe('arch');
+  });
+
+  it('reads options typed on one line', () => {
+    expect(optionsFrom('claude, codex|claude\n gemini ')).toEqual(['claude', 'codex', 'gemini']);
+  });
+
+  it('wants options on a select param', () => {
+    expect(ToolParamSchema.safeParse({ name: 'provider', kind: 'select' }).success).toBe(false);
+    expect(ToolParamSchema.safeParse(params[1]).success).toBe(true);
   });
 });

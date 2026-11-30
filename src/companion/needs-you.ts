@@ -11,6 +11,7 @@ import { firstLine, sentinelById } from '../core/sentinel/model.js';
 import { type PlanView as PlanProgress, planView } from '../core/plans/progress.js';
 import { type NeedsYou, Topic } from './protocol.js';
 import { plainLine, stripCode } from './strip.js';
+import { promptItems } from './prompt-needs.js';
 import { agentLabel } from '../shared/agent-label.js';
 import { skillChangeDetail } from '../shared/agent-setup.js';
 import { type AgentRef, defaultAgentOf } from '../protocol.js';
@@ -780,6 +781,7 @@ export function waitingNeeds(state: DomainState): NeedsYou[] {
     ...toolboxSuggestionItems(state),
     ...skillProposalItems(state),
     ...memoryProposalItems(state),
+    ...promptItems(state.prompts),
   ];
 }
 
