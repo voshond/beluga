@@ -48,6 +48,7 @@ import { fallbackFor } from '../shared/runtime-fallbacks.js';
 import { agentForAsk } from './gateway/serve.js';
 import { fromMachine } from './client-context.js';
 import { buildPreviewAppend } from '../agent/preview-prompt.js';
+import { buildAgentUiAppend } from '../agent/agent-ui-prompt.js';
 import { buildWritingStyleAppend } from '../shared/writing-style.js';
 import { experimentOn } from '../shared/experiments.js';
 import { type RoutedRun, type TaskRoute, routableRuntime, routedRun } from './board/routing.js';
@@ -1635,6 +1636,7 @@ export class AgentHost {
       const chats = withRecall(this.links.toolsFor({ from, external: Boolean(external), channel: body.channel, chain: () => chain, signal: controller.signal }), learn);
       // Live previews (Settings › Experimental): your own runs in a project's folder learn to show what they build.
       const previewBrief = from === this.selfId && place && experimentOn(this.store.getState().prefs.experiments, 'previews') ? buildPreviewAppend() : undefined;
+      const agentUiBrief = from === this.selfId && experimentOn(this.store.getState().prefs.experiments, 'openui') ? buildAgentUiAppend() : undefined;
       const servedTo = from === this.selfId && !remote ? this.deps.servedTo?.() : undefined;
       // A plan's home conversation (a main folder's chat, often): the plan's tools.
       const plans = from !== this.selfId || place?.syncMain ? undefined : this.deps.plans?.(body.channel, from, body.requestId.startsWith('compact-') ? undefined : body.prompt, () => ({ ...chain }));
@@ -1717,6 +1719,7 @@ export class AgentHost {
         ...(mcpTools ? { mcpTools } : {}),
         ...(chats ? { chatTools: chats } : {}),
         ...(previewBrief ? { previewBrief } : {}),
+        ...(agentUiBrief ? { agentUiBrief } : {}),
         ...(servedTo ? { servedTo } : {}),
         ...this.writingOf(),
         ...(sentinel ? { sentinelTools: sentinel.tools, sentinelBrief: sentinel.brief, ...(sentinel.dashboard ? { dashboardTools: sentinel.dashboard } : {}) } : {}),

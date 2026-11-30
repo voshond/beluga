@@ -25,7 +25,8 @@
     "dev": "tsx src/cli.ts daemon --keep-alive demo",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage"
+    "test:coverage": "vitest run --coverage",
+    "prompt:agent-ui": "tsx scripts/agent-ui-prompt.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.301",

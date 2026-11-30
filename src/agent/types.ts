@@ -179,6 +179,8 @@ export interface AgentRunInput {
   readonly chatVars?: readonly string[];
   /** Live previews are on (Settings › Experimental): what Claude is told about showing them. */
   readonly previewBrief?: string;
+  /** Agent UI is on (Settings › Experimental): how to write a beluga-ui block. */
+  readonly agentUiBrief?: string;
   /** Beluga's web port serves the network: the name or address other computers reach this one at. */
   readonly servedTo?: string;
   /** How the owner wants the agent to write (Settings › Agent › Writing style; shared/writing-style.ts). */
