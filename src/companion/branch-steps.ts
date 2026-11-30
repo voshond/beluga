@@ -33,7 +33,7 @@ export async function branchStep(s: Session, topic: string, step: PhoneBranchSte
     case 'merge_pr':
     case 'merge_auto':
     case 'merge_admin': {
-      const r = await needBench().mergePr(id, { method: 'squash', ...(step === 'merge_auto' ? { auto: true } : step === 'merge_admin' ? { admin: true } : {}) });
+      const r = await needBench().mergePr(id, { ...(step === 'merge_auto' ? { auto: true } : step === 'merge_admin' ? { admin: true } : {}) });
       return { ok: r.ok, message: r.message };
     }
     case 'cancel_auto':

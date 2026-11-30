@@ -190,6 +190,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'workbench.setScript': 'covered',
   'workbench.shareScripts': 'gated',
   'workbench.setPrInstructions': { refused: PR_INSTRUCTIONS },
+  'workbench.setPrSettings': { refused: PR_INSTRUCTIONS },
   'workbench.reviewGuide': { refused: REVIEW_GUIDE },
   'workbench.setReviewGuidePrompt': { refused: REVIEW_GUIDE },
   'workbench.generateReviewGuide': { refused: REVIEW_GUIDE },

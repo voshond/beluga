@@ -464,6 +464,8 @@ export const API = {
   'workbench.shareScripts': args(id),
   // Your own instructions for every pull request your agent writes in a project ('' clears them); kept in Beluga, not committed.
   'workbench.setPrInstructions': args(id, z.string().max(8000)),
+  // A project's own pull request settings (Project Settings › Pull Requests): how they merge (null: the way you last merged) and their description template ('' clears it). Kept in Beluga, not committed.
+  'workbench.setPrSettings': args(id, z.object({ mergeMethod: z.enum(['squash', 'merge', 'rebase']).nullable().optional(), prTemplate: z.string().max(8000).optional() }).strict()),
   // A project's review guide (workspaces/review-guide.ts), kept in Beluga: how it is now and the prompt that writes it. → { info?, prompt, custom }
   'workbench.reviewGuide': args(id),
   // The prompt that writes it ('' goes back to the built-in one).
@@ -496,7 +498,7 @@ export const API = {
   'workbench.continueAfterMerge': args(id),
   'workbench.openPr': args(id),
   // Merge a worktree's PR on GitHub (gh pr merge); auto: once its checks pass. → { ok, result | reason, message }
-  'workbench.mergePr': args(id, z.object({ method: z.enum(['squash', 'merge', 'rebase']), auto: opt(bool), deleteBranch: opt(bool), admin: opt(bool) }).strict()),
+  'workbench.mergePr': args(id, z.object({ method: z.enum(['squash', 'merge', 'rebase']).optional(), auto: opt(bool), deleteBranch: opt(bool), admin: opt(bool) }).strict()),
   // A PR's one-click step on GitHub: bring its base in ('update_branch') or mark a draft ready ('ready') → { ok, message }.
   'workbench.prStep': args(id, z.enum(['update_branch', 'ready'])),
   // Push a worktree's commits to its open PR (GitHub's checks and conflicts were for an older commit) → { ok, message, trouble? }.

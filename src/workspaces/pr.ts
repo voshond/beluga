@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import path from 'node:path';
 import type { PrCheck, PrFork, PullRequest } from '../core/work-store.js';
 import { GIT_IN_ENGLISH, pullHeadRef } from './git.js';
+import { type MergeMethod, prTemplateStep } from './pr-settings.js';
 import { buildReviewGuidePrStep } from './review-guide.js';
 import { belugaHome } from './store.js';
 import { belugaEnv } from '../core/beluga-env.js';
@@ -80,6 +81,8 @@ export interface PrContext {
   readonly ticket?: string;
   /** The project's review guide (review-guide.ts): the work is checked against it before it's pushed. */
   readonly reviewGuide?: string;
+  /** The project's description template (pr-settings.ts): it replaces the description format above. */
+  readonly template?: string;
   /** The title rule in force (shared/naming.ts: the project's, else Settings'; BLG-1033). */
   readonly titleRule?: string;
 }
@@ -93,8 +96,9 @@ export function buildPrPrompt(ctx: PrContext, template = customPrPrompt() ?? DEF
   const title = ctx.titleRule?.trim() ? `\n\n${prTitleRuleText(ctx.titleRule)}` : '';
   const extra = ctx.extra?.trim() ? `\n\nFor this pull request, also: ${ctx.extra.trim()}` : '';
   const ticket = ctx.ticket ? `\n\nThis work is for ticket ${ctx.ticket}: start the pull request's title with "${ctx.ticket}: " so the tracker links it.` : '';
-  const guide = ctx.reviewGuide ? `\n\n${buildReviewGuidePrStep(ctx.reviewGuide)}` : '';
-  return `${filled}${guide}${project}${yours}${title}${extra}${ticket}`;
+  const body = ctx.template?.trim() ? `\n\n${prTemplateStep(ctx.template)}` : '';
+  const guide = ctx.reviewGuide ? `\n\n${buildReviewGuidePrStep(ctx.reviewGuide, Boolean(body))}` : '';
+  return `${filled}${body}${guide}${project}${yours}${title}${extra}${ticket}`;
 }
 
 /** Ask Claude to fix the failing checks on a PR. */
@@ -605,7 +609,7 @@ export async function listPrs(dir: string): Promise<{ prs: Map<string, PullReque
   return { prs, full: count >= PR_LIST_LIMIT };
 }
 
-export type MergeMethod = 'squash' | 'merge' | 'rebase';
+export type { MergeMethod };
 
 export interface MergeOptions {
   readonly method: MergeMethod;

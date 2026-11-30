@@ -301,6 +301,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
         return initiatives && ws ? initiativeReportFor(initiatives, opts.store.getState().initiatives.items, ws) : undefined;
       },
       reviewGuide: (channel) => workbench?.reviewGuideForRun(channel),
+      prSettings: (channel) => workbench?.prSettingsForRun(channel),
       terminalDriving: (channel) => agentTerms?.driving(channel) ?? false,
       toolbox: (channel) => {
         const service = toolboxOf(session);

@@ -206,6 +206,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'workbench.setScript': 'drive',
   'workbench.shareScripts': 'drive',
   'workbench.setPrInstructions': 'drive',
+  'workbench.setPrSettings': 'drive',
   'workbench.reviewGuide': 'drive',
   'workbench.setReviewGuidePrompt': 'drive',
   'workbench.generateReviewGuide': 'drive',

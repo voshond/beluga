@@ -1,7 +1,6 @@
-import { useState } from 'react';
 import type { BranchState, BranchStep, BranchTone } from '@beluga/core/branch-state.js';
 import type { MergeMethod } from '@beluga/workspaces/pr.js';
-import { lastMethod, rememberMethod } from '../dialogs/native/PullRequestSheet.js';
+import { useMergeMethod } from '../dialogs/native/PullRequestSheet.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { type ActionItem, ActionsDropdown } from '../components/SpecMenu.js';
 import { Button, Tip, cx } from '../components/ui.js';
@@ -79,7 +78,7 @@ export function BranchPill({ wsId, branch, fold = 'none' }: BranchProps) {
 export function BranchControl({ wsId, branch, fold = 'none' }: BranchProps) {
   const api = useApi();
   const actions = useActions();
-  const [method, setMethod] = useState<MergeMethod>(lastMethod);
+  const [method, setMethod] = useMergeMethod(wsId);
   // This worktree's, not the component's: it's the same one when you switch to another worktree.
   const busy = useWsBusy(wsId);
   // The way you last created a pull request leads, in every worktree.
@@ -87,7 +86,6 @@ export function BranchControl({ wsId, branch, fold = 'none' }: BranchProps) {
 
   const merge = (how: MergeMethod, mode?: 'auto' | 'admin'): void => {
     setMethod(how);
-    rememberMethod(how);
     // Workbench says how it went (a toast), and GitHub's new state shows here.
     // Couldn't reach GitHub (gh logged out, no network): the card says why and how to fix it.
     void whileBusy(wsId, async () => showGitTrouble(wsId, await api.workbench.mergePr(wsId, { method: how, ...(mode ? { [mode]: true } : {}) }), 'none'));

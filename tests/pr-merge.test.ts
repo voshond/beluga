@@ -106,7 +106,9 @@ function bench(start: PullRequest | undefined, answer: (opts: MergeOptions) => P
   const ws: Record<string, unknown> = { id: 'auth', name: 'auth', kind: 'worktree', branch: 'klaud/auth', path: at, projectId: 'p1', status: { changed: 0, ahead: 2, behind: 0 } };
   // Whether the PR's head holds HEAD's commits (pr.ts headCarries): unknown unless a test says.
   let carries: { head?: string; carries?: boolean } = {};
-  const manager = { list: [{ id: 'p1', workspaces: [ws] }], find: (id: string) => (id === ws.id ? ws : undefined), setMergeWait: (_id: string, wait: unknown) => void (ws.mergeWhenReady = wait) };
+  // Your settings for the project (Project Settings › Pull Requests): none unless a test says.
+  let yours: { mergeMethod?: MergeOptions['method'] } = {};
+  const manager = { list: [{ id: 'p1', workspaces: [ws] }], find: (id: string) => (id === ws.id ? ws : undefined), yourScripts: () => yours, setMergeWait: (_id: string, wait: unknown) => void (ws.mergeWhenReady = wait) };
   let clock = 1_000_000;
   let github = start;
   const merges: Array<{ dir: string; number: number; opts: MergeOptions }> = [];
@@ -154,7 +156,8 @@ function bench(start: PullRequest | undefined, answer: (opts: MergeOptions) => P
   const github$ = (next: PullRequest | undefined): void => void (github = next);
   const later = (ms: number): void => void (clock += ms);
   const here = (next: typeof carries): void => void (carries = next);
-  return { wb, store, ws, merges, pushes, cancels, deleted, toasts, notices, views, github: github$, later, here, pr: () => store.getState().prs.auth };
+  const settings = (next: typeof yours): void => void (yours = next);
+  return { wb, store, ws, merges, pushes, cancels, deleted, toasts, notices, views, github: github$, later, here, settings, pr: () => store.getState().prs.auth };
 }
 
 describe('Workbench.mergePr', () => {
@@ -388,6 +391,14 @@ describe('Workbench.mergePr', () => {
       expect(await branchStep(phone, 'conv:ws:auth', 'merge_pr')).toEqual({ ok: true, message: 'Merged PR #42' });
       expect(b.pushes).toEqual(['klaud/auth']);
       expect(b.merges.map((m) => m.opts)).toEqual([{ method: 'squash', matchHead: 'eee5555' }]);
+    });
+
+    it('the phone’s Merge merges the project’s way, when it has one', async () => {
+      const b = bench(pr(), () => pr({ state: 'MERGED' }));
+      b.settings({ mergeMethod: 'merge' });
+      const phone = { store: b.store, workspaces: { manager: { find: (id: string) => (id === 'auth' ? b.ws : undefined) } }, workbench: b.wb } as unknown as Session;
+      expect(await branchStep(phone, 'conv:ws:auth', 'merge_pr')).toEqual({ ok: true, message: 'Merged PR #42' });
+      expect(b.merges.map((m) => m.opts.method)).toEqual(['merge']);
     });
 
     it('GitHub refusing because the head moved says so plainly', () => {

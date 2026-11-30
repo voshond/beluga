@@ -210,6 +210,7 @@ export const PHONE: Record<Method, Side> = {
   'workbench.setScript': 'mac',
   'workbench.shareScripts': 'mac',
   'workbench.setPrInstructions': 'mac',
+  'workbench.setPrSettings': 'mac',
   'workbench.reviewGuide': 'mac',
   'workbench.setReviewGuidePrompt': 'mac',
   'workbench.generateReviewGuide': 'mac',

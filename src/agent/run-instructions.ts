@@ -10,6 +10,7 @@ import { type ShellSetup, buildAskOnlyAppend, buildChatRecallAppend, buildChatSe
 import { buildSkillProposeAppend } from './skill-tools.js';
 import { buildLeanAppend, buildTurnAppend } from './lean-prompt.js';
 import { buildSyncMainAppend } from './sync-main.js';
+import { buildPrSettingsAppend } from '../workspaces/pr-settings.js';
 import { reviewGuideAppend } from '../workspaces/review-guide.js';
 import { buildTerminalAppend } from './terminal-prompt.js';
 import type { AgentRunInput } from './types.js';
@@ -85,6 +86,14 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
     source: 'Project Settings › Review Guide',
     text: (c) => c.input.reviewGuideBrief ?? '',
     sample: () => reviewGuideAppend('~/.beluga/review-guides/your-project/guide.md'),
+  },
+  {
+    id: 'pr-settings',
+    label: 'Pull request settings',
+    when: 'Your own runs in a project with its own merge method or PR template',
+    source: 'Project Settings › Pull Requests',
+    text: (c) => c.input.prSettingsBrief ?? '',
+    sample: () => buildPrSettingsAppend({ mergeMethod: 'merge', prTemplate: '## What\n\n## Why' }),
   },
   { id: 'scratch', label: 'Scratch folder', when: 'Worktree runs, with Scratch folder on', source: 'src/agent/prompt.ts', text: (c) => (c.input.scratchDir ? buildScratchAppend(c.input.scratchDir) : ''), sample: () => buildScratchAppend('.beluga/scratch') },
   {

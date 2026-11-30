@@ -50,6 +50,20 @@ export function rememberMethod(how: MergeMethod): void {
   }
 }
 
+/**
+ * How a worktree's pull request merges: what you picked here, else its project's setting (Project
+ * Settings › Pull Requests), else the way you last merged. A pick in a project with a setting is for that merge only.
+ */
+export function useMergeMethod(wsId: string): readonly [MergeMethod, (how: MergeMethod) => void] {
+  const projectMethod = useApp((st) => st.projects.find((p) => p.workspaces.some((w) => w.id === wsId))?.scripts?.mergeMethod);
+  const [picked, setPicked] = useState<MergeMethod>();
+  const pick = (how: MergeMethod): void => {
+    setPicked(how);
+    if (!projectMethod) rememberMethod(how);
+  };
+  return [picked ?? projectMethod ?? lastMethod(), pick];
+}
+
 /** Each CI check, live: spinner while it runs, ✓ or ✗ when done, how long, and its page. */
 export function CheckList({ checks, summary = true }: { checks: readonly PrCheck[]; summary?: boolean }) {
   const running = checks.some((c) => c.state === 'in_progress');
@@ -88,13 +102,13 @@ export function CheckList({ checks, summary = true }: { checks: readonly PrCheck
 }
 
 /**
- * Merge on GitHub: the button merges the way you last did (squash at first); its menu picks
+ * Merge on GitHub: the button merges the project's way, else the way you last did (squash at first); its menu picks
  * another way, "Merge When Checks Pass" while something is still to come, or "Merge Now,
  * Skipping Checks" (an admin's override) when checks or a review are in the way.
  */
 export function MergeButton({ wsId, pr, onError, size }: { wsId: string; pr: PullRequest; onError: (message: string | undefined) => void; size?: 'small' }) {
   const api = useApi();
-  const [method, setMethod] = useState<MergeMethod>(lastMethod);
+  const [method, setMethod] = useMergeMethod(wsId);
   const [busy, setBusy] = useState(false);
   // Commits here the PR doesn't have (BLG-840): never merged without them. Push and Merge pushes
   // them, then merges once their checks pass (the daemon pushes first whichever way you merge).
@@ -103,7 +117,6 @@ export function MergeButton({ wsId, pr, onError, size }: { wsId: string; pr: Pul
     const mode = picked ?? (gap ? 'auto' : undefined);
     if (busy) return;
     setMethod(how);
-    rememberMethod(how);
     setBusy(true);
     onError(undefined);
     try {

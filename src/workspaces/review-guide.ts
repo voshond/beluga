@@ -208,12 +208,17 @@ export const reviewGuideAppend = (guide: string, brief?: string): string =>
 /** The same for a project as its files are now ('' when it has no guide). */
 export const buildReviewGuideAppend = (root: string): string => (reviewGuideInfo(root) ? reviewGuideAppend(reviewGuideFile(root), readText(reviewBriefFile(root))) : '');
 
-/** What a pull request your agent writes does first, in a project with a guide (pr.ts adds it to the PR prompt). */
-export const buildReviewGuidePrStep = (guide: string): string =>
+/**
+ * What a pull request your agent writes does first, in a project with a guide (pr.ts adds it to the PR prompt).
+ * `template`: the project has its own description template, so the checks go where it says, not in a section of their own.
+ */
+export const buildReviewGuidePrStep = (guide: string, template = false): string =>
   [
     `Before you push or open the pull request, check the work against this project's review guide, \`${guide}\` (kept by Beluga, outside the repository: never copy or commit it):`,
     '1. Read it, and the pattern files it names for the areas this diff touches.',
     '2. Go through the diff against its rules, its "AI pitfalls" table and its "Checks before a pull request" list. Fix and commit what breaks one; leave anything outside this change alone.',
     '3. Run the check commands it lists, and fix what fails because of this change.',
-    '4. In the description, add a "## Checked" section: the checks you ran and their result, and anything you could not run or that did not pass.',
+    template
+      ? "4. Report the checks you ran and their result in your reply, and anything you could not run or that did not pass. The description follows the project's template: put them there only where it has a place for them."
+      : '4. In the description, add a "## Checked" section: the checks you ran and their result, and anything you could not run or that did not pass.',
   ].join('\n');
