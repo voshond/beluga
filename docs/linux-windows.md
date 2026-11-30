@@ -68,7 +68,8 @@ from `tauri.linux.conf.json`.
 
 ## Checks and releases
 
-- `ci.yml` runs the tests on Ubuntu. macOS and Windows are tested locally.
+- `ci.yml` runs the tests on Ubuntu, in two halves. A failed test runs again
+  up to twice on CI. macOS and Windows are tested locally.
 - `desktop.yml` builds the Rust shell with clippy and runs its tests on Linux and Windows. It
   runs by hand only (Actions → Run workflow).
 - `release-desktop.yml` runs when a `-mac` release is published (or by hand for a tag). It

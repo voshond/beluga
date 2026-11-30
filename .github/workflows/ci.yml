@@ -1,7 +1,7 @@
 name: CI
 
-# Every pull request and push to main: the types check and the tests pass on Linux. macOS and
-# Windows run locally (npx vitest run on that machine); their runners were slow and flaky here.
+# Every pull request and push to main: the types check and the tests pass on Linux, in two halves.
+# macOS and Windows run locally (npx vitest run on that machine); their runners were slow and flaky here.
 on:
   pull_request:
   push:
@@ -15,6 +15,11 @@ concurrency:
 
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/2, 2/2]
+    name: test (ubuntu-latest, ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -22,12 +27,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            packages/mac/package-lock.json
       - run: npm ci
       # The types check covers the Mac app's shared files too (its Markdown pipeline).
       - run: npm ci
         working-directory: packages/mac
       - run: npm run typecheck
-      - run: npm test
+        if: matrix.shard == '1/2'
+      - run: npm test -- --shard=${{ matrix.shard }}
 
   # The server install (scripts/build-server.mjs, scripts/install.sh): built, installed as people
   # install it (no sudo, into ~/.beluga/server), started, asked how it is and stopped.

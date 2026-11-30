@@ -53,11 +53,29 @@ daemon or the Mac app, check the phone too, in the same change:
 - Raise `android.versionCode` in `packages/companion/app.json` every release.
 - The first release with the new key (the one after 1.7.0) must tell phone users, once: uninstall Beluga and Beluga Link, install this version, pair again. More in `docs/updates.md` ("The phone app's signing key").
 
+## Which tests to write
+
+The suite is big and every test is paid on every run. Write the test that would catch a real
+break, not one for every change:
+
+- **Test the rule, not the story.** A fix gets a test where the logic lives (a function, on fixed
+  inputs), not a new end-to-end run of the feature. A test that builds a demo Mac
+  (`createDemoWorkspaces`, about 3 s each) or a testnet is for a feature's main path, once: add
+  your case to that test, or test the piece underneath.
+- **No test of wording or layout.** Don't assert a label's text, a source file's contents or the
+  order lines land in. Those change on purpose and fail for nothing.
+- **No test of what Node, git or the OS already do** (a child inherits its niceness, a file is
+  written).
+- **Under a second each,** unless it's a feature's main path. A slow test you'd write anyway:
+  make it cheaper (smaller fixture, fewer rounds) before adding it.
+- **Not sure it's worth it? Don't add it.** Say in the PR what you checked by hand instead.
+
 ## Tests that pass everywhere
 
-Your run is on a fast, quiet Mac. CI also runs every test on Linux and Windows, on shared runners
-that stall for seconds, and a PR then fails for a test it never touched. Most failed runs were that,
-not a real break. So a test you write or change:
+Your run is on a fast, quiet Mac. CI runs every test on Linux (and on main, macOS and Windows), on
+shared runners that stall for seconds, and a PR then fails for a test it never touched. Most failed
+runs were that, not a real break; CI now retries a failed test twice, which hides a flake but
+doesn't fix it. So a test you write or change:
 
 - **Waits for a condition, never for a time.** `waitFor(() => …)` (`tests/helpers.ts`), not
   `setTimeout(r, 150)` then an `expect`. A step that needs two things at once holds until both
@@ -86,6 +104,6 @@ longer timeout alone only makes it fail less often.
 `npm run typecheck`, `npx vitest run`, and in `packages/companion`: `npm run typecheck`.
 
 Run the whole `npx vitest run` after your last change, before you commit. CI only runs the tests on
-Linux; macOS and Windows are checked locally. The Mac app's e2e (`npm run e2e` in `packages/mac`)
+Linux (a failed test runs again up to twice there); macOS and Windows are checked locally. The Mac app's e2e (`npm run e2e` in `packages/mac`)
 and the Rust shell (`cargo clippy` and `cargo test` in `packages/mac/src-tauri`) run locally too, or
 by hand from Actions (`mac.yml`, `desktop.yml`).

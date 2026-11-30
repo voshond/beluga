@@ -1,4 +1,4 @@
-import type { PromptInput } from '@beluga/core/prompts/model.js';
+import type { PromptInput } from '../../../../src/core/prompts/model.js';
 
 /** The prompt dialog's words and rules (PromptDialog.tsx, BLG-153), apart from React so tests reach them. */
 
