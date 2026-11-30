@@ -9,6 +9,10 @@ concurrency:
   group: mac-${{ github.ref }}
   cancel-in-progress: true
 
+# OpenUI's lang-core sends an install event from its postinstall unless this is set (docs/agent-ui.md).
+env:
+  OPENUI_TELEMETRY_DISABLED: '1'
+
 jobs:
   mac:
     runs-on: macos-latest

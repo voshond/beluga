@@ -77,7 +77,14 @@ export default defineConfig({
   plugins: [react(), daemonEndpoint(), pdfjsAssets()],
   // What a pointer reveals on hover, always shown on a touch screen (a phone's browser: BLG-6).
   css: { postcss: { plugins: [touchReveal()] } },
-  resolve: { alias: { '@beluga': path.join(repo, 'src') } },
+  resolve: {
+    alias: {
+      '@beluga': path.join(repo, 'src'),
+      // react-lang mounts OpenUI's inspector from a CDN while developing (docs/agent-ui.md): never here.
+      '@openuidev/devtools': path.join(import.meta.dirname, 'src/components/openui/no-devtools.ts'),
+    },
+    dedupe: ['react', 'react-dom', 'zod', '@radix-ui/react-tooltip'],
+  },
   clearScreen: false,
   // Loaded only when the first graph or chart shows (components/graph, components/views/Chart):
   // bundled up front, so that moment doesn't make the dev server reload the page.

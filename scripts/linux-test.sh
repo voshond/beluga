@@ -46,6 +46,7 @@ exec docker run --rm \
   -w /work \
   -e CI=1 \
   -e KLAUD_TEST_SLOTS=1 \
+  -e OPENUI_TELEMETRY_DISABLED=1 \
   node:24-bookworm \
   sh -c '
     set -e

@@ -13097,5 +13097,16 @@
  "Turn on the Beluga network in Settings to share with friends.": "在设置中打开 Beluga 网络，即可与朋友共享。",
  "No friends yet.": "还没有朋友。",
  "whole project": "整个项目",
- "Checking {0}’s Mac…": "正在检查 {0} 的 Mac…"
+ "Checking {0}’s Mac…": "正在检查 {0} 的 Mac…",
+ "Agent UI": "智能体界面",
+ "Your agent can draw small interactive screens in its answers and reports: cards, tabs, forms, decisions, tables, charts and diagrams.": "你的智能体可以在回答和报告中绘制小型交互界面：卡片、标签页、表单、决策、表格、图表和示意图。",
+ "Your agent learns OpenUI Lang and can put a beluga-ui block in any answer or report. Beluga draws it in its own look.": "你的智能体会学习 OpenUI Lang，并可以在任何回答或报告中放入 beluga-ui 块。Beluga 以自己的外观绘制它。",
+ "Tables, charts and diagrams in it are Beluga’s own views and graphs. Decisions, number tiles and sentinel run summaries always look the same.": "其中的表格、图表和示意图使用 Beluga 自己的视图和图形。决策、数字卡片和哨兵运行摘要的外观始终一致。",
+ "A button on your own agent’s answer sends its message at once. On someone else’s answer it puts the message in your message box. Links open as any other link does.": "你自己智能体回答中的按钮会立即发送其消息。在别人的回答中，它会把消息放进你的消息框。链接的打开方式与其他链接相同。",
+ "Agent UI can only send a message or open a link. It never runs a tool.": "智能体界面只能发送消息或打开链接，从不运行工具。",
+ "Each of your agent’s runs reads about 7,000 more tokens of instructions, so it uses a little more of your plan. The window loads about 2.6 MB more the first time it draws a block.": "你的智能体每次运行会多读取约 7,000 个令牌的说明，因此会多用一点你的套餐额度。窗口第一次绘制块时会多加载约 2.6 MB。",
+ "Drawing a screen…": "正在绘制界面…",
+ "Left out:": "已省略：",
+ "Something else…": "其他…",
+ "Your own answer": "你自己的回答"
 }

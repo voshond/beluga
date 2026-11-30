@@ -1,0 +1,82 @@
+/*
+ * react-ui in Beluga's look by its CSS variables alone (docs/agent-ui.md): no ThemeProvider. Beluga's
+ * tokens follow [data-theme], so one block serves light, dark and every theme. react-ui's own
+ * styles sit in @layer openui (AgentUiBlock.tsx); these are unlayered, so they win.
+ */
+:root,
+:root[data-openui-theme='light'],
+:root[data-openui-theme='dark'] {
+  --openui-background: var(--bg);
+  --openui-foreground: var(--bg-raised);
+  --openui-popover-background: var(--bg-raised);
+  --openui-sunk-light: var(--bg-hover);
+  --openui-sunk: var(--bg-hover);
+  --openui-sunk-deep: var(--bg-press);
+  --openui-elevated-light: var(--bg-hover);
+  --openui-elevated: var(--bg-press);
+  --openui-highlight-subtle: var(--bg-hover);
+  --openui-highlight: var(--bg-hover);
+  --openui-highlight-strong: var(--bg-press);
+
+  --openui-text-neutral-primary: var(--text);
+  --openui-text-neutral-secondary: var(--text-2);
+  --openui-text-neutral-tertiary: var(--text-3);
+  --openui-text-neutral-link: var(--accent);
+  --openui-text-brand: var(--accent);
+  --openui-text-success-primary: var(--ok);
+  --openui-text-alert-primary: var(--warn);
+  --openui-text-danger-primary: var(--error);
+  --openui-text-info-primary: var(--info);
+
+  --openui-info-background: color-mix(in srgb, var(--info) 12%, transparent);
+  --openui-success-background: color-mix(in srgb, var(--ok) 12%, transparent);
+  --openui-alert-background: color-mix(in srgb, var(--warn) 14%, transparent);
+  --openui-danger-background: color-mix(in srgb, var(--error) 12%, transparent);
+
+  --openui-interactive-accent-default: var(--accent);
+  --openui-interactive-accent-hover: color-mix(in srgb, var(--accent) 85%, transparent);
+  --openui-interactive-accent-pressed: var(--accent);
+  --openui-interactive-accent-disabled: color-mix(in srgb, var(--accent) 40%, transparent);
+
+  --openui-border-default: var(--hairline);
+  --openui-border-interactive: var(--hairline-strong);
+  --openui-border-interactive-emphasis: var(--hairline-strong);
+
+  --openui-font-body: var(--font);
+  --openui-font-heading: var(--font);
+  --openui-font-label: var(--font);
+  --openui-font-numbers: var(--font);
+  --openui-font-code: var(--font-mono);
+  --openui-font-size-2xs: 10px;
+  --openui-font-size-xs: 11px;
+  --openui-font-size-sm: 12px;
+  --openui-font-size-md: 13px;
+  --openui-font-size-lg: 15px;
+  --openui-font-size-xl: 17px;
+  --openui-font-size-2xl: 20px;
+
+  --openui-radius-3xs: 2px;
+  --openui-radius-2xs: 3px;
+  --openui-radius-xs: 4px;
+  --openui-radius-s: var(--radius-s);
+  --openui-radius-m: var(--radius);
+  --openui-radius-l: var(--radius);
+  --openui-radius-xl: var(--radius-l);
+  --openui-radius-2xl: var(--radius-l);
+  --openui-radius-3xl: var(--radius-l);
+
+  --openui-space-3xs: var(--space-1);
+  --openui-space-2xs: var(--space-2);
+  --openui-space-xs: 6px;
+  --openui-space-s: var(--space-3);
+  --openui-space-s-m: 10px;
+  --openui-space-m: var(--space-4);
+  --openui-space-m-l: 14px;
+  --openui-space-l: var(--space-5);
+  --openui-space-xl: var(--space-6);
+
+  --openui-shadow-s: 0 0 0 var(--hair) var(--hairline-strong);
+  --openui-shadow-m: 0 0 0 var(--hair) var(--hairline-strong), 0 2px 10px rgba(0, 0, 0, 0.06);
+  --openui-shadow-l: var(--shadow-pop);
+  --openui-shadow-xl: var(--shadow-pop);
+}

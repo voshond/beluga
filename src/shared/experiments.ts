@@ -4,7 +4,7 @@
  * that explains each one). Browser-safe: data only.
  */
 
-export const EXPERIMENTS = ['previews', 'routing'] as const;
+export const EXPERIMENTS = ['previews', 'routing', 'openui'] as const;
 export type Experiment = (typeof EXPERIMENTS)[number];
 
 /** Experiments that are on by default: the switch stays, as an off switch. */
@@ -53,6 +53,19 @@ export const EXPERIMENT_INFO: Readonly<Record<Experiment, ExperimentInfo>> = {
     ],
     keywords: 'model routing orchestrator auto model haiku sonnet opus subagents cost workers',
     cost: 'Nothing extra runs on this computer: the same Claude Code or Codex runs the helpers. Most of the work moves to smaller models, so a task usually uses less of your plan, though a big task’s orchestrator runs on the most capable model.',
+  },
+  openui: {
+    id: 'openui',
+    title: 'Agent UI',
+    summary: 'Your agent can draw small interactive screens in its answers and reports: cards, tabs, forms, decisions, tables, charts and diagrams.',
+    changes: [
+      'Your agent learns OpenUI Lang and can put a beluga-ui block in any answer or report. Beluga draws it in its own look.',
+      'Tables, charts and diagrams in it are Beluga’s own views and graphs. Decisions, number tiles and sentinel run summaries always look the same.',
+      'A button on your own agent’s answer sends its message at once. On someone else’s answer it puts the message in your message box. Links open as any other link does.',
+      'Agent UI can only send a message or open a link. It never runs a tool.',
+    ],
+    keywords: 'openui agent ui generative ui cards forms buttons interactive blocks',
+    cost: 'Each of your agent’s runs reads about 7,000 more tokens of instructions, so it uses a little more of your plan. The window loads about 2.6 MB more the first time it draws a block.',
   },
 };
 

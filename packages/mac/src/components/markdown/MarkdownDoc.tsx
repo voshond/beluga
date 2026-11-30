@@ -26,6 +26,9 @@ import { TASKS_FENCE } from '@beluga/shared/task-refs.js';
 import { TaskCards } from '../../tasks/TaskRef.js';
 import { prepareMath } from '@beluga/shared/render/math.js';
 import { RichBlock, useRichFence } from '../blocks/RichBlock.js';
+import { isAgentUiFence } from '@beluga/shared/agent-ui.js';
+import { AgentUi } from '../openui/AgentUi.js';
+import { useActions } from '../../lib/actions.js';
 import m from './markdown.module.css';
 
 /**
@@ -124,6 +127,13 @@ function heading(Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6', ctx: { current: C
   };
 }
 
+/** Agent UI in a report or document (docs/agent-ui.md): nobody's live answer, so a button only fills the message box. */
+function DocAgentUi({ code }: { code: string }) {
+  const actions = useActions();
+  const handleOpenUrl = (url: string): void => actions.openLink({ kind: 'url', url });
+  return <AgentUi code={code} onMessage={actions.typeInto} onOpenUrl={handleOpenUrl} />;
+}
+
 /**
  * A fenced block that's really something else (shared/render/rich-fence.ts): a file tree, JSON, a
  * terminal session, math, or a mermaid diagram drawn as our own graph or view (else Mermaid's own).
@@ -169,6 +179,7 @@ function makeComponents(ctx: { current: Ctx }): Components {
       if (isGraphFence(lang)) return <GraphBlock code={text} />;
       if (lang === TASKS_FENCE) return <TaskCards code={text} />;
       if (viewFenceType(lang)) return <ViewBlock code={text} type={viewFenceType(lang)!} />;
+      if (isAgentUiFence(lang)) return <DocAgentUi code={text} />;
       return <DocFence code={text} lang={lang} />;
     },
     code: ({ className, children }) =>

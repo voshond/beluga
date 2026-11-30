@@ -1,0 +1,82 @@
+/*
+ * react-ui's font shorthands with Beluga's family, scaled from its 16px base to Beluga's 13px.
+ * Taken from react-ui 0.20.2's openui-defaults.css: check them after an update.
+ */
+:root,
+:root[data-openui-theme='light'],
+:root[data-openui-theme='dark'] {
+  --openui-text-body-xs: 400 10px/1.5 var(--font);
+  --openui-text-body-xs-heavy: 600 10px/1.5 var(--font);
+  --openui-text-body-sm: 400 11px/1.5 var(--font);
+  --openui-text-body-sm-heavy: 600 11px/1.5 var(--font);
+  --openui-text-body-default: 400 13px/1.5 var(--font);
+  --openui-text-body-default-heavy: 600 13px/1.5 var(--font);
+  --openui-text-body-lg: 400 15px/1.5 var(--font);
+  --openui-text-body-lg-heavy: 600 15px/1.5 var(--font);
+  --openui-text-heading-xs: 600 13px/1.25 var(--font);
+  --openui-text-heading-sm: 600 15px/1.25 var(--font);
+  --openui-text-heading-md: 600 20px/1.1 var(--font);
+  --openui-text-heading-lg: 600 23px/1.1 var(--font);
+  --openui-text-heading-xl: 600 26px/1.1 var(--font);
+  --openui-text-label-xs: 400 10px/1.25 var(--font);
+  --openui-text-label-xs-heavy: 600 10px/1.25 var(--font);
+  --openui-text-label-sm: 400 11px/1.25 var(--font);
+  --openui-text-label-sm-heavy: 600 11px/1.25 var(--font);
+  --openui-text-label-default: 400 13px/1.25 var(--font);
+  --openui-text-label-default-heavy: 600 13px/1.25 var(--font);
+  --openui-text-label-lg: 400 15px/1.25 var(--font);
+  --openui-text-label-lg-heavy: 600 15px/1.25 var(--font);
+  --openui-text-numbers-xs: 400 10px/1.5 var(--font);
+  --openui-text-numbers-xs-heavy: 600 10px/1.5 var(--font);
+  --openui-text-numbers-sm: 400 11px/1.5 var(--font);
+  --openui-text-numbers-sm-heavy: 600 11px/1.5 var(--font);
+  --openui-text-numbers-default: 400 13px/1.5 var(--font);
+  --openui-text-numbers-default-heavy: 600 13px/1.5 var(--font);
+  --openui-text-numbers-lg: 400 15px/1.5 var(--font);
+  --openui-text-numbers-lg-heavy: 600 15px/1.5 var(--font);
+  --openui-text-numbers-heading-sm: 600 15px/1.25 var(--font);
+  --openui-text-numbers-heading-md: 600 20px/1.1 var(--font);
+  --openui-text-numbers-heading-lg: 600 23px/1.1 var(--font);
+  --openui-text-numbers-heading-xl: 600 26px/1.1 var(--font);
+  --openui-text-code-sm: 400 10px/1.5 var(--font-mono);
+  --openui-text-code-sm-heavy: 600 10px/1.5 var(--font-mono);
+  --openui-text-code-default: 400 11px/1.5 var(--font-mono);
+  --openui-text-code-default-heavy: 600 11px/1.5 var(--font-mono);
+  --openui-text-body-xs-letter-spacing: 0;
+  --openui-text-body-xs-heavy-letter-spacing: 0;
+  --openui-text-body-sm-letter-spacing: 0;
+  --openui-text-body-sm-heavy-letter-spacing: 0;
+  --openui-text-body-default-letter-spacing: 0;
+  --openui-text-body-default-heavy-letter-spacing: 0;
+  --openui-text-body-lg-letter-spacing: 0;
+  --openui-text-body-lg-heavy-letter-spacing: 0;
+  --openui-text-heading-xs-letter-spacing: 0;
+  --openui-text-heading-sm-letter-spacing: 0;
+  --openui-text-heading-md-letter-spacing: 0;
+  --openui-text-heading-lg-letter-spacing: 0;
+  --openui-text-heading-xl-letter-spacing: 0;
+  --openui-text-label-xs-letter-spacing: 0;
+  --openui-text-label-xs-heavy-letter-spacing: 0;
+  --openui-text-label-sm-letter-spacing: 0;
+  --openui-text-label-sm-heavy-letter-spacing: 0;
+  --openui-text-label-default-letter-spacing: 0;
+  --openui-text-label-default-heavy-letter-spacing: 0;
+  --openui-text-label-lg-letter-spacing: 0;
+  --openui-text-label-lg-heavy-letter-spacing: 0;
+  --openui-text-numbers-xs-letter-spacing: 0;
+  --openui-text-numbers-xs-heavy-letter-spacing: 0;
+  --openui-text-numbers-sm-letter-spacing: 0;
+  --openui-text-numbers-sm-heavy-letter-spacing: 0;
+  --openui-text-numbers-default-letter-spacing: 0;
+  --openui-text-numbers-default-heavy-letter-spacing: 0;
+  --openui-text-numbers-lg-letter-spacing: 0;
+  --openui-text-numbers-lg-heavy-letter-spacing: 0;
+  --openui-text-numbers-heading-sm-letter-spacing: 0;
+  --openui-text-numbers-heading-md-letter-spacing: 0;
+  --openui-text-numbers-heading-lg-letter-spacing: 0;
+  --openui-text-numbers-heading-xl-letter-spacing: 0;
+  --openui-text-code-sm-letter-spacing: 0;
+  --openui-text-code-sm-heavy-letter-spacing: 0;
+  --openui-text-code-default-letter-spacing: 0;
+  --openui-text-code-default-heavy-letter-spacing: 0;
+}
