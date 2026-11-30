@@ -46,3 +46,9 @@
 .no {
   composes: button from '../components/form.module.css';
 }
+.body .field {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
