@@ -59,7 +59,7 @@ export type NativeSheet =
   /** A new plan with Claude: what it's for, the project (unset: pick one), how far it runs on its own; `projectIds` ticks several (a group's Plan Across Group…). */
   | { readonly kind: 'new_plan'; readonly projectId?: string; readonly projectIds?: readonly string[] }
   /** A new sentinel (docs/sentinel.md §3): from a recipe, or built yourself; `projectId` 'mac' is Your Mac. */
-  | { readonly kind: 'new_sentinel'; readonly projectId?: string; readonly way?: 'describe' | 'recipe' | 'build' }
+  | { readonly kind: 'new_sentinel'; readonly projectId?: string; readonly way?: 'describe' | 'recipe' | 'build'; readonly onMade?: (id: string) => void }
   /** Make a schedule that wakes this chat (BLG-400): the message box's Schedule mode › When › Custom…. `onMade`: once it's made. */
   | { readonly kind: 'schedule'; readonly channel: string; readonly prompt?: string; readonly onMade?: () => void }
   /** Add a Tile to a dashboard (docs/sentinel.md §10). */

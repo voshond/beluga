@@ -432,6 +432,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'initiatives.setRepo': INITIATIVES,
   'initiatives.setCheckIn': INITIATIVES,
   'initiatives.checkInNow': INITIATIVES,
+  'initiatives.linkSentinel': INITIATIVES,
   'initiatives.refreshTickets': INITIATIVES,
   'initiatives.refreshTasks': INITIATIVES,
   'initiatives.setTaskDone': INITIATIVES,

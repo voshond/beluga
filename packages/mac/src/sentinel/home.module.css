@@ -254,6 +254,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.rowBadge {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text-2);
+  background: var(--bg-hover);
+}
 .rowWhat {
   min-width: 0;
   font-size: 12px;

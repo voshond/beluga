@@ -14,9 +14,11 @@ import { EpicLink, ProgressBar } from './InitiativeParts.js';
 import { Timeline } from './InitiativeTimeline.js';
 import { CheckInRow, MemoryFiles, Repos } from './InitiativeSettings.js';
 import { InitiativePanel, type PanelTab } from './InitiativePanel.js';
+import { troubledCount } from './initiative-sentinels.js';
 import { NewInitiativeSheet } from './NewInitiativeSheet.js';
 import { PeopleSection } from './PeopleSection.js';
 import { RisksSection } from './RisksSection.js';
+import { SentinelsSection } from './SentinelsSection.js';
 import { DecisionLog, Suggestions } from './SuggestionLog.js';
 import { SuccessSection } from './SuccessSection.js';
 import { TasksSection } from './TasksSection.js';
@@ -82,6 +84,7 @@ const Facts = ({ item }: { item: InitiativeView }) => {
 export const InitiativePage = ({ slug }: { slug: string }) => {
   const item = useApp((st) => initiativeOf(st.initiatives, slug), sameDeep);
   const enabled = useApp((st) => st.initiatives.enabled);
+  const troubled = useApp((st) => (item ? troubledCount(item, st.sentinel) : 0));
   const [editing, setEditing] = useState(false);
   const [pickedId, setPickedId] = useState<number | undefined>(undefined);
   const [tab, setTab] = useState<PanelTab>('chat');
@@ -112,7 +115,7 @@ export const InitiativePage = ({ slug }: { slug: string }) => {
               {item.trouble}
             </div>
           ) : null}
-          <Segmented value={area} options={areaOptions(item)} onChange={handleArea} label={`Areas of ${item.name}`} />
+          <Segmented value={area} options={areaOptions(item, troubled)} onChange={handleArea} label={`Areas of ${item.name}`} />
           {area === 'overview' ? (
             <>
               <GoalSection item={item} />
@@ -144,6 +147,7 @@ export const InitiativePage = ({ slug }: { slug: string }) => {
               <UpdatesSection item={item} />
             </>
           ) : null}
+          {area === 'sentinels' ? <SentinelsSection item={item} /> : null}
           {area === 'timeline' ? <Timeline item={item} /> : null}
           {area === 'sources' ? (
             <>

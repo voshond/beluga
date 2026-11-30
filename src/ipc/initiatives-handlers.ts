@@ -16,6 +16,7 @@ export const INITIATIVES_HANDLERS = {
   'initiatives.setCheckIn': (s, slug, on) => needInitiatives(s).setCheckIn(slug, on),
   'initiatives.setCheckInTime': (s, slug, schedule) => needInitiatives(s).setCheckInTime(slug, schedule),
   'initiatives.checkInNow': (s, slug) => needInitiatives(s).checkInNow(slug),
+  'initiatives.linkSentinel': (s, slug, id, linked) => needInitiatives(s).linkSentinel(slug, id, linked),
   'initiatives.refreshTickets': (s, slug) => needInitiatives(s).refreshTickets(slug),
   'initiatives.refreshTasks': (s, slug) => needInitiatives(s).refreshTasks(slug),
   'initiatives.setTaskDone': (s, slug, id, done) => needInitiatives(s).setTaskDone(slug, id, done),

@@ -507,6 +507,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'initiatives.setRepo': 'drive',
   'initiatives.setCheckIn': 'drive',
   'initiatives.checkInNow': 'drive',
+  'initiatives.linkSentinel': 'drive',
   'initiatives.refreshTickets': 'drive',
   'initiatives.refreshTasks': 'drive',
   'initiatives.setTaskDone': 'drive',

@@ -503,6 +503,15 @@ export type InitiativeChats = {
   readonly active: string;
 };
 
+/** Why a sentinel shows on an initiative's page: one it made (check-in, follow-ups, success), or one you linked. */
+export const INITIATIVE_SENTINEL_ROLES = ['check-in', 'follow-ups', 'success', 'linked'] as const;
+export type InitiativeSentinelRole = (typeof INITIATIVE_SENTINEL_ROLES)[number];
+
+export type InitiativeSentinel = {
+  readonly id: string;
+  readonly role: InitiativeSentinelRole;
+};
+
 export type InitiativeView = {
   readonly slug: string;
   readonly folder: string;
@@ -535,6 +544,8 @@ export type InitiativeView = {
   readonly waitingQuestions?: readonly WaitingQuestion[];
   readonly files: readonly string[];
   readonly checkIn?: string;
+  /** The sentinels its Sentinels area shows, each once (local.json and success.json; ids of ones deleted since may linger). */
+  readonly sentinels?: readonly InitiativeSentinel[];
   readonly success?: import('./success.js').SuccessFile;
   readonly chats: InitiativeChats;
   readonly trouble?: string;

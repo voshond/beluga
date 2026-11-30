@@ -26,7 +26,8 @@ const WAYS: ReadonlyArray<{ readonly value: Way; readonly label: string; readonl
  * a recipe makes one filled in (paused) and opens its page; Build it yourself makes an empty one
  * that runs when you press Run. Every new sentinel starts paused.
  */
-export function NewSentinelSheet({ projectId, way: first = 'describe', close }: { projectId?: string; way?: Way; close: () => void }) {
+/** `onMade`: told each sentinel it makes here (an initiative links it); not one made on another computer. */
+export function NewSentinelSheet({ projectId, way: first = 'describe', onMade, close }: { projectId?: string; way?: Way; onMade?: (id: string) => void; close: () => void }) {
   const a = useSentinelActions();
   const startDeps = useStartDeps();
   const all = useApp((st) => st.projects);
@@ -61,6 +62,7 @@ export function NewSentinelSheet({ projectId, way: first = 'describe', close }: 
     if (there({ kind: 'sentinel', draft: { ...draft } })) return;
     const made = await a.act(() => a.create({ ...draft, projectId: where }));
     if (!made) return 'Couldn’t make it: see the message above';
+    onMade?.(made.id);
     close();
     a.open(made.id);
   };
@@ -71,6 +73,7 @@ export function NewSentinelSheet({ projectId, way: first = 'describe', close }: 
     if (there({ kind: 'sentinel', draft: { name: describedName(text), trigger: { kind: 'manual' }, steps: [] }, ask: text })) return;
     const made = await a.act(() => a.create({ name: describedName(text), projectId: where, trigger: { kind: 'manual' }, steps: [] }));
     if (!made) return 'Couldn’t make it: see the message above';
+    onMade?.(made.id);
     close();
     a.open(made.id);
     await a.act(() => a.api.ask(made.id, text));
@@ -84,6 +87,7 @@ export function NewSentinelSheet({ projectId, way: first = 'describe', close }: 
     if (made && r.then) await a.act(() => a.create({ ...r.then!.sentinel, projectId: where, trigger: { kind: 'after', sentinelId: made.id, on: r.then!.on } }));
     setBusy(undefined);
     if (!made) return;
+    onMade?.(made.id);
     close();
     a.open(made.id);
   };
