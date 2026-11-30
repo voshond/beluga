@@ -813,6 +813,7 @@ export const PHONE: Record<Method, Side> = {
   'initiatives.setCheckIn': 'mac',
   'initiatives.setCheckInTime': 'mac',
   'initiatives.checkInNow': 'mac',
+  'initiatives.linkSentinel': 'mac',
   'initiatives.refreshTasks': 'mac',
   'initiatives.setTaskDone': 'mac',
   'initiatives.refreshTickets': 'mac',

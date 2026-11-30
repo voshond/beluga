@@ -92,6 +92,27 @@ describe('Initiatives', () => {
     expect(chat).toMatchObject({ kind: 'initiative', state: 'idle', title: 'Mobile: Check-in', view: { kind: 'initiative_page', slug, chat: CHECK_IN_CHAT } });
   });
 
+  it('links sentinels to its page, keeps them in local.json, and lists its check-in first', async () => {
+    const dir = tmp();
+    const { store, service } = await setup({ dir });
+    const { slug } = await service.create({ name: 'A' });
+    const sentinels = () => store.getState().initiatives.items.find((i) => i.slug === slug)!.sentinels;
+    expect(sentinels()).toEqual([{ id: 'sn1', role: 'check-in' }]);
+    service.linkSentinel(slug, 'other', true);
+    service.linkSentinel(slug, 'sn1', true);
+    service.linkSentinel(slug, 'other', true);
+    expect(sentinels()).toEqual([
+      { id: 'sn1', role: 'check-in' },
+      { id: 'other', role: 'linked' },
+    ]);
+    expect(JSON.parse(readFileSync(path.join(dir, slug, 'local.json'), 'utf8'))).toEqual({ checkIn: 'sn1', sentinels: ['sn1', 'other'] });
+    service.linkSentinel(slug, 'other', false);
+    service.linkSentinel(slug, 'sn1', false);
+    expect(sentinels()).toEqual([{ id: 'sn1', role: 'check-in' }]);
+    expect(JSON.parse(readFileSync(path.join(dir, slug, 'local.json'), 'utf8'))).toEqual({ checkIn: 'sn1' });
+    expect(() => service.linkSentinel('nope', 'x', true)).toThrow('no such initiative');
+  });
+
   it('turns its check-in on and off, and checks in now', async () => {
     const { host, service } = await setup();
     const { slug } = await service.create({ name: 'A' });

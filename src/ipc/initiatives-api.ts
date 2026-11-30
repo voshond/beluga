@@ -21,6 +21,7 @@ export const INITIATIVES_API = {
   'initiatives.setCheckIn': { args: z.tuple([slug, z.boolean()]) },
   'initiatives.setCheckInTime': { args: z.tuple([slug, CheckInScheduleSchema]) },
   'initiatives.checkInNow': { args: z.tuple([slug]) },
+  'initiatives.linkSentinel': { args: z.tuple([slug, z.string().min(1).max(80), z.boolean()]) },
   'initiatives.refreshTickets': { args: z.tuple([slug]) },
   'initiatives.refreshTasks': { args: z.tuple([slug]) },
   'initiatives.setTaskDone': { args: z.tuple([slug, z.string().min(1).max(80), z.boolean()]) },

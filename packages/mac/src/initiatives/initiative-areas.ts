@@ -3,10 +3,10 @@ import { type InitiativeView, openSuggestions, pendingDrafts } from '@beluga/cor
 import { unreadNews } from '@beluga/core/initiatives/watches.js';
 
 /** The page's areas: one shows at a time under the header. */
-export type InitiativeArea = 'overview' | 'todo' | 'decisions' | 'tickets' | 'people' | 'timeline' | 'sources';
+export type InitiativeArea = 'overview' | 'todo' | 'decisions' | 'tickets' | 'people' | 'sentinels' | 'timeline' | 'sources';
 
-const AREAS: readonly InitiativeArea[] = ['overview', 'todo', 'decisions', 'tickets', 'people', 'timeline', 'sources'];
-const LABELS: Readonly<Record<InitiativeArea, string>> = { overview: 'Overview', todo: 'To-do', decisions: 'Decisions', tickets: 'Tickets', people: 'People', timeline: 'Timeline', sources: 'Sources' };
+const AREAS: readonly InitiativeArea[] = ['overview', 'todo', 'decisions', 'tickets', 'people', 'sentinels', 'timeline', 'sources'];
+const LABELS: Readonly<Record<InitiativeArea, string>> = { overview: 'Overview', todo: 'To-do', decisions: 'Decisions', tickets: 'Tickets', people: 'People', sentinels: 'Sentinels', timeline: 'Timeline', sources: 'Sources' };
 /** Areas from before the split: Work held tickets, tasks and follow-ups. */
 const RENAMED: Readonly<Record<string, InitiativeArea>> = { work: 'tickets' };
 const KEY = 'beluga.initiativeAreas';
@@ -48,11 +48,12 @@ export const useInitiativeArea = (slug: string): InitiativeArea => useSyncExtern
 /** A discovery has no tickets yet: its Tickets area opens as Overview. */
 export const shownArea = (item: InitiativeView, area: InitiativeArea): InitiativeArea => area === 'tickets' && item.status === 'discovery' ? 'overview' : area;
 
-/** What each area waits on you for: open suggestions and unread news from follow-ups, updates to send. */
-export const areaOptions = (item: InitiativeView): { value: InitiativeArea; label: string; count?: number }[] => {
+/** What each area waits on you for: open suggestions and unread news from follow-ups, updates to send, sentinels whose last run failed or needs you. */
+export const areaOptions = (item: InitiativeView, troubledSentinels = 0): { value: InitiativeArea; label: string; count?: number }[] => {
   const counts: Partial<Record<InitiativeArea, number>> = {
     todo: openSuggestions(item).length + unreadNews(item.watches ?? []).length,
     people: pendingDrafts(item).length,
+    sentinels: troubledSentinels,
   };
   return AREAS.filter((value) => shownArea(item, value) === value).map((value) => ({ value, label: LABELS[value], ...(counts[value] ? { count: counts[value] } : {}) }));
 };

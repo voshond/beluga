@@ -686,6 +686,7 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `initiatives.setCheckIn` | ✓ an initiative's page › Check-in switch (weekdays at 08:00 until you set another time; a sentinel with one chat step, docs/sentinel.md §13) |
 | `initiatives.setCheckInTime` | ✓ an initiative's page › Check-in row: its time and weekday chips (rewrites the check-in sentinel's schedule trigger; makes it again if it was deleted) |
 | `initiatives.checkInNow` | ✓ an initiative's page › Check In Now (runs its check-in sentinel once, on or off) |
+| `initiatives.linkSentinel` | ✓ an initiative's page › Sentinels › Link Sentinel…, New Sentinel… and a row's Unlink From Initiative (local.json; the sentinel stays) |
 | `initiatives.refreshTickets` | ✓ an initiative's page › Tickets › Refresh (its Check-in chat reads the epics' tickets and their pull requests into `tickets.json`; also sent when an initiative is made with epics or its epics change) |
 | `initiatives.refreshTasks` | ✓ an initiative's page › Tasks › Refresh (its Check-in chat reads your Google Tasks that belong to it through the calendar MCP into `tasks.json`; every check-in does too) |
 | `initiatives.setTaskDone` | ✓ an initiative's page › Tasks: a task's checkbox (marks it pending in `tasks.json` at once and sends “Complete task ID: …” or “Reopen task ID: …” into its chat, which calls complete_task or reopen_task) |

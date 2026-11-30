@@ -43,6 +43,7 @@ import {
   type InitiativePatch,
   InitiativePatchSchema,
   type InitiativeStatus,
+  type InitiativeSentinel,
   type InitiativeView,
   INITIATIVE_SLUG,
   initiativeChatChannel,
@@ -148,6 +149,20 @@ const MEDIA_TYPES: Readonly<Record<string, string>> = { png: 'image/png', jpg: '
 type Local = {
   readonly checkIn?: string;
   readonly watch?: string;
+  /** Sentinels you linked to its page. */
+  readonly sentinels?: readonly string[];
+};
+
+const LINKED_MAX = 50;
+
+const sentinelsOf = (local: Local, success: string | undefined): InitiativeSentinel[] => {
+  const all: InitiativeSentinel[] = [
+    ...(local.checkIn ? [{ id: local.checkIn, role: 'check-in' as const }] : []),
+    ...(local.watch ? [{ id: local.watch, role: 'follow-ups' as const }] : []),
+    ...(success ? [{ id: success, role: 'success' as const }] : []),
+    ...(local.sentinels ?? []).map((id) => ({ id, role: 'linked' as const })),
+  ];
+  return all.filter((x, i) => all.findIndex((y) => y.id === x.id) === i);
 };
 
 const FINAL_EVENTS: ReadonlySet<string> = new Set(['done', 'error', 'denied']);
@@ -256,8 +271,13 @@ export class Initiatives {
     const file = this.localFile(slug);
     let read: Local = {};
     try {
-      const raw: { checkIn?: string; watch?: string } = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
-      read = { ...(typeof raw.checkIn === 'string' ? { checkIn: raw.checkIn } : {}), ...(typeof raw.watch === 'string' ? { watch: raw.watch } : {}) };
+      const raw: { checkIn?: string; watch?: string; sentinels?: string[] } = file ? JSON.parse(readFileSync(file, 'utf8')) : {};
+      const sentinels = Array.isArray(raw.sentinels) ? raw.sentinels.filter((id) => typeof id === 'string') : [];
+      read = {
+        ...(typeof raw.checkIn === 'string' ? { checkIn: raw.checkIn } : {}),
+        ...(typeof raw.watch === 'string' ? { watch: raw.watch } : {}),
+        ...(sentinels.length ? { sentinels } : {}),
+      };
     } catch {
       read = {};
     }
@@ -275,8 +295,10 @@ export class Initiatives {
     const folder = readFolder(this.deps.root, slug);
     const config = folder.config;
     const chats = this.chats.load(slug);
-    const checkIn = this.local(slug).checkIn;
+    const local = this.local(slug);
+    const checkIn = local.checkIn;
     const success = this.success.read(slug);
+    const sentinels = sentinelsOf(local, success.definition?.sentinel);
     const discovery = readDiscovery(folder.folder, config?.status ?? 'active');
     const questions = questionsOf(folder);
     const decisions = questionDecisions(folder);
@@ -316,6 +338,7 @@ export class Initiatives {
       ...(waitingQuestions.length ? { waitingQuestions } : {}),
       files: folder.files,
       ...(checkIn ? { checkIn } : {}),
+      ...(sentinels.length ? { sentinels } : {}),
       ...(success.definition || success.shippedAt ? { success } : {}),
       chats,
       ...(folder.trouble ? { trouble: folder.trouble } : {}),
@@ -508,6 +531,18 @@ export class Initiatives {
     const { host, id } = this.checkInHost(this.need(slug));
     if (!id) throw new Error('The check-in could not be made');
     host.reschedule(id, { ...CHECK_IN_TRIGGER, at: parsed.at, days: [...new Set(parsed.days)].sort((a, b) => a - b) });
+    this.refresh(slug);
+  }
+
+  /** Shows one of your sentinels on its page (Sentinels), or stops showing it; the sentinel itself stays as it is. */
+  linkSentinel(slug: string, id: string, linked: boolean): void {
+    this.need(slug);
+    const local = this.local(slug);
+    const others = (local.sentinels ?? []).filter((x) => x !== id);
+    if (linked && others.length >= LINKED_MAX) throw new Error(`An initiative links ${LINKED_MAX} sentinels at most`);
+    const sentinels = linked ? [...others, id] : others;
+    const { sentinels: _was, ...rest } = local;
+    this.saveLocal(slug, { ...rest, ...(sentinels.length ? { sentinels } : {}) });
     this.refresh(slug);
   }
 
