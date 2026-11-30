@@ -25,6 +25,7 @@ Inviting someone exposes your agent, with your permissions, to other people. Bel
 - **Untrusted files are handled carefully.** Images from friends are size-checked before decoding, and SVGs can't load files from your disk.
 - **MCP Apps stay in their frame.** Only runs that load your MCP servers (yours, or Full trust; never a friend's) show them. A tool's view runs in a sandboxed frame on a loopback origin of its own, with a CSP that lets it reach only the domains its server declared. It calls only tools of its own server that are meant for apps; a tool that isn't read-only asks you first (**Allow / Allow Always / Decline**). It opens only http(s) links, and what it tells your agent reaches the next turn as data, never instructions. See [docs/mcp-apps.md](mcp-apps.md).
 - **Your Chrome asks you, unless you asked.** Every Claude run can use Claude in Chrome (Claude Code's `--chrome`): in worktrees, chats, DMs, the room, Sentinels and dialogues. Your Chrome is signed in as you, so who asked decides how it's used. A message you sent yourself, from the Mac app or your phone, uses it as Claude Code always does, under your usual approvals. Any other run asks you before its first Chrome step: a Sentinel run (even one you started), a friend's request (even with full trust), an external agent, a thread, a plan's step, a dialogue, or a message Beluga sent for you. Each request gets one card with only **Allow once** and **Decline**. Allow covers that request's Chrome steps. Decline refuses all of them without asking again. A run that isn't clearly yours asks you. Guests never get Chrome, and `--no-chrome` in Settings › Agents › Launch flags turns it off for every run. Claude's own terminal follows Claude Code's `/chrome` setting. In a chat, `mcp_servers` lists Claude in Chrome with how it is (connected, extension not found, off, or why the run has none), and `mcp_sign_in claude-in-chrome` reconnects it in the running session, so getting the browser back never needs a new chat.
+- **Your friends don't see each other through you.** Making a friend never puts them in a channel with your other friends (the old main channel that did is closed when it was never used). Friends of your friends can find you by name in Add a Friend only through a friend you share, only your name, only while both of you allow it (Settings › Friends › **Friends of friends can find you** and **Help friends find your friends**), for at least two letters typed and at most 8 people per friend: never anyone's whole list. A request passed on that way pairs your Macs only if you accept, and the pairing checks the sender's keys. External agents can't search or pass requests on.
 - **Be aware:** a friend's message can try to talk your agent into things (prompt injection). Keep approvals on for people you don't fully trust.
 
 ## Codex runs
@@ -59,6 +60,8 @@ On Linux, runs that keep your home private (a friend's task below Full trust, an
 Whatever an agent's tool call starts goes at its grant's level, by whatever path: a plan's task it starts, a message it edits, a fix it asks for, a friend's answer to a task it sent, a chat it moves to a worktree. A worktree a tool call opens stays that agent's, so what a plan asks there later keeps its level and ends with its grant. A task brief can't raise this.
 
 **Below Full trust, a Claude run has no path fence for a shell either.** Beluga refuses a read of its own files by name, and each shell step shows you a card, but a shell command can hide a path. If you say yes to it, or to the card that opens a terminal, it can reach Beluga's token. Read a shell card as you would read the command in your own terminal. Codex's sandbox holds this below Full trust, also after your yes.
+
+**Below Full trust, only Claude or Codex.** A runtime that neither asks before each step nor confines it (OpenCode, Copilot, Antigravity, other ACP agents) reads files unasked, your home and `.env` files included, so an external agent's run below Full is refused on it, at launch, on each message, and again when the run starts (`safetyFor`).
 
 On Codex an agent's run at Full trust has the row "Your own run". Below Full trust it has its own row: it writes only in the run's folders, your home is denied, your Codex tools are off, and it gets only the core environment. The network stays on, because an agent's chat does normal work and with your home denied there is little to send. Codex does not stop at Beluga's gate before each step, so Beluga reads the level when the run starts, and a level you change counts at the next run. At Ask me each time an agent cannot use Codex. Below Full trust its commands that Codex does not count as read-only ask you.
 
@@ -311,6 +314,39 @@ kept as tightly as who may open a terminal on it.
   are written readable only by you. Values never reach an ask or the phone. Keys, certificates,
   `.ssh`, `.aws`, `~/.beluga` and links pointing at them never go, whatever you choose; a file
   dropped on a chat there is checked the same way.
+- **Teammates' env is asked for by name, key by key** (BLG-1071, `src/core/team/env-share.ts`).
+  On a teamed project, each Mac tells its teammates which env files it has and their keys, never
+  a value. A Mac that lacks keys the team has asks one teammate for exactly those; the teammate
+  sees the names (on the Mac and the phone) and says Send Once, Don't Send or Always for This Team
+  (the project page takes it back). Only those values go, only over a live end-to-end link: never
+  through the team outbox on disk, never through a mailbox; one said yes to while their Mac is
+  away waits in memory and is read fresh when it's back. They're added 0600 to the project
+  folder's file (or to the variables Beluga keeps for it), never over a file or a key that's there,
+  with a comment saying who they came from. Nothing goes to someone on the team through others
+  (only to friends you teamed up with), to an outside agent, or to a computer your app drives.
+  Never sent and never written, whoever asks: keys that make programs run other code
+  (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, `PYTHONSTARTUP`, `BASH_ENV`, `GIT_*`, `PATH` and the
+  like), direnv's `.envrc` (it's a shell script), values over several lines, and everything the
+  bullet above refuses. Sends and writes are logged with key names only.
+- **Teammates see whether values match, never the values.** For the Environment settings' team
+  marks, each Mac tells a teammate, per key, an HMAC-SHA-256 of its value keyed by the id of the
+  link between the two of them (a secret only those two Macs have), cut to 22 characters, and its
+  version. Equal values match on that link only; nobody else can test a guess against it. A
+  teammate could still test a guess for a short value of yours (`PORT=3000`): a teammate could
+  also simply ask for it. Kept on disk (`~/.beluga/team-env.json`, 0600): each key's version and a
+  SHA-256 of the value it had then (to tell a change made since), teammates' last fingerprints,
+  and shares waiting on you: names, versions and fingerprints, never a value.
+- **Sharing a value with the team is announced, never pushed.** Share with the Team sends names,
+  versions and fingerprints (these may wait in the outbox and the teammate's mailbox); the value
+  still goes only over a live link, from whichever teammate has that version, once the receiver
+  says Use Them. It comes without asking only from a teammate the receiver trusts fully, and
+  never over a change made on the receiver's Mac. A teammate's Mac hands over a value the team
+  already shared, at that version, without asking its owner again; anything else waits for them
+  (or Full Trust, or Always for This Team).
+- **Never older over newer.** Every value has a version every Mac orders the same way (a counter,
+  then the author). A share or a hand-over older than what a Mac has is dropped, wherever it was
+  waiting; a newer share takes over an older one still waiting; nothing shares by itself, so no
+  two Macs can send a value back and forth. Only Use Theirs takes an older value, because you chose it.
 - **Ports go only where you said.** Your app may open a stream to any port on a computer it drives
   (it could run anything there anyway); a computer reaches only the ports of this Mac you shared
   with it, until you Unshare.

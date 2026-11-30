@@ -8,6 +8,7 @@ import { buildHonchoAppend } from './honcho-prompt.js';
 import { buildMemoryAppend } from './memory-prompt.js';
 import { type ShellSetup, buildAskOnlyAppend, buildChatRecallAppend, buildChatSendAppend, buildChatVarsAppend, buildCommitAppend, buildKeepAppend, buildMachineAppend, buildServedAppend, buildScratchAppend, buildSetupAppend, buildShellAppend, buildShippedAppend, buildSystemAppend, loginShellSetup } from './prompt.js';
 import { buildSkillProposeAppend } from './skill-tools.js';
+import { buildLeanAppend, buildTurnAppend } from './lean-prompt.js';
 import { buildSyncMainAppend } from './sync-main.js';
 import { reviewGuideAppend } from '../workspaces/review-guide.js';
 import { buildTerminalAppend } from './terminal-prompt.js';
@@ -125,6 +126,20 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
     when: 'A worktree forked from a friend’s',
     source: 'src/agent/fork-prompt.ts',
     text: (c) => (c.input.place?.forked && !c.askOnly ? buildForkedAppend(c.input.place.forked) : ''),
+  },
+  {
+    id: 'lean',
+    label: 'Code-only worktree',
+    when: 'A worktree made without the project’s heavy asset folders',
+    source: 'src/agent/lean-prompt.ts',
+    text: (c) => (c.input.place?.lean && !c.askOnly ? buildLeanAppend(c.input.place.lean) : ''),
+  },
+  {
+    id: 'turn',
+    label: 'Turn in the main folder',
+    when: 'A task that takes its turn in the project’s main folder',
+    source: 'src/agent/lean-prompt.ts',
+    text: (c) => (c.input.place?.turn && !c.askOnly ? buildTurnAppend(c.input.place.turn) : ''),
   },
   {
     id: 'ask-only',

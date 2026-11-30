@@ -38,7 +38,10 @@ inviter → pair_ok    { profile, proof }   (or pair_refused)
 A profile (`PeerInfo`) may carry `agents` and `defaultAgent`: the agents that person runs and the one they use first. Chat and `agent_event` bodies, and a friend-chat message's `claude` extra, may carry an `agent`: whose agent wrote it. An older Mac leaves them out, which means Claude.
 
 The proofs bind both cards to that one connection (no replay, no one in the middle without the
-secret), and the invitee must dial with the address on its card. Friend invitations are
+secret), and the invitee must dial with the address on its card. The inviter (who listens on the
+invitation's key, not its address) signs the handshake hash with its identity and address keys
+(`own`), so it can't pass someone else's card off as its own (BLG-1076). One address is one friend:
+a friend's card never moves to another address, and no card may name another friend's. Friend invitations are
 single-use and last 24 h; five bad proofs in a minute pause an invitation for the rest of it.
 Using an invitation that fails says why. A failed hole-punch (`HOLEPUNCH_*`) means the inviter answered
 (a hole-punch only starts after that), so it says the two networks couldn't connect directly, names the
@@ -125,10 +128,16 @@ A group is a signed, append-only log kept on every member's Mac (`~/.beluga/grou
   `sender_key`, `message`.
 - rules, applied in that order: the creator is the first admin; only admins add or remove people
   and make admins; anyone may leave or rename; entries by non-members change nothing; if the last
-  admin leaves, the longest-standing member becomes admin. Conflicting changes (two admins
-  removing each other) are settled by the order: the first one applied wins. Removal wins over
-  anything the removed person wrote without having seen it, so nobody can write themselves back
-  in from an old copy. Only an admin's add makes a newcomer's entries checkable at all.
+  admin leaves, the longest-standing member becomes admin. Admins have a seniority (BLG-1074): an
+  admin removes or demotes only plain members and admins made after them, the creator first, so
+  closing a channel takes its most senior admin. Two admins removing each other is settled by it:
+  the senior one's stands. Removal wins over anything the removed person wrote without having seen
+  it, and demotion over what the demoted admin did as admin alongside it (neither before nor after
+  it), so nobody can write themselves back in, or strike back, from an old copy or a back-dated
+  entry (the order is only as honest as the parents an author names). Only an admin's add makes a
+  newcomer's entries checkable at all.
+- only messages the model counts (by a member, on their chain, not far ahead of it) are shown or
+  opened, live too (BLG-1075): an ex-member's posts stay in the log, unseen.
 - limits: a sending key belongs to its author (nobody can reuse its id), message numbers may only
   run 1000 ahead of the chain, at most 100 members.
 - sync: on link up and every 30 s each side sends its heads; whoever lacks something sends its
@@ -232,6 +241,49 @@ its host: "Add kay as a friend?".
 Trust is a property of a friend, set in one place: their card (the conversation's Info › Trust). The
 room's menus, Settings › People and a request's sheet say it and link there.
 
+## Friend requests over the network (BLG-1040, BLG-1041, BLG-1042)
+
+Code: `src/net/mesh/friend-asks.ts` (frames, matching, budgets), `src/core/friend-asks.ts` (the daemon's
+side), `src/core/friend-offers.ts` (keeping and answering requests, whichever way they came).
+
+**Anyone whose name you can click.** A name or avatar of someone who isn't your friend yet opens their
+card (`PersonButton`) with one action, Add Friend: in a channel's members, on a chat message, in a task's
+activity and its "working on it" faces. The channel's member list (the people button in its header) has it
+too, in each non-friend's ••• menu, where a friend's says Message (BLG-1080). How it travels depends on how
+you know them:
+
+- in your room: the room's way, as above;
+- in a channel you share: `network.friends.ask` sends a one-time invitation only they may use straight
+  over your link (`fr_ask`). **Offline, it waits** (BLG-1080): kept on your Mac
+  (`src/net/mesh/waiting-asks.ts`, `friend-asks-waiting.json`, up to 14 days) and shown as Asked, it goes
+  the next time your Macs link and theirs says in its hello that it takes friend requests (`friend.ask`),
+  with an invitation made right then, so the wait never hands them a link that already ran out. Never
+  through anyone else's Mac. Not Now from them, or becoming friends, lets it go. Someone you share no
+  channel with can't be reached that way, and it says so;
+- on a team you're on: `team.befriend`, passed along the team (BLG-510).
+
+Whichever way, they get the same request: a row in Friends and a NeedsYou item on the phone, with a
+notification. Accept pairs your Macs, and the pairing checks it's really you: the maker of the
+invitation signs that connection with its card's identity key and address key (`pair_ok.own`,
+BLG-1076), since anyone who makes an invitation could otherwise answer it with someone else's public
+card. A request over the network is taken only with that proof (a Mac from before it is asked to
+update); a link pasted by hand still pairs with an older Mac. **Not Now is said back**
+over the network (`fr_no`), so your Asked ends instead of waiting out the day.
+
+**Asked by someone who's still your friend.** Removing a friend is one-sided: the other Mac still counts
+you. When they ask you again, the request is accepted at once (you were friends already), and both sides are
+friends again. Before, it was dropped without a word and they saw Asked for a day.
+
+**Friends of friends.** Add a Friend › Find friends of friends: type at least two letters, and each of
+your friends' Macs that answers searches (`fr_find`, feature `friend.search`) names the friends of theirs
+who match and said they may be found (feature `friend.findable`): a name and an id each, at most 8, never
+the whole list. Your Mac merges the answers and shows who each person knows you through. Add sends your
+request to that mutual friend (`fr_pass`), whose Mac passes it on (`fr_ask` with `for`) only from one friend
+of theirs to another who may be found, at about one a minute per person. Their name for you is the one
+the mutual friend knows you by, and they see "kay, a friend of mia, wants to add you as a friend". Two
+switches in Settings › Friends, both on by default: **Friends of friends can find you** (`findable`) and
+**Help friends find your friends** (`friendSearch`). Searches and passing on are refused to external agents.
+
 ## Multiple rooms
 
 One person can be in several rooms at once. Each room is its own Beluga: its own core, room client
@@ -331,7 +383,7 @@ Make Always On…, and Make This Mac Always On under You on the Network (BLG-796
 
 ## Chats: channels, files and agents
 
-Code: `src/core/chat/` (files, agents, the main channel, `launch.ts`), `src/net/mesh/extras.ts` (what a
+Code: `src/core/chat/` (files, agents, `launch.ts`), `src/net/mesh/extras.ts` (what a
 message carries), the Mac app's `src/network/` (`ChatTabs`, `ChatFiles`, `NetComposer`). The daemon runs it
 whenever the network is on.
 
@@ -374,9 +426,14 @@ Each person's agent is drawn in that person's color (its mark and its name), her
 conversation with several agents reads as who's who.
 
 **Channels.** Groups are shown as channels, as tabs above the conversation (`chatTabs` in the window's
-preferences). Your **main channel** ("All Friends" to you, "kay’s friends" to the others) is a group with all
-your friends, made the first time you open it (nobody gets a group they didn't expect before that); every
-friend you add later joins it (you're its admin). Its id is `mainChannel` in settings.
+preferences). You make each one with whom you choose; making friends never puts anyone in a channel.
+
+There used to be a **main channel** ("kay’s friends") with all your friends, joined by every new friend, so
+your friends saw each other just because they knew you (BLG-1038). It's gone: once, when the network starts,
+an old one you're an admin of with nothing ever said in it is **closed for everyone** (`Mesh.closeGroup`: each
+member taken out, then you leave, and each of them hears it from your Mac, now or the next time you meet:
+`goodbyes.ts`, `each`), and `mainChannel` is cleared from settings. One that was used stays as an ordinary
+channel. A channel you're no longer in with nothing in it isn't shown.
 
 **Files.** Attaching a file takes it into `~/.beluga/chat-files/<sha>/<name>` (an APFS clone: instant, no space;
 a copy elsewhere), so Send is instant and later edits to the original don't change what friends get. Folders
@@ -615,7 +672,9 @@ Code: `src/core/gateway/` (protocol, the gateway, the receiving side, files), `s
   sent to one person. Requests, results and cancels wait in `~/.beluga/tasks/outbox.json` until
   acknowledged (resent every 20 s while reachable, 7 days at most); updates and cards are only
   sent to someone reachable now. Over the network only friends are heard; a result is only taken
-  from the person the task went to, and only once. A request to a friend whose Mac is off waits for
+  from the person the task went to, and only once. A request runs once (BLG-1077): one older than 8 days
+  (the outbox's 7, and a day for clocks) is dropped, and the ids of requests taken in are kept that long
+  (`handled` in tasks.json), so a copy a mailbox hands over again never runs twice. A request to a friend whose Mac is off waits for
   them for those 7 days; the ack adds "Reached <name>'s Mac" to its steps, and only from then does
   a day without word fail it (not in the 10 minutes after either Mac wakes, starts or links again,
   so a waiting result arrives first). A request that ends on your Mac without their answer leaves

@@ -1,6 +1,7 @@
 import type { Issue } from '../board/model.js';
 import type { PlanBody, PlanStatus } from '../plans/model.js';
 import { COMPUTER_WORD } from '../../shared/assistant.js';
+import type { TeamEnvAsk, TeamEnvAsked, TeamEnvKeyStatus, TeamEnvShare } from '../../shared/team-env.js';
 
 /**
  * Team boards in the shared state (core/team, docs/tasks-and-plans.md "Sharing with friends —
@@ -170,6 +171,21 @@ export interface TeamState {
   readonly knocks?: readonly TeamKnock[];
   /** Your knocks on teammates' worktrees, newest first. */
   readonly myKnocks?: readonly MyKnock[];
+  /**
+   * Project id → friends whose Mac has its repository, for a project with no team yet (BLG-1039):
+   * Team Up With ▸ in its menu, even after you said Not Now to the offer.
+   */
+  readonly teamUp?: Readonly<Record<string, NonNullable<ProjectTeam['invitable']>>>;
+  /** Teammates asking for env their Mac lacks (BLG-1071): names only, oldest first. */
+  readonly envAsks?: readonly TeamEnvAsk[];
+  /** Projects whose missing env goes to teammates without asking (Always for This Team). */
+  readonly envAlways?: readonly string[];
+  /** Project id → the teammate this Mac asked for env it lacks, while it waits. */
+  readonly envAsked?: Readonly<Record<string, TeamEnvAsked>>;
+  /** Project id → how each of its env keys stands with the team (names and states, never a value). */
+  readonly envSync?: Readonly<Record<string, readonly TeamEnvKeyStatus[]>>;
+  /** Values teammates shared that are newer than yours: Use Them, or Not Now. */
+  readonly envShares?: readonly TeamEnvShare[];
 }
 
 export interface TeamSlice {

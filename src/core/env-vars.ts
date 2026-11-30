@@ -16,6 +16,7 @@ import type { Project, Workspace } from '../workspaces/types.js';
 import { varsElsewhere } from './env-elsewhere.js';
 import { belugaHome } from './home.js';
 import type { Store } from './store.js';
+import { hasDatabase } from './views/database-url.js';
 
 /** One local or bring-your-own endpoint (see shared/local-endpoints.ts). */
 export const Endpoint = z.object({
@@ -193,6 +194,8 @@ export interface EnvScope {
   readonly dotenvFiles?: readonly string[];
   /** Your own Claude reads .env files here without asking (no project: in every project). */
   readonly claudeDotenv: boolean;
+  /** The variables a view here would use point at a database (yours and a project's, never a worktree's): Settings shows its Test Connection only then. */
+  readonly database?: boolean;
   /** Yours only: names a project's variables or its .env win over, and which (so an edit here isn't a surprise). */
   readonly overridden?: Readonly<Record<string, readonly string[]>>;
   /**
@@ -352,7 +355,7 @@ export class EnvVars {
 
   /** Your variables (no project), or a project's. */
   get(projectId?: string): EnvScope {
-    if (!projectId) return { vars: toRows(this.data.global), dotenv: false, dotenvKeys: [], claudeDotenv: this.data.claudeDotenv, overridden: this.overridden() };
+    if (!projectId) return { vars: toRows(this.data.global), dotenv: false, dotenvKeys: [], claudeDotenv: this.data.claudeDotenv, database: hasDatabase({ ...process.env, ...this.data.global }), overridden: this.overridden() };
     const project = this.project(projectId);
     const saved = project ? this.data.projects[project.root] : undefined;
     const dotenvVars = project ? readDotenv(project.root) : {};
@@ -366,6 +369,8 @@ export class EnvVars {
       dotenvVars: toRows(dotenvVars),
       dotenvFiles: project ? dotenvFilesIn(project.root) : [],
       claudeDotenv: saved?.claudeDotenv ?? false,
+      // As Test Connection looks: the .env counts even when it isn't loaded for shells.
+      database: hasDatabase({ ...process.env, ...(project ? this.viewEnv(project.root).vars : this.data.global) }),
       newKeysBack: saved?.newKeysBack !== false,
       exampleSync: saved?.exampleSync !== false,
       inherited: toRows(this.data.global).map((v) => ({ ...v, from: 'Everywhere' })),

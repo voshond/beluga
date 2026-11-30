@@ -135,13 +135,26 @@ export function TeamCard({ projectId }: { projectId: string }) {
 /**
  * A project's team in its menu (BLG-510): Invite to Team ▸ (friends with the repository who aren't
  * on it; anyone on the team can), and Leave Team (off it for everyone; your tasks stay yours).
+ * No team yet: Team Up With ▸ (friends with the repository), there even after Not Now (BLG-1039).
  */
 export function useTeamMenuItems(projectId: string): readonly ActionItem[] {
   const mates = useApp((st) => teammatesOf(st.team, projectId), sameDeep);
   const invitable = useApp((st) => st.team.teams[projectId]?.invitable ?? [], sameDeep);
+  const teamUp = useApp((st) => st.team.teamUp?.[projectId] ?? [], sameDeep);
   const api = useApi();
   const say = useSay();
-  if (!mates.length) return [];
+  if (!mates.length) {
+    if (!teamUp.length) return [];
+    return [
+      {
+        label: 'Team Up With',
+        icon: 'people',
+        separate: true,
+        submenu: teamUp.map((f) => ({ label: f.name, hint: f.state === 'asked' ? 'Asked' : 'Has this repository', disabled: f.state === 'asked', onSelect: () => say(api.team.answer(f.peerId, projectId, true)) })),
+        onSelect: () => undefined,
+      },
+    ];
+  }
   const invite: ActionItem[] = invitable.length
     ? [
         {
@@ -361,17 +374,4 @@ export function shareWithTeamItems(state: Pick<AppState, 'team' | 'members'>, cl
     { label: 'Share with Team', icon: 'people', separate: true, submenu, onSelect: () => undefined },
     ...(choices.sharedWith.length ? [{ label: 'Stop Sharing', icon: 'x' as const, onSelect: () => choices.sharedWith.forEach(stop) }] : []),
   ];
-}
-
-/** A team project's conversation nobody else can see: a quiet lock that says so. */
-export function PrivateMark({ wsId, projectId }: { wsId: string; projectId: string | undefined }) {
-  const choices = useApp((st) => teamShareChoices(st.team, st.members[wsId], projectId ?? ''), sameDeep);
-  if (!projectId || !choices.mates.length || choices.sharedWith.length) return null;
-  return (
-    <Tip label="Only you can see this conversation. Your teammates see the board, not your chats. Use More › Share with Team to work on it together.">
-      <span className={s.badge} aria-label="Only you can see this conversation" role="img">
-        <Icon name="lock" size={12} />
-      </span>
-    </Tip>
-  );
 }

@@ -11,6 +11,7 @@ import { useApi, useApp } from '../../lib/beluga.js';
 import { thisComputer } from '../../lib/os-words.js';
 import type { NativeMenuProps } from './index.js';
 import { useNamingFields } from './ProjectNamingFields.js';
+import { useCopyField } from './ProjectCopyField.js';
 
 type Kind = 'setup' | 'run';
 type Source = NonNullable<ResolvedScripts['setup']>['source'];
@@ -27,7 +28,7 @@ const SOURCE: Record<Source, { label: string; tone: 'team' | 'mine' | 'guess'; d
 export type ProjectTab = 'general' | 'environment' | 'worktrees' | 'review';
 
 const TABS: ReadonlyArray<{ value: ProjectTab; label: string; hint: string }> = [
-  { value: 'general', label: 'General', hint: 'Setup, Run, naming and its agent' },
+  { value: 'general', label: 'General', hint: 'Setup, Run, naming, new worktrees and its agent' },
   { value: 'environment', label: 'Environment', hint: 'Its variables and .env' },
   { value: 'worktrees', label: 'Worktrees', hint: 'How worktrees share env' },
   { value: 'review', label: 'Review Guide', hint: 'What pull requests are checked against' },
@@ -61,6 +62,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
     if (!touched) setValues({ setup: setupNow, run: runNow });
   }, [setupNow, runNow]);
   const naming = useNamingFields(project, team);
+  const copy = useCopyField(project, team);
   if (!project) return null;
 
   const saved = (kind: Kind): string => scripts[kind]?.command ?? '';
@@ -78,7 +80,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   };
   // Guessed values say so (once), so you check them.
   const hint = (kind: Kind, what: string) => (!edited(kind) && scripts[kind]?.source === 'detected' ? `${what} Guessed from the project: check it.` : !edited(kind) && scripts[kind]?.source === 'claude' ? `${what} Your agent worked it out from the project: check it.` : what);
-  const changed = edited('setup') || edited('run') || naming.changed || team || auto !== autoSetup;
+  const changed = edited('setup') || edited('run') || naming.changed || copy.changed || team || auto !== autoSetup;
 
   const save = (): void => {
     for (const kind of ['setup', 'run'] as const) {
@@ -88,6 +90,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
       else if (!team && edited(kind)) void api.workbench.setScript(project.id, kind, value);
     }
     naming.save(team);
+    copy.save(team);
     if (auto !== autoSetup) void api.session.setPrefs({ autoSetup: auto });
     close();
   };
@@ -126,7 +129,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
       canSubmit={naming.valid}
       onCancel={close}
       width={640}
-      footer={<Checkbox checked={team} onChange={setTeam} label="Save to beluga.json" detail="Everyone on the project gets its commands and naming rules (commit the file)" />}
+      footer={<Checkbox checked={team} onChange={setTeam} label="Save to beluga.json" detail="Everyone on the project gets its commands, naming rules and how its worktrees are made (commit the file)" />}
     >
       {tabs}
       <Field label="Setup" htmlFor="script-setup" hint={hint('setup', 'Runs in each new worktree, e.g. to install dependencies.')} aside={tag('setup')}>
@@ -136,6 +139,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
         <TextInput id="script-run" value={values.run} onChange={(v) => (setTouched(true), setValues({ ...values, run: v }))} mono placeholder="npm run dev" />
       </Field>
       {naming.fields}
+      {copy.fields}
       <Field label="">
         <Checkbox checked={auto} onChange={setAuto} label="Run setup in new worktrees" detail="For every project; in its Terminal tab" />
       </Field>
