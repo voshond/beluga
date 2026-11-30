@@ -46,6 +46,8 @@ import { PR_COMMENTS_FENCE } from '@beluga/shared/pr-comments-ref.js';
 import { PrCommentsBlock } from '../pr/PrCommentsBlock.js';
 import { PREVIEW_FENCE } from '@beluga/shared/preview/ref.js';
 import { PreviewNotice, usePreviewHere } from '../components/preview/PreviewNotice.js';
+import { isAgentUiFence } from '@beluga/shared/agent-ui.js';
+import { AgentUi } from '../components/openui/AgentUi.js';
 import { linkPaths, parsePathHref } from '@beluga/shared/render/path-refs.js';
 import { PathLink } from './PathLink.js';
 import s from './chat.module.css';
@@ -179,6 +181,15 @@ function MessagePreview({ code, local }: { code: string; local: boolean }) {
       <PreviewBlock code={code} live={live} local={local} />
     </Suspense>
   );
+}
+
+/** Agent UI (docs/agent-ui.md): a button on your own Claude's answer sends at once; on anyone else's it fills the box. */
+function MessageAgentUi({ code, local }: { code: string; local: boolean }) {
+  const live = useContext(LiveText);
+  const actions = useActions();
+  const handleMessage = (text: string): void => (local ? actions.submit(text) : actions.typeInto(text));
+  const handleOpenUrl = (url: string): void => actions.openLink({ kind: 'url', url });
+  return <AgentUi code={code} live={live} onMessage={handleMessage} onOpenUrl={handleOpenUrl} />;
 }
 
 /**
@@ -381,6 +392,8 @@ export const Markdown = memo(function Markdown({ text, paths = false, localImage
       if (lang === PR_COMMENTS_FENCE) return <PrCommentsBlock code={code} />;
       // A component or page drawn live (shared/preview/ref.ts), when Live previews are on.
       if (lang === PREVIEW_FENCE) return <MessagePreview code={code} local={localImages} />;
+      // A small screen Claude wrote in OpenUI Lang (shared/agent-ui.ts).
+      if (isAgentUiFence(lang)) return <MessageAgentUi code={code} local={localImages} />;
       // Tables, charts, stats, code and colors (docs/views.md): data, drawn live.
       const view = viewFenceType(lang);
       if (view) return <MessageView code={code} type={view} local={localImages} />;
