@@ -220,7 +220,7 @@ export function SentinelChat({ onClose }: { onClose?: () => void }) {
             />
           }
         />
-        <Attention channel={channel} />
+        <Attention channel={channel} planInChat />
         <Composer />
       </div>
     </div>

@@ -510,6 +510,11 @@ export interface Plan {
   readonly shipped?: PlanShipped;
   readonly shippedIn?: Readonly<Record<string, PlanShipped>>;
   readonly mergeAll?: { readonly at: number; readonly auto: boolean };
+  /**
+   * The pull requests of its earlier rounds to main (merged already): work merged into its branch
+   * after it reached main goes in a new one, and finding one of these again ships none of it.
+   */
+  readonly shippedBefore?: readonly number[];
   /** Plans that ran before they had a branch were caught up once (passed milestones merged into one). */
   readonly caughtUp?: boolean;
   /**

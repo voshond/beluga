@@ -2,7 +2,7 @@ import { activityOf } from '@beluga/ui/workspace-models.js';
 import { liveFrom } from '@beluga/core/plans/progress.js';
 import { planEpicOf, planTitle } from '@beluga/core/plans/model.js';
 import { pulseOf, pulseWords } from '@beluga/core/plans/watchdog.js';
-import { type Issue, ISSUE_STATUSES, PRIORITIES, PRIORITY_INFO, STATUS_INFO, boardOf, childrenOf, isArchived, isOpen, isStartable, issueById, openBlockers, progressOf, worktreeDoing, worktreeOf } from '@beluga/core/board/model.js';
+import { type Issue, ISSUE_STATUSES, PRIORITIES, PRIORITY_INFO, PROVIDER_INFO, STATUS_INFO, boardOf, childrenOf, isArchived, isOpen, isStartable, issueById, openBlockers, progressOf, worktreeDoing, worktreeOf } from '@beluga/core/board/model.js';
 import type { ActionItem } from '../components/SpecMenu.js';
 import { Icon } from '../components/Icon.js';
 import { Avatar, Dot, IconButton, Tip, cx } from '../components/ui.js';
@@ -26,6 +26,7 @@ import { useMyAgent } from '../lib/agent-words.js';
 import { agentName } from '@beluga/shared/agent-label.js';
 import type { AgentRef } from '@beluga/protocol.js';
 import t from './tasks.module.css';
+import { PersonButton } from '../network/PersonProfile.js';
 
 const NONE: readonly never[] = [];
 
@@ -182,7 +183,13 @@ export function OnItLine({ issue, self }: { issue: Issue; self: { readonly id: s
         {people.slice(0, 3).map((p) => (
           <Tip key={p.peerId} label={onItTip(p, p.you ? doing : undefined)}>
             <span className={cx(t.onItFace, p.running && t.onItLive)} aria-label={onItTip(p, p.you ? doing : undefined)}>
-              <Avatar name={p.name} id={p.peerId} size={16} />
+              {p.you ? (
+                <Avatar name={p.name} id={p.peerId} size={16} />
+              ) : (
+                <PersonButton peerId={p.peerId} name={p.name}>
+                  <Avatar name={p.name} id={p.peerId} size={16} />
+                </PersonButton>
+              )}
             </span>
           </Tip>
         ))}
@@ -248,7 +255,7 @@ export function TuckButton({ issue }: { issue: Issue }) {
 
 /** Right-click (and ⋯) on a task: open it, its worktree, start one (or reopen a finished one), change it, copy, delete. */
 /**
- * Whether a project's tasks reach anyone but you (teammates on its team board, or Linear): only
+ * Whether a project's tasks reach anyone but you (teammates on its team board, or Linear or Jira): only
  * then is a task's privacy worth offering (BLG-501). Its words when it does: who'd see it.
  */
 export function useSharedWith(): (projectId: string) => string | undefined {
@@ -256,7 +263,7 @@ export function useSharedWith(): (projectId: string) => string | undefined {
   const sync = useApp((s) => s.board.sync);
   return (projectId) => {
     const mates = teammatesOf(team, projectId).map((m) => m.name);
-    const tracker = sync?.[projectId] ? 'Linear' : undefined;
+    const tracker = sync?.[projectId] ? PROVIDER_INFO[sync[projectId]!.provider].label : undefined;
     const all = [...mates, ...(tracker ? [tracker] : [])];
     return all.length ? (all.length === 1 ? all[0] : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`) : undefined;
   };

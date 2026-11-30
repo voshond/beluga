@@ -1,12 +1,12 @@
 import { type Dirent, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { folderSize } from './disk.js';
+import { folderSize, ownSize } from './disk.js';
 import { parseWorktreeList } from './git.js';
 import { deleteFolderInBackground, removeWorktreeKeepingBranch } from './others.js';
 import { ArchiveError, LONG_MS, RAW_ARGS, RAW_ENV, assertSettled, fingerprint, git, gitLiteral, ignoredByProject, ignoredIn, pack, run, snapshot, submoduleOnlyHere, submodulesIn, tryGit, unpackKeeping, untrackedDirs } from './archive-git.js';
 import { type RegenRule, regenRule, remakeSteps } from './regenerable.js';
-import { SENT_DIR } from '../shared/scratch-dir.js';
+import { LEGACY_PROJECT_DIR, PROJECT_DIR, SENT_DIR } from '../shared/scratch-dir.js';
 
 /**
  * A smart archive of a worktree: nothing of yours is lost, and what can be made again doesn't
@@ -101,7 +101,7 @@ const NESTED_DEPTH = 6;
  * Folders made again inside a folder the project ignores whole (android/app/build, .gradle…):
  * relative, ending in "/". Never inside a git repo of yours (what it tracks isn't throwaway) or a link.
  */
-function regenUnder(dir: string, folder: string): Array<{ rel: string; rule: RegenRule }> {
+function regenUnder(dir: string, folder: string, also?: (name: string) => RegenRule | undefined): Array<{ rel: string; rule: RegenRule }> {
   const found: Array<{ rel: string; rule: RegenRule }> = [];
   const walk = (rel: string, depth: number): void => {
     if (depth > NESTED_DEPTH || existsSync(path.join(dir, rel, '.git'))) return;
@@ -114,7 +114,7 @@ function regenUnder(dir: string, folder: string): Array<{ rel: string; rule: Reg
     for (const e of entries) {
       if (!e.isDirectory()) continue;
       const sub = `${rel}${e.name}/`;
-      const rule = regenRule(dir, sub);
+      const rule = also?.(e.name) ?? regenRule(dir, sub);
       if (rule) found.push({ rel: sub, rule });
       else walk(sub, depth + 1);
     }
@@ -143,6 +143,17 @@ function without(dir: string, folder: string, out: ReadonlySet<string>): string[
 const SENT = `${SENT_DIR}/`;
 const SENT_RULE: RegenRule = { what: 'copies of files you sent Claude', names: [] };
 
+/** Beluga's own folders in a worktree (reports, scratch): what tools make in them is throwaway too. */
+const OWN = [`${PROJECT_DIR}/`, `${LEGACY_PROJECT_DIR}/`];
+const isOwn = (rel: string): boolean => OWN.some((own) => rel === own || rel.startsWith(own));
+
+/**
+ * Xcode's test results an agent ran into Beluga's folder (`-resultBundlePath .beluga/scratch/x.xcresult`):
+ * they go with the worktree (freeing space keeps them, as an agent may still be reading them).
+ */
+const TEST_RESULTS: RegenRule = { what: 'Xcode test results', names: [/\.xcresult$/] };
+const testResults = (name: string): RegenRule | undefined => (name.endsWith('.xcresult') ? TEST_RESULTS : undefined);
+
 /** Whether what would be kept holds the sent copies (a real folder, never a link). */
 function sentIn(dir: string, kept: readonly string[]): boolean {
   if (!kept.some((rel) => rel.startsWith(SENT) || (rel.endsWith('/') && SENT.startsWith(rel)))) return false;
@@ -158,7 +169,8 @@ function sentIn(dir: string, kept: readonly string[]): boolean {
  * ignored is ever thrown away, as git lists it: a folder only when git ignores all of it.
  * `archiving`: the worktree goes, so the copies of what you sent Claude go too (freeing space keeps them).
  */
-export async function planArchive(dir: string, opts: { readonly archiving?: boolean } = {}): Promise<ArchivePlan> {
+/** `opts.since`: an instant copy's (BLG-1058): what's dropped counts only the space that's its own, not what it shares. */
+export async function planArchive(dir: string, opts: { readonly archiving?: boolean; readonly since?: number } = {}): Promise<ArchivePlan> {
   const entries = await ignoredIn(dir);
   const candidates = entries.map((rel) => ({ rel, rule: regenRule(dir, rel) })).filter((c): c is { rel: string; rule: RegenRule } => Boolean(c.rule));
   const theirs = await ignoredByProject(
@@ -167,11 +179,12 @@ export async function planArchive(dir: string, opts: { readonly archiving?: bool
   );
   const kept = outermost(entries.filter((rel) => !theirs.has(rel)));
   // A folder the project ignores whole (an Android project, a vendored app): what's made again inside it goes too.
-  const ignoredFolders = await ignoredByProject(
-    dir,
-    kept.filter((rel) => rel.endsWith('/') && !regenRule(dir, rel)),
-  );
-  const inside = [...ignoredFolders].flatMap((folder) => regenUnder(dir, folder));
+  const folders = kept.filter((rel) => rel.endsWith('/') && !regenRule(dir, rel));
+  const ignoredFolders = await ignoredByProject(dir, folders);
+  // Beluga's own folder (kept out of git by .git/info/exclude, not the project): what's made again in it goes too.
+  for (const rel of folders) if (isOwn(rel)) ignoredFolders.add(rel);
+  const sentGoes = opts.archiving === true;
+  const inside = [...ignoredFolders].flatMap((folder) => regenUnder(dir, folder, sentGoes && isOwn(folder) ? testResults : undefined)).filter((d) => !(sentGoes && (d.rel.startsWith(SENT) || SENT.startsWith(d.rel))));
   const drop = [...candidates.filter((c) => theirs.has(c.rel)), ...inside];
   const nestedDrops = new Set(inside.map((d) => d.rel));
   const listed = kept.flatMap((rel) => (ignoredFolders.has(rel) ? without(dir, rel, nestedDrops) : [rel]));
@@ -179,7 +192,8 @@ export async function planArchive(dir: string, opts: { readonly archiving?: bool
   const sent = opts.archiving === true && sentIn(dir, listed);
   const keep = sent ? listed.flatMap((rel) => (rel.startsWith(SENT) ? [] : SENT.startsWith(rel) ? without(dir, rel, new Set([SENT])) : [rel])) : listed;
   if (sent) drop.push({ rel: SENT, rule: SENT_RULE });
-  const sized = await Promise.all(drop.map(async (d) => ({ path: d.rel, rule: d.rule, bytes: (await folderSize(path.join(dir, d.rel))) ?? 0 })));
+  const size = (at: string): Promise<number | undefined> => (opts.since ? ownSize(at, opts.since) : folderSize(at));
+  const sized = await Promise.all(drop.map(async (d) => ({ path: d.rel, rule: d.rule, bytes: (await size(path.join(dir, d.rel))) ?? 0 })));
   return { drop: sized, keep, dropBytes: sized.reduce((n, d) => n + d.bytes, 0), remake: remakeSteps(sized.map((d) => d.rule)) };
 }
 
@@ -206,6 +220,8 @@ export interface ArchiveOptions {
   readonly id: string;
   readonly archivesDir: string;
   readonly onPhase?: (phase: ArchivePhase) => void;
+  /** An instant copy's: when its files were cloned (what's freed is only its own space, BLG-1058). */
+  readonly since?: number;
 }
 
 /** What's saved of a folder: its snapshot, what's packed and how that was (the same twice in a row: nothing changed meanwhile). */
@@ -278,7 +294,7 @@ export function archiveWorktree(o: ArchiveOptions): Promise<ArchiveManifest> {
       mkdirSync(work, { recursive: true });
       try {
         o.onPhase?.('saving');
-        const plan = await planArchive(o.dir, { archiving: true });
+        const plan = await planArchive(o.dir, { archiving: true, ...(o.since ? { since: o.since } : {}) });
         const branch = await tryGit(o.dir, ['symbolic-ref', '--short', '--quiet', 'HEAD']);
         const snap = await snapshot(o.dir, `Beluga archive of ${path.basename(o.dir)}`);
         const keep = outermost([...plan.keep, ...snap.nested.map((n) => `${n}/`), ...empty]);
@@ -291,7 +307,7 @@ export function archiveWorktree(o: ArchiveOptions): Promise<ArchiveManifest> {
         }
         // Written to meanwhile (an agent, a dev server, you): save it again, so nothing new is lost.
         const again = await snapshot(o.dir, 'check');
-        const againPlan = await planArchive(o.dir, { archiving: true });
+        const againPlan = await planArchive(o.dir, { archiving: true, ...(o.since ? { since: o.since } : {}) });
         const keepAgain = outermost([...againPlan.keep, ...again.nested.map((n) => `${n}/`), ...empty]);
         if (!sameSave({ tree: snap.tree, keep, print }, { tree: again.tree, keep: keepAgain, print: fingerprint(o.dir, keepAgain) })) {
           if (attempt < ATTEMPTS) continue;
@@ -403,8 +419,9 @@ export async function dropArchive(repo: string, archivesDir: string, id: string)
  * Free space in a worktree you keep: throw away only what's made again. Each one is checked
  * again just before it goes: nothing in it tracked or new to git (only ever ignored files).
  */
-export async function freeSpace(dir: string): Promise<{ bytes: number; removed: readonly string[]; remake: readonly string[] }> {
-  const plan = await planArchive(dir);
+/** `since`: an instant copy's (BLG-1058): only its own space counts as freed. */
+export async function freeSpace(dir: string, since?: number): Promise<{ bytes: number; removed: readonly string[]; remake: readonly string[] }> {
+  const plan = await planArchive(dir, since ? { since } : {});
   const removed: string[] = [];
   let bytes = 0;
   for (const d of plan.drop) {

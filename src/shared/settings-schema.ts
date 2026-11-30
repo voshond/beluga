@@ -36,6 +36,10 @@ export type AgentPick = z.infer<typeof AgentPick>;
 export const BuildWithPick = z.union([AgentPick, z.literal('here')]);
 export type BuildWithPick = z.infer<typeof BuildWithPick>;
 
+/** How new chats and worktrees start (Settings › Agent): acting, planning first, or Advanced Planning (new worktrees; a new chat plans first). */
+export const START_MODES = ['act', 'plan', 'tasks'] as const;
+export type StartMode = (typeof START_MODES)[number];
+
 export { BRANCH_PREFIX_DEFAULT, BRANCH_PREFIX_RE } from './branch-prefix.js';
 
 /** How many days without activity settle a chat (core/triage); 0: never. */
@@ -147,6 +151,8 @@ export const Settings = z.object({
   /** Model for new conversations (unset: Claude Code's default). */
   model: z.string().regex(/^[\w.:[\]-]{1,80}$/).optional(),
   effort: z.enum(EFFORTS).optional(),
+  /** How new chats and worktrees start; a pick on a new one's page is that one's alone. */
+  startMode: z.enum(START_MODES).catch('act').default('act'),
   /** The agent that answers when someone addresses you plainly ("@kay"); published on your peer card. Unset: Claude. */
   defaultAgent: AgentRef.optional(),
   /** A project's own default agent (by project name), over `defaultAgent` for work in that project. */
@@ -229,7 +235,11 @@ export const Settings = z.object({
   shareUsage: z.enum(['trusted', 'everyone', 'off']).default('trusted'),
   /** Tell friends when you've seen their direct messages (BLG-798: Seen, sent only from a screen of yours, never by your Always On itself). */
   readReceipts: z.boolean().default(true),
-  /** Your main channel: a group with all your friends (made the first time you open it). */
+  /** Friends of your friends may find you by name in Add a Friend, through your friends (BLG-1042). */
+  findable: z.boolean().default(true),
+  /** Answer friends looking for friends of yours by name, and pass their friend requests on (BLG-1042). */
+  friendSearch: z.boolean().default(true),
+  /** Retired (BLG-1038): the old main channel ("kay’s friends"), read once to close it if it was never used, then cleared. */
   mainChannel: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   /** People you chose a trust level for (by their key-derived id). */
   people: z.record(peerKey, z.object({ name: z.string().max(32), trust: z.enum(TRUST_LEVELS) })).default({}),

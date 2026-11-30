@@ -40,6 +40,7 @@ const SAVE_PANEL = 'It writes a file where a person chose in the Save panel.';
 const COMPUTERS = 'It manages your other computers, or moves work between them: a person does that from the app.';
 const HONCHO = 'Where the person\'s conversations are sent is their choice, and its setup holds an API key.';
 const USAGE_GATEWAY = 'The usage source holds the person\'s ai-gateway key.';
+const TEAM_ENV = 'Sending a project\'s secrets to a teammate, or taking theirs, is a person\'s answer (BLG-1071).';
 const NO_TOOL = 'No tool reaches it yet: a tool for it comes with its own decision.';
 
 export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
@@ -142,6 +143,9 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'workspaces.restore': 'covered',
   'workspaces.archivePlan': 'covered',
   'workspaces.freeSpace': 'covered',
+  'workspaces.fillIn': { refused: NO_TOOL },
+  'workspaces.takeTurn': { refused: NO_TOOL },
+  'workspaces.giveTurnBack': { refused: NO_TOOL },
   'workspaces.remove': 'covered',
   'workspaces.commit': 'covered',
   'workspaces.merge': 'covered',
@@ -274,6 +278,10 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'network.friends.remove': 'covered',
   'network.friends.addFromRoom': 'covered',
   'network.friends.answerOffer': 'covered',
+  'network.friends.ask': 'covered',
+  // Looking through friends' friends stays a person's own (BLG-1042): no agent crawls who knows whom.
+  'network.friends.search': { refused: 'Finding friends of friends is yours to do in Add a Friend' },
+  'network.friends.askThrough': { refused: 'Asking friends of friends is yours to do in Add a Friend' },
   'network.dm.send': 'covered',
   'network.dm.history': 'covered',
   'network.groups.list': 'covered',
@@ -303,7 +311,6 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'network.files.reveal': 'ui_only',
   'network.files.saveTo': 'covered',
   'network.files.preview': 'covered',
-  'network.channels.main': 'covered',
   'network.messages.delete': 'covered',
   'network.messages.edit': 'covered',
   'network.clear': 'covered',
@@ -528,6 +535,13 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'team.knock': 'gated',
   'team.cancelKnock': 'gated',
   'team.answerKnock': 'gated',
+  'team.envDecide': { refused: TEAM_ENV },
+  'team.envForget': { refused: TEAM_ENV },
+  'team.envShare': { refused: TEAM_ENV },
+  'team.envFetch': { refused: TEAM_ENV },
+  'team.envUse': { refused: TEAM_ENV },
+  'team.envSkip': { refused: TEAM_ENV },
+  'team.envRefresh': 'ui_only',
   'git.fetch': 'covered',
   'git.fetchIfStale': 'covered',
   'git.updateMain': 'covered',
@@ -716,6 +730,10 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'projects.clone': { refused: NO_TOOL },
   'projects.origin': { refused: NO_TOOL },
   'projects.setNaming': { refused: NO_TOOL },
+  'projects.copyChoice': { refused: NO_TOOL },
+  'projects.setCopy': { refused: NO_TOOL },
+  'projects.openDevDrive': { refused: NO_TOOL },
+  'projects.devDriveChat': { refused: NO_TOOL },
   'sentinel.moveCheck': { refused: COMPUTERS },
   'sentinel.moveChunk': { refused: COMPUTERS },
   'sentinel.moveDrop': { refused: COMPUTERS },

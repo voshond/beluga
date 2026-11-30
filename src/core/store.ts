@@ -108,7 +108,7 @@ export type LogItem =
       /** Emoji reactions on it (BLG-702): each person's latest change per emoji (core/chat-reactions.ts draws the chips). */
       readonly reacts?: readonly ReactionEvent[];
     }
-  | { readonly id: string; readonly type: 'system'; readonly channel: string; readonly text: string; readonly ts: number; readonly level: 'info' | 'warn' | 'error'; readonly said?: SaidBy; readonly compact?: CompactMark; readonly shipped?: ShippedMark; readonly merged?: MergedMark; readonly dialogue?: DialogueMark }
+  | { readonly id: string; readonly type: 'system'; readonly channel: string; readonly text: string; readonly ts: number; readonly level: 'info' | 'warn' | 'error'; readonly said?: SaidBy; readonly compact?: CompactMark; readonly shipped?: ShippedMark; readonly merged?: MergedMark; readonly plan?: PlanMark; readonly dialogue?: DialogueMark }
   | {
       readonly id: string;
       readonly type: 'agent';
@@ -195,6 +195,20 @@ export const mergedText = (m: MergedMark): string => `Above this line was merged
 
 /** What wrote a message Beluga sent as yours (BLG-111): a task starting, a sentinel running, an initiative's page asking its chat. */
 export type WrittenBy = 'task' | 'sentinel' | 'initiative';
+
+/**
+ * An agent's plan, as it was answered (core/questions.ts): kept in the chat so you can read back
+ * what you approved, or what you asked to change. Drawn as a plan block.
+ */
+export interface PlanMark {
+  readonly plan: string;
+  readonly outcome: 'approved' | 'changes';
+  /** With `changes`: what was asked for. */
+  readonly feedback?: string;
+}
+
+/** A plan line's words, where it's drawn as plain text (the phone, a log, search). */
+export const planLineText = (m: PlanMark): string => `${m.outcome === 'approved' ? 'Plan approved' : `Changes asked for${m.feedback ? `: ${m.feedback}` : ''}`}\n\n${m.plan}`;
 
 /** Where a dialogue shows in a conversation: its header card (a system line) and its turns (chat lines). */
 export interface DialogueMark {
@@ -419,6 +433,8 @@ export interface Prefs {
   /** Default model for new conversations (undefined: Claude Code's default). */
   readonly model?: string;
   readonly effort?: Effort;
+  /** How new chats and worktrees start (Act, Plan First, Advanced Planning); each one keeps its own pick from there. */
+  readonly startMode: Settings['startMode'];
   /** Who answers "@you" (core/settings.ts chosenAgent; undefined: Claude). */
   readonly defaultAgent?: AgentRef;
   /** Per-project defaults over `defaultAgent`, by project name. */
@@ -493,6 +509,10 @@ export interface Prefs {
   readonly shareUsage: Settings['shareUsage'];
   /** Friends see Seen under their direct messages once one was on your screen (BLG-798). */
   readonly readReceipts: boolean;
+  /** Friends of your friends may find you by name (BLG-1042). */
+  readonly findable: boolean;
+  /** Answer friends' searches for friends of yours, and pass their requests on (BLG-1042). */
+  readonly friendSearch: boolean;
   readonly shell?: string;
   /** Start the terminal's shell as a login shell. */
   readonly shellLogin: boolean;
@@ -813,7 +833,7 @@ export type Action =
   | { type: 'chat'; id: string; from: string; text: string; ts: number; byAgent: boolean; channel?: string; request?: string; steer?: true; queued?: true; agent?: AgentRef; via?: MessageVia; dialogue?: DialogueMark; fromApp?: string; written?: WrittenBy }
   | ChatReactAction
   /** `id`/`ts` are stamped before reducing (see stampAction). */
-  | { type: 'system'; text: string; level?: 'info' | 'warn' | 'error'; channel?: string; id?: string; ts?: number; said?: SaidBy; shipped?: ShippedMark; merged?: MergedMark; dialogue?: DialogueMark }
+  | { type: 'system'; text: string; level?: 'info' | 'warn' | 'error'; channel?: string; id?: string; ts?: number; said?: SaidBy; shipped?: ShippedMark; merged?: MergedMark; plan?: PlanMark; dialogue?: DialogueMark }
   | { type: 'shell'; item: ShellItem }
   /** `itemId` (stamped before reducing) names the chat item a new run creates. */
   | { type: 'agent_learned'; owner: string; requestId: string; mark: LearnedMark }
@@ -920,6 +940,7 @@ export const DEFAULT_PREFS: Prefs = {
   lowPower: 'off',
   selfApproval: 'never',
   notify: NotifySchema.parse({}),
+  startMode: 'act',
   autoSetup: true,
   branchPrefix: BRANCH_PREFIX_DEFAULT,
   contextMeter: true,
@@ -956,6 +977,8 @@ export const DEFAULT_PREFS: Prefs = {
   chatClaude: 'everyone',
   shareUsage: 'trusted',
   readReceipts: true,
+  findable: true,
+  friendSearch: true,
   shellLogin: true,
   shellArgs: [],
   claudeArgs: [],
@@ -1358,7 +1381,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'system':
       return {
         ...state,
-        log: appendLog(state.log, { id: action.id ?? '', type: 'system', channel: action.channel ?? 'room', text: clean(action.text), ts: action.ts ?? 0, level: action.level ?? 'info', ...(action.said ? { said: action.said } : {}), ...(action.shipped ? { shipped: action.shipped } : {}), ...(action.merged ? { merged: action.merged } : {}), ...(action.dialogue ? { dialogue: action.dialogue } : {}) }),
+        log: appendLog(state.log, { id: action.id ?? '', type: 'system', channel: action.channel ?? 'room', text: clean(action.text), ts: action.ts ?? 0, level: action.level ?? 'info', ...(action.said ? { said: action.said } : {}), ...(action.shipped ? { shipped: action.shipped } : {}), ...(action.merged ? { merged: action.merged } : {}), ...(action.plan ? { plan: { ...action.plan, plan: clean(action.plan.plan), ...(action.plan.feedback ? { feedback: clean(action.plan.feedback) } : {}) } } : {}), ...(action.dialogue ? { dialogue: action.dialogue } : {}) }),
       };
     case 'conflicts': {
       const { [action.id]: _old, ...rest } = state.conflicts;
@@ -1577,7 +1600,6 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'net_cleared':
     case 'net_files':
     case 'net_live':
-    case 'net_main':
     case 'net_offer':
     case 'net_offer_gone':
     case 'net_calls':
