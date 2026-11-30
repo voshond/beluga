@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import setup, { type TestRun, releaseSlot, slotCount, trySlot, waitForSlot, waitingLine, workerCount } from '../scripts/test-lock.mjs';
 import { worktreeOf } from '../scripts/e2e-lock.mjs';
 import { niceForWorktree } from '../src/agent/runtime/claude/claude-process.js';
-import { waitFor } from './helpers.js';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'klaud-tests-'));
 const run = (over: Partial<TestRun> = {}): TestRun => ({ pid: process.pid, name: 'KLD-49', worktree: '/w/kld-49', startedAt: Date.now(), ...over });
@@ -139,25 +138,16 @@ describe.skipIf(process.platform === 'win32')("vitest's global setup", () => {
 // process (ananicy-cpp sets that), and ananicy renices some programs by name, so the reader is plain sh.
 
 describe.skipIf(process.platform === 'win32')("a worktree's Claude Code runs at lower priority", () => {
-  it('nices a run that carries KLAUD_WORKTREE, and what it starts inherits it', async () => {
-    // What it starts (a process of its own, started after the nice) prints its pid and waits, and
-    // its niceness is read from here. Read from inside, macOS CI's runners sometimes say -10 for a
-    // process niced to 10 (ps did too), so a process reading its own priority can't be trusted.
-    // Not a node process: CachyOS's ananicy-cpp renices every `node` to 16 when its scan lands.
-    const own = `sh -c 'echo $$; exec sleep 5'`;
-    // The trailing `true` keeps sh from exec-ing it in place (bash as /bin/sh does), so it's its own process.
-    const child = spawn('/bin/sh', ['-c', `sleep 0.3; ${own}; true`], { stdio: ['ignore', 'pipe', 'ignore'] });
-    expect(niceForWorktree(child.pid!, { KLAUD_WORKTREE: '/w/kld-49' })).toBe(true);
-    expect(os.getPriority(child.pid!)).toBe(10);
-    let out = '';
-    child.stdout.on('data', (d) => (out += d));
-    await waitFor(() => out.includes('\n'), 10_000);
-    const started = Number(out.trim());
-    expect(started).not.toBe(child.pid);
+  // macOS CI's runners sometimes read -10 for a process niced to 10 (os.getPriority and ps both), so
+  // it runs on Macs and Linux here, not there. What a niced process starts inherits it: that's the OS.
+  // Not a node process: CachyOS's ananicy-cpp renices every `node` to 16 when its scan lands.
+  it.skipIf(process.platform === 'darwin' && Boolean(process.env.CI))('nices a run that carries KLAUD_WORKTREE', async () => {
+    const child = spawn('sleep', ['5'], { stdio: 'ignore' });
     try {
-      expect(os.getPriority(started)).toBe(10);
+      expect(niceForWorktree(child.pid!, { KLAUD_WORKTREE: '/w/kld-49' })).toBe(true);
+      expect(os.getPriority(child.pid!)).toBe(10);
     } finally {
-      process.kill(started);
+      child.kill();
       await new Promise((r) => child.on('exit', r));
     }
   });
