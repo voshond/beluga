@@ -38,6 +38,7 @@ export function PlansView() {
   const here = projects.find((x) => x.id === asked);
   const { now, finished } = planSections(state, here?.id);
   const newPlan = (): void => openSheet({ kind: 'new_plan', ...(here ? { projectId: here.id } : {}) });
+  const shared = useApp((s) => s.team.plans.some((x) => !here || x.projectId === here.id));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -82,6 +83,14 @@ export function PlansView() {
             <PlanSection label="Running and drafts" plans={now} showProject={!here} />
             <PlanSection label="Finished" plans={finished} showProject={!here} />
           </>
+        ) : shared ? (
+          // Teammates' plans are here: a short line instead of the big empty state, so theirs sit up top.
+          <div className={v.noneYet}>
+            <span>{here ? `No plans of yours in ${here.name} yet.` : 'No plans of yours yet.'}</span>
+            <Button size="small" icon="plus" onClick={newPlan}>
+              New Plan
+            </Button>
+          </div>
         ) : (
           <Empty
             icon="flag"

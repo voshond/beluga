@@ -13,6 +13,7 @@ import { YOUR_AGENT, useAgentEntries } from '../components/agent-options.js';
 import { usePickItems } from '../chat/BuildWith.js';
 import { useApp } from '../lib/beluga.js';
 import { useMyAgent } from '../lib/agent-words.js';
+import { t } from '../i18n/index.js';
 import p from './plans.module.css';
 
 /**
@@ -112,9 +113,10 @@ export function PlanAgentsButton({ plan, pick }: { plan: Plan; pick: (role: Plan
     onSelect: () => undefined,
   }));
   const tip = PLAN_ROLES.map((r, i) => `${PLAN_ROLE_INFO[r].label}: ${names[i]}`).join(' · ');
+  // Its label in parts: "Agents: " before a list of "Planner: …" is more than the catalog reads in one go.
   return (
     <ActionsDropdown items={items}>
-      <Button size="small" variant="quiet" icon="people" title={tip} aria-label={`Agents: ${tip}`}>
+      <Button size="small" variant="quiet" icon="people" title={tip} aria-label={`${t('Agents')}: ${t(tip)}`}>
         {count === 1 ? names[0] : `${count} Agents`}
       </Button>
     </ActionsDropdown>
