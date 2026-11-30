@@ -906,11 +906,17 @@ export class WorkspaceController {
     return this.deps.defaultAgent(project?.name);
   }
 
-  /** The agent that runs in a workspace conversation of yours (its pick, else `fallback`: your default), with its model. */
+  /** The agent a workspace conversation of yours runs when it picked none: its project's, else your default. */
+  followedIn(channel: string): AgentRef | undefined {
+    const id = workspaceIdOf(channel);
+    return id ? this.followedAgent(id) : undefined;
+  }
+
+  /** The agent that runs in a workspace conversation of yours (its pick, else its project's, else `fallback`: your default), with its model. */
   agentOf(channel: string, fallback: AgentRef): AgentRef | undefined {
     const id = workspaceIdOf(channel);
     const ws = id ? this.deps.manager.find(id) : undefined;
-    return ws ? placeAgent(ws, fallback) : undefined;
+    return ws ? placeAgent(ws, this.followedAgent(ws.id) ?? fallback) : undefined;
   }
 
   /** Let a main-folder conversation's runs edit `dir` (a hidden worktree with a conflict to fix), until it's lifted (undefined). */

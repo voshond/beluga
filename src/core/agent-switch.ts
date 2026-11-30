@@ -32,8 +32,8 @@ export interface AgentSwitchDeps {
   readonly start: (prompt: string, channel: string) => void;
   readonly system: (channel: string, text: string, level?: 'info' | 'warn') => void;
   readonly log: () => readonly LogItem[];
-  /** Your default agent (a place that picked none runs it). */
-  readonly defaultAgent: () => AgentRef;
+  /** The agent a place that picked none runs: its project's, else your default. */
+  readonly defaultAgent: (channel: string) => AgentRef;
   /** The runtime can continue a conversation by its session id (RuntimeCapabilities.canResume); default yes. */
   readonly canResume?: (runtime: string) => boolean;
   readonly timeoutMs?: number;
@@ -76,7 +76,7 @@ export async function switchAgent(deps: AgentSwitchDeps, channel: string, agent:
   const id = channel.startsWith('ws:') ? channel.slice(3) : undefined;
   const ws = id ? deps.find(id) : undefined;
   if (!id || !ws) return 'not_found';
-  const fallback = deps.defaultAgent();
+  const fallback = deps.defaultAgent(channel);
   const from = ws.agent ?? fallback;
   const to = agent ?? fallback;
   if (from.runtime === to.runtime || !needsHandoff(ws, to.runtime, deps.canResume)) {

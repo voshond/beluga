@@ -11,7 +11,7 @@ import type { Workspace } from '../src/workspaces/types.js';
 const CLAUDE: AgentRef = { runtime: 'claude', label: 'Claude' };
 const CODEX: AgentRef = { runtime: 'codex', label: 'Codex', model: 'gpt-5' };
 
-function harness(ws: Partial<Workspace>, opts: { note?: string | Error; canResume?: (r: string) => boolean; log?: LogItem[] } = {}) {
+function harness(ws: Partial<Workspace>, opts: { note?: string | Error; canResume?: (r: string) => boolean; log?: LogItem[]; followed?: AgentRef } = {}) {
   let current = { id: 'w1', name: 'api', path: '/x', kind: 'worktree', ...ws } as Workspace;
   const calls: string[] = [];
   const started: string[] = [];
@@ -36,7 +36,7 @@ function harness(ws: Partial<Workspace>, opts: { note?: string | Error; canResum
     start: (prompt) => void started.push(prompt),
     system: (_ch, text, level) => void said.push({ text, level }),
     log: () => opts.log ?? [],
-    defaultAgent: () => CLAUDE,
+    defaultAgent: () => opts.followed ?? CLAUDE,
     ...(opts.canResume ? { canResume: opts.canResume } : {}),
   };
   return { deps, calls, started, said, ws: () => current };
@@ -85,6 +85,15 @@ describe('switching agent', () => {
     const back = harness({ sessionId: 'claude-session', agent: { runtime: 'codex', label: 'Codex' } });
     expect(await switchAgent(back.deps, 'ws:w1', undefined)).toBe('switched');
     expect(back.calls).toEqual(['set:default:', 'carry:-']);
+  });
+
+  it("a worktree that follows its project's Codex hands off when you pick Claude, and following it again is no switch of runtime", async () => {
+    const h = harness({ sessionId: 'codex-session', sessionRuntime: 'codex' }, { note: '- [x] login', followed: CODEX });
+    expect(await switchAgent(h.deps, 'ws:w1', CLAUDE)).toBe('handed_off');
+    expect(h.said[0]).toEqual({ text: 'Moving to Claude: Codex writes a handoff note first.' });
+    const back = harness({ sessionId: 'codex-session', sessionRuntime: 'codex' }, { followed: CODEX });
+    expect(await switchAgent(back.deps, 'ws:w1', undefined)).toBe('switched');
+    expect(back.started).toEqual([]);
   });
 
   it('a quiet switch asks nothing and starts nothing: the recent conversation waits for your next message (BLG-592)', async () => {
