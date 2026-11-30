@@ -11,6 +11,7 @@ import { FETCH_EVERY_DEFAULT, fetchEveryMinutes } from './background-fetch.js';
 import { AUTOPILOT_WAIT_DEFAULT, autopilotWaitMinutes } from './autopilot-wait.js';
 import { BRANCH_PREFIX_DEFAULT, BRANCH_PREFIX_RE } from './branch-prefix.js';
 import { NamingRules, PR_TITLE_RULE_MAX } from './naming.js';
+import { WRITING_STYLE_DEFAULT, WRITING_STYLES } from './writing-style.js';
 import { coercePerKind, coerceSound, DEFAULT_SOUND, DEFAULT_VOLUME, PerKindSounds, SoundChoice } from './notify-sound.js';
 
 // Settings as data (no file access), so the reducer and the clients can use them anywhere.
@@ -223,6 +224,8 @@ export const Settings = z.object({
   initiativeModel: z.string().max(REFLECTION_MODEL_MAX).catch(INITIATIVE_MODEL_DEFAULT).default(INITIATIVE_MODEL_DEFAULT),
   /** The model of a sentinel's agent step that picked none ('' : your default). */
   sentinelModel: z.string().max(REFLECTION_MODEL_MAX).catch(SENTINEL_MODEL_DEFAULT).default(SENTINEL_MODEL_DEFAULT),
+  /** How your agents write their prose (shared/writing-style.ts, BLG-1083): Plain English until you pick another. */
+  writingStyle: z.enum(WRITING_STYLES).catch(WRITING_STYLE_DEFAULT),
   /** How much of Claude's sub-agent work the chat shows. */
   subagents: z.enum(['full', 'compact', 'hidden']).default('full'),
   /** Workspace buttons you chose to hide from the top bar. */

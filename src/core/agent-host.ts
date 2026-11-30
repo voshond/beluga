@@ -48,6 +48,7 @@ import { fallbackFor } from '../shared/runtime-fallbacks.js';
 import { agentForAsk } from './gateway/serve.js';
 import { fromMachine } from './client-context.js';
 import { buildPreviewAppend } from '../agent/preview-prompt.js';
+import { buildWritingStyleAppend } from '../shared/writing-style.js';
 import { experimentOn } from '../shared/experiments.js';
 import { type RoutedRun, type TaskRoute, routableRuntime, routedRun } from './board/routing.js';
 import type { SearchSource } from './search.js';
@@ -1712,6 +1713,7 @@ export class AgentHost {
         ...(chats ? { chatTools: chats } : {}),
         ...(previewBrief ? { previewBrief } : {}),
         ...(servedTo ? { servedTo } : {}),
+        ...this.writingOf(),
         ...(sentinel ? { sentinelTools: sentinel.tools, sentinelBrief: sentinel.brief, ...(sentinel.dashboard ? { dashboardTools: sentinel.dashboard } : {}) } : {}),
         ...(toolboxTools ? { toolboxTools } : {}),
         ...(skillTools ? { skillTools } : {}),
@@ -1843,6 +1845,12 @@ export class AgentHost {
     }
   }
 
+  /** How you want your agent to write (Settings › Agent › Writing style, BLG-1083): every run here, a friend's too (it is your agent). */
+  private writingOf(): { readonly writingBrief?: string } {
+    const brief = buildWritingStyleAppend(this.store.getState().prefs.writingStyle);
+    return brief ? { writingBrief: brief } : {};
+  }
+
   /**
    * What the agent's own terminal on a conversation is given (BLG-534): what your own run there
    * would get (its folder and session, the task and its tools, your phone, your variables, the
@@ -1886,6 +1894,7 @@ export class AgentHost {
         ...(board?.tools ? { board: board.tools } : {}),
         ...(board?.brief ? { taskBrief: board.brief } : {}),
         ...(phone ? { phoneTools: phone.tools, phoneBrief: phone.brief } : {}),
+        ...this.writingOf(),
         ...(setup ? { setup } : {}),
         ...(initiativeReport ? { initiativeReport } : {}),
         ...this.modelFor(place.model, place.agent, place.effort),
@@ -1919,6 +1928,7 @@ export class AgentHost {
       ...this.machineBrief(),
       ...this.memoryFor(channel, opts.place?.cwd, undefined, input.prompt),
       ...honcho,
+      ...this.writingOf(),
       ...input,
       scope: input.scope ?? 'full',
       channel,
