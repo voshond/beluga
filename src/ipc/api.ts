@@ -56,6 +56,7 @@ import { MEMORY_API } from './memory-api.js';
 import { HANDOFF_MODES } from '../shared/agent-handoff.js';
 import { FETCH_EVERY_MAX, FETCH_EVERY_MIN } from '../shared/background-fetch.js';
 import { AUTOPILOT_WAIT_MAX } from '../shared/autopilot-wait.js';
+import { WRITING_STYLES } from '../shared/writing-style.js';
 
 /**
  * Everything a client can ask Beluga to do, in one list. The daemon validates every call
@@ -153,6 +154,7 @@ export const PrefsPatch = z
     reflectionSkillModel: z.string().trim().min(1).max(REFLECTION_MODEL_MAX),
     initiativeModel: z.string().trim().max(REFLECTION_MODEL_MAX),
     sentinelModel: z.string().trim().max(REFLECTION_MODEL_MAX),
+    writingStyle: z.enum(WRITING_STYLES),
     subagents: z.enum(['full', 'compact', 'hidden']),
     hiddenButtons: z.array(z.string().max(40)).max(40),
     friendWorktrees: z.enum(['ask', 'off']),

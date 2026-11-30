@@ -14,6 +14,7 @@ import { reviewGuideAppend } from '../workspaces/review-guide.js';
 import { buildTerminalAppend } from './terminal-prompt.js';
 import type { AgentRunInput } from './types.js';
 import { prTitleRuleText } from '../shared/naming.js';
+import { WRITING_STYLE_DEFAULT, buildWritingStyleAppend } from '../shared/writing-style.js';
 import { buildChatLinkAppend, buildViewAppend } from './view-prompt.js';
 
 type PieceContext = {
@@ -47,6 +48,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
   { id: 'honcho', label: 'Honcho’s picture of you', when: 'Your own runs, with Honcho on (never a friend’s)', source: 'Settings › Advanced › Honcho', text: (c) => c.input.honchoBrief ?? '', sample: () => buildHonchoAppend('Works in TypeScript and React; prefers short commit messages.') },
   { id: 'graphs', label: 'Graphs', when: 'Every run', source: 'src/agent/graph-prompt.ts', text: (c) => buildGraphAppend(Boolean(c.input.terminal)), sample: () => buildGraphAppend() },
   { id: 'views', label: 'Views', when: 'Every run', source: 'src/agent/view-prompt.ts', text: (c) => buildViewAppend(Boolean(c.input.terminal)), sample: () => buildViewAppend() },
+  { id: 'writing', label: 'Writing style', when: 'Every run, unless Writing style is Off', source: 'src/shared/writing-style.ts', text: (c) => c.input.writingBrief ?? '', sample: () => buildWritingStyleAppend(WRITING_STYLE_DEFAULT) },
   { id: 'chat-link', label: 'This chat’s address', when: 'Runs in a chat, with chat links on', source: 'src/agent/view-prompt.ts', text: (c) => (c.input.chatLink ? buildChatLinkAppend(c.input.chatLink) : '') },
   { id: 'chat-send', label: 'Messages to other chats', when: 'Your own runs, with chat links on', source: 'src/agent/prompt.ts', text: (c) => (c.input.chatTools ? buildChatSendAppend() : ''), sample: () => buildChatSendAppend() },
   { id: 'chat-recall', label: 'Past conversations', when: 'Your own runs, with chat links on', source: 'src/agent/prompt.ts', text: (c) => (c.input.chatTools ? buildChatRecallAppend() : ''), sample: () => buildChatRecallAppend() },
