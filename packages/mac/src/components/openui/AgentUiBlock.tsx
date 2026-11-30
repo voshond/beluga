@@ -2,7 +2,7 @@ import '@openuidev/react-ui/layered/styles/index.css';
 import './openui-theme.css';
 import './openui-type.css';
 import { type ActionEvent, BuiltinActionType, Renderer, createParser } from '@openuidev/react-lang';
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { type AgentUiFormState, agentUiFormLines, agentUiLink, agentUiMessage } from '@beluga/shared/agent-ui.js';
 import { CodeLines } from '../markdown/CodeLines.js';
 import { t } from '../../i18n/index.js';
@@ -23,7 +23,7 @@ const problemOf = (meta: ReturnType<typeof parser.parse>['meta']): string => {
   return 'there is no root = … statement';
 };
 
-export default function AgentUiBlock({ code, live = false, onMessage, onOpenUrl }: AgentUiProps) {
+function AgentUiBlock({ code, live = false, onMessage, onOpenUrl }: AgentUiProps) {
   const parsed = useMemo(() => parser.parse(code), [code]);
 
   const handleAction = (event: ActionEvent): void => {
@@ -52,7 +52,7 @@ export default function AgentUiBlock({ code, live = false, onMessage, onOpenUrl 
   const dropped = live ? [] : parsed.meta.errors;
   return (
     <div className={o.block} data-agent-ui="">
-      <div translate="no">
+      <div className={o.surface} translate="no">
         <Renderer response={code} library={library} isStreaming={live} toolProvider={null} onAction={handleAction} />
       </div>
       {dropped.length ? (
@@ -63,3 +63,6 @@ export default function AgentUiBlock({ code, live = false, onMessage, onOpenUrl 
     </div>
   );
 }
+
+// The chat hands new callbacks on every render; only the block's text and liveness redraw it.
+export default memo(AgentUiBlock, (a, b) => a.code === b.code && a.live === b.live);

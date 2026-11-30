@@ -79,4 +79,32 @@
   --openui-shadow-m: 0 0 0 var(--hair) var(--hairline-strong), 0 2px 10px rgba(0, 0, 0, 0.06);
   --openui-shadow-l: var(--shadow-pop);
   --openui-shadow-xl: var(--shadow-pop);
+
+  --openui-elevated-strong: color-mix(in srgb, var(--text) 16%, transparent);
+  --openui-highlight-intense: color-mix(in srgb, var(--text) 32%, transparent);
+  --openui-overlay: rgba(0, 0, 0, 0.4);
+  --openui-inverted-background: var(--text);
+  --openui-text-white: #fff;
+  --openui-text-accent-primary: #fff;
+  --openui-chat-user-response-bg: var(--bg-hover);
+  --openui-chat-user-response-text: var(--text);
+
+  --openui-border-interactive-selected: var(--accent);
+  --openui-border-accent: color-mix(in srgb, var(--accent) 8%, transparent);
+  --openui-border-accent-emphasis: color-mix(in srgb, var(--accent) 30%, transparent);
+  --openui-border-info-emphasis: var(--info);
+  --openui-border-success-emphasis: var(--ok);
+  --openui-border-alert-emphasis: var(--warn);
+  --openui-border-danger-emphasis: var(--error);
+  --openui-border-danger: color-mix(in srgb, var(--error) 8%, transparent);
+
+  --openui-text-danger-tertiary: color-mix(in srgb, var(--error) 60%, transparent);
+  --openui-text-danger-inverted-primary: #fff;
+  --openui-interactive-destructive-default: color-mix(in srgb, var(--error) 2%, transparent);
+  --openui-interactive-destructive-hover: color-mix(in srgb, var(--error) 8%, transparent);
+  --openui-interactive-destructive-disabled: color-mix(in srgb, var(--error) 2%, transparent);
+  --openui-interactive-destructive-accent-default: var(--error);
+  --openui-interactive-destructive-accent-hover: color-mix(in srgb, var(--error) 85%, transparent);
+  --openui-interactive-destructive-accent-pressed: var(--error);
+  --openui-interactive-destructive-accent-disabled: color-mix(in srgb, var(--error) 40%, transparent);
 }

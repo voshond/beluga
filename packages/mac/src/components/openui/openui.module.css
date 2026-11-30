@@ -63,3 +63,31 @@
   align-items: center;
   gap: var(--space-3);
 }
+
+/*
+ * Beluga's element rules (base.css's button reset, the chat's .markdown p, ul, h1…) are unlayered,
+ * so they beat react-ui's styles in @layer openui. On react-ui's own elements they step back to it.
+ * One selector per tag, so the browser only checks these on those tags.
+ */
+.surface button[class*='openui-'],
+.surface a[class*='openui-'],
+.surface p[class*='openui-'],
+.surface ul[class*='openui-'],
+.surface ol[class*='openui-'],
+.surface li[class*='openui-'],
+.surface h1[class*='openui-'],
+.surface h2[class*='openui-'],
+.surface h3[class*='openui-'],
+.surface h4[class*='openui-'],
+.surface hr[class*='openui-'],
+.surface blockquote[class*='openui-'] {
+  margin: revert-layer;
+  padding: revert-layer;
+  border: revert-layer;
+  background: revert-layer;
+  color: revert-layer;
+  font-size: revert-layer;
+  font-weight: revert-layer;
+  text-decoration: revert-layer;
+  cursor: revert-layer;
+}
