@@ -1,5 +1,5 @@
-import type { InitiativeSentinelRole, InitiativeView } from '@beluga/core/initiatives/model.js';
-import type { RunSummary, Sentinel, SentinelState } from '@beluga/core/sentinel/model.js';
+import type { InitiativeSentinelRole, InitiativeView } from '../../../../src/core/initiatives/model.js';
+import type { RunSummary, Sentinel, SentinelState } from '../../../../src/core/sentinel/model.js';
 import { latestOf } from '../sentinel/sentinel-model.js';
 
 export const ROLE_LABEL: Readonly<Record<InitiativeSentinelRole, string>> = { 'check-in': 'Check-in', 'follow-ups': 'Follow-ups', success: 'Success', linked: 'Linked' };
