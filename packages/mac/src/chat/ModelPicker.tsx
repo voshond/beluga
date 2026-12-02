@@ -104,7 +104,7 @@ export const samePicker = (a: AgentPicker, b: AgentPicker): boolean => JSON.stri
 
 /**
  * What a new chat's or worktree's page picked for it before it's made (each unset: Settings').
- * `agent`: another runtime than yours (a new worktree's only); `model`: your agent's model;
+ * `agent`: another runtime than yours, with its model; `model`: your agent's model;
  * `effort`: how hard it thinks ('auto': it decides). Picking there never changes Settings.
  */
 export interface DraftPick {
@@ -152,7 +152,7 @@ interface Move {
  * providers, drawn a page at a time: ModelList, BLG-945); effort below, Auto then Low to Max
  * on one track, what the level means above it. `draft`: a new chat's or worktree's pick (it has no
  * conversation yet), kept by its box: there, picking changes that one alone, never Settings (`agents`:
- * another runtime can be picked too, a new worktree's).
+ * another runtime can be picked too).
  */
 const sameAgent = (a: AgentRef, b: AgentRef): boolean => a.runtime === b.runtime && (a.model ?? '') === (b.model ?? '');
 
