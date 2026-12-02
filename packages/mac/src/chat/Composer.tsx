@@ -8,7 +8,7 @@ import { workspaceMentions } from '@beluga/core/mentions.js';
 import { composeState, queueIn } from '@beluga/ui/compose.js';
 import { isRunning } from '@beluga/ui/format.js';
 import { caretAfter, localDirOf, mentionDir, openTarget, suggest, suggestAt, type Suggestion, typedMention } from '@beluga/ui/suggest.js';
-import { worktreeMode } from '@beluga/ui/submit.js';
+import { type NewPick, worktreeMode } from '@beluga/ui/submit.js';
 import { workspaceHarness } from '@beluga/ui/thread-tree.js';
 import { resolveChat } from '@beluga/core/chat-links/resolve.js';
 import { chatChipOf, chatLinksToMentions, chatMentionsIn, isAddressableChannel, parseChatRef, withChatWords } from '@beluga/shared/chat-ref.js';
@@ -566,14 +566,16 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
     // BLG-841): started there; held, never here instead, when the computer named can't take it.
     const v = client.store.getState().view;
     if (v.kind === 'draft' && !text.startsWith('/')) {
-      const runtime = (newChatAgent ?? newWorkAgent)?.runtime ?? myRuntime(client.store.getState().prefs);
-      const sent = sendToComputer(startDeps, v.projectId, runtime, { kind: 'chat', text, ...(newChatAgent ? { agent: newChatAgent } : {}) }, v.dir || undefined);
-      if (sent === 'held') return keepWords(text);
-      // Its model and effort were this chat's alone: the next new chat starts as Settings says.
+      // Its agent, model and effort were this chat's alone (#686): the next new chat starts as Settings says.
+      // On another computer (Runs on), they and the Plan mode go along: it starts there as it would here.
       const own = chatPicks.get(boxKey) ?? {};
+      const picked: NewPick = { ...(own.agent ? { agent: own.agent } : {}), ...(own.model ? { model: own.model } : {}), ...(own.effort ? { effort: own.effort } : {}) };
+      const plan = client.store.getState().planMode.draft === true;
+      const runtime = (newChatAgent ?? newWorkAgent)?.runtime ?? myRuntime(client.store.getState().prefs);
+      const sent = sendToComputer(startDeps, v.projectId, runtime, { kind: 'chat', text, pick: { ...picked, ...(plan ? { plan } : {}) } }, v.dir || undefined);
+      if (sent === 'held') return keepWords(text);
       chatPicks.delete(boxKey);
       if (sent === 'sent') return;
-      const plan = client.store.getState().planMode.draft === true;
       const builder = draftBuilder(client.store.getState(), { plan });
       const terminal = Boolean(text.trim()) && sendsToTerminal(client.store.getState(), getPrefs(), 'draft', runtime);
       void api.workspaces.startChat(v.projectId, text, v.dir ?? null, {

@@ -1,3 +1,4 @@
+import { imageLinksAsWords, withoutImageLinks } from '../shared/attachment-links.js';
 import type { Complete } from './runtime/types.js';
 
 const NAME_TIMEOUT_MS = 12_000;
@@ -28,7 +29,8 @@ export function ticketKey(text: string): string | undefined {
 export function slugify(text: string): string {
   const key = ticketKey(text);
   const keyParts = key ? key.toLowerCase().split('-') : [];
-  const words = withoutUrls(text)
+  // An image's link is not words of the task (#687).
+  const words = withoutUrls(withoutImageLinks(text))
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/\s+/)
@@ -63,7 +65,7 @@ export async function nameTask(prompt: string, opts: { cwd: string; complete: Co
   timer.unref();
   try {
     const said = await opts.complete({
-      prompt: `Task:\n"""\n${prompt.replace(URLS, (url) => ticketKey(url) ?? '').slice(0, 2000)}\n"""\nName a git worktree for this task.`,
+      prompt: `Task:\n"""\n${imageLinksAsWords(prompt).replace(URLS, (url) => ticketKey(url) ?? '').slice(0, 2000)}\n"""\nName a git worktree for this task.`,
       cwd: opts.cwd,
       model: opts.model ?? 'haiku',
       signal: abortController.signal,
