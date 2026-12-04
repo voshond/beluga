@@ -343,7 +343,7 @@ describe('Initiatives follow-ups', () => {
     expect(prompt).toContain(REACTIONS_HOW);
     expect(prompt).toContain(`The message it waits on: ${source}.`);
     expect(REACTIONS_HOW).toContain('name:count|name:count');
-    expect(REACTIONS_HOW).toContain('"reactionUsers" column');
+    expect(REACTIONS_HOW).toContain('"ReactionUsers" column');
     expect(REACTIONS_HOW).toContain('the user’s own reaction is nothing');
     expect(REACTIONS_HOW).toContain('approved <what> with ✅');
     expect(REACTIONS_HOW).toContain('A reaction on a message that asked nothing (an FYI, a thank-you, small talk) is nothing');
