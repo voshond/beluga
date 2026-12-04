@@ -9,7 +9,7 @@ import { type CheckInHost, Initiatives } from '../src/core/initiatives/initiativ
 import { CHECK_IN_CHAT, type InitiativeView, type InitiativesSlice, initiativeChatChannel, initiativeChatTitle, timelineEntryOf } from '../src/core/initiatives/model.js';
 import { initiativeBrief } from '../src/core/initiatives/prompt.js';
 import { followUpNews } from '../src/core/initiatives/watch-notices.js';
-import { WATCHES_BRIEF, watchPrompt } from '../src/core/initiatives/watch-prompt.js';
+import { REACTIONS_HOW, WATCHES_BRIEF, WATCHES_CHECK_IN, watchPrompt } from '../src/core/initiatives/watch-prompt.js';
 import { WATCH_CHAT, type Watch, WatchSchema, WatchesSchema, dueWatches, givesUpAt, isDue, needsNudge, nextLookAt, nextWakeAt, unreadNews, watchEvery, watchOfDraft, watchPlaceOf, watchesReply, workingTime } from '../src/core/initiatives/watches.js';
 import type { OnceTrigger, SentinelDraft, SentinelPatch } from '../src/core/sentinel/model.js';
 import { noticeTarget } from '../src/ui/notice-models.js';
@@ -337,6 +337,30 @@ describe('Initiatives follow-ups', () => {
     expect(prompt).toContain('conversations_replies');
   });
 
+  it('a look reads reactions: a silent yes or no answers a message that asked for one, filler is nothing, and an unclear one asks the user', () => {
+    const source = 'https://example.slack.com/archives/C1/p1763990000000100';
+    const prompt = watchPrompt([watch({ since: iso(WED - DAY), where: { kind: 'slack', channel: 'C1', thread: '1763990000.000100' }, source })], WED);
+    expect(prompt).toContain(REACTIONS_HOW);
+    expect(prompt).toContain(`The message it waits on: ${source}.`);
+    expect(REACTIONS_HOW).toContain('name:count|name:count');
+    expect(REACTIONS_HOW).toContain('"ReactionUsers" column');
+    expect(REACTIONS_HOW).toContain('the user’s own reaction is nothing');
+    expect(REACTIONS_HOW).toContain('approved <what> with ✅');
+    expect(REACTIONS_HOW).toContain('A reaction on a message that asked nothing (an FYI, a thank-you, small talk) is nothing');
+    expect(REACTIONS_HOW).toContain('"options": ["Accepted", "Declined", "Not an answer, keep waiting"]');
+    expect(REACTIONS_HOW).toContain('never ask twice about the same reaction');
+    expect(watchPrompt([watch({ since: iso(WED - DAY), where: { kind: 'pr', url: 'https://github.com/a/b/pull/1' } })], WED)).toContain('reactionGroups');
+    expect(WATCHES_BRIEF).toContain('"Decided suggestion N" on how to read a reaction on a follow-up');
+    expect(WATCHES_CHECK_IN).toContain('"reaction" (the emoji) on its news');
+  });
+
+  it('news from a reaction keeps its emoji, and holds back the nudge as a reply does', () => {
+    const reacted = watch({ since: iso(WED - 8 * DAY), news: [{ at: iso(WED - DAY), from: 'Ana', text: 'Approved the rollout plan.', reaction: ' ✅ ', read: false }] });
+    expect(reacted.news[0]).toMatchObject({ reaction: '✅', read: false });
+    expect(needsNudge(reacted, WED)).toBe(false);
+    expect(watch({ since: iso(WED), news: [{ at: iso(WED), text: 'Signed off.', read: false }] }).news[0]?.reaction).toBeUndefined();
+  });
+
   it('a look reads from the start every time, so a reply an earlier look missed still counts', () => {
     const since = iso(WED - DAY);
     const prompt = watchPrompt([watch({ since, lastLook: iso(WED - HOUR), where: { kind: 'slack', channel: 'C1' } })], WED);
@@ -427,6 +451,9 @@ describe('follow-up news', () => {
     expect(followUpNews(slice([item([news])]), slice([item([news])]))).toEqual([]);
     expect(followUpNews(slice([]), slice([item([news])]))).toEqual([]);
     expect(followUpNews(slice([item([w])]), slice([item([{ ...news, news: [{ ...news.news[0]!, read: true }] }])]))).toEqual([]);
+    const reaction = (from?: string) => ({ ...w, news: [{ at: iso(WED), from, text: 'Approved the rollout plan.', reaction: '✅', read: false }] });
+    expect(followUpNews(slice([item([w])]), slice([item([reaction('Ana')])]))[0]?.title).toBe('Checkout: Ana reacted ✅');
+    expect(followUpNews(slice([item([w])]), slice([item([reaction()])]))[0]?.title).toBe('Checkout: Someone reacted ✅');
     expect(noticeTarget({ projects: [], shared: [] }, events[0]!.channel)).toEqual({ kind: 'initiative', slug: 'checkout', chat: WATCH_CHAT });
   });
 });

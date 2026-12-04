@@ -71,6 +71,7 @@ const NewsRow = ({ slug, item, now }: { slug: string; item: UnreadNews; now: num
     <div role="listitem" className={s.task} data-news={item.watch.id}>
       <span className={s.taskText}>
         <span className={s.taskTitle}>
+          {item.news.reaction ? `${item.news.reaction} ` : ''}
           {item.news.from ? `${item.news.from}: ` : ''}
           {item.news.text}
         </span>

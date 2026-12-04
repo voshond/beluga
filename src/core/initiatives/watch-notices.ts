@@ -1,6 +1,11 @@
 import type { NoticeEvent } from '../notify.js';
 import { type InitiativesSlice, initiativeChatChannel } from './model.js';
-import { WATCH_CHAT } from './watches.js';
+import { WATCH_CHAT, type WatchNews } from './watches.js';
+
+const newsTitle = (news: WatchNews): string => {
+  if (news.reaction) return `${news.from ?? 'Someone'} reacted ${news.reaction}`;
+  return news.from ? `${news.from} answered` : 'news on a follow-up';
+};
 
 const firstLine = (text: string, max = 140): string => {
   const line = text.split('\n').map((l) => l.trim()).find(Boolean) ?? '';
@@ -24,7 +29,7 @@ export const followUpNews = (prev: InitiativesSlice, next: InitiativesSlice): No
         out.push({
           kind: 'mentions',
           tag: 'message',
-          title: `${item.name}: ${news.from ? `${news.from} answered` : 'news on a follow-up'}`,
+          title: `${item.name}: ${newsTitle(news)}`,
           body: firstLine(news.text),
           channel: initiativeChatChannel(item.slug, WATCH_CHAT),
           key: `follow-up:${item.slug}:${watch.id}:${news.at}`,
