@@ -77,8 +77,6 @@ export interface PlanTask {
   readonly touches?: readonly string[];
   /** Who works on it: your Claude (the default) or you. */
   readonly assignee?: 'claude' | 'me';
-  /** The project it runs in (its id), when not the plan's own (BLG-1183): a plan across several projects. */
-  readonly project?: string;
   /** Yours (assignee "me"): what you're asked when it's ready, in the plan's conversation (see decisions.ts). */
   readonly decision?: PlanDecision;
   /** Its task on the board, once the plan is approved. */
@@ -217,23 +215,6 @@ export interface MilestoneAgent {
   readonly at: number;
   /** Plan task ids handed to it so far (more come when a check adds fix tasks). */
   readonly tasks: readonly string[];
-  /** Its worktrees in the plan's other projects (BLG-1184): the same agent works in them too. */
-  readonly along?: readonly MilestoneAlong[];
-}
-
-/** A milestone's worktree in another project of the plan (BLG-1184). */
-export interface MilestoneAlong {
-  readonly project: string;
-  readonly worktree: string;
-  readonly branch?: string;
-}
-
-/** How the plan's work stands in one of its projects (BLG-1184): its pull request there, and whether it reached main. */
-export interface PlanAlong {
-  readonly pr?: PlanPr;
-  readonly shipped?: PlanShipped;
-  /** Its earlier rounds' pull requests in that project (merged already): finding one again ships nothing. */
-  readonly shippedBefore?: readonly number[];
 }
 
 /** A task that builds on several unmerged tasks: their branches are being combined into its start. */
@@ -391,11 +372,6 @@ export interface Plan {
   /** The branch's pull request into main, as last seen. */
   readonly pr?: PlanPr;
   readonly shipped?: PlanShipped;
-  /**
-   * A plan across projects (BLG-1184): each project's pull request and shipping, by project id (its
-   * own project too, until every one is in main; then `shipped` is set).
-   */
-  readonly along?: Readonly<Record<string, PlanAlong>>;
   /**
    * The pull requests of its earlier rounds to main (merged already): work merged into its branch
    * after it reached main goes in a new one, and finding one of these again ships none of it.
@@ -700,9 +676,3 @@ export function taskSignature(t: PlanTask): string {
 }
 
 export const isEmptyDiff = (d: PlanDiff): boolean => !d.added.length && !d.changed.length && !d.removed.length && !d.milestones;
-
-/** The projects a plan's work runs in (BLG-1184): its own first, then each other one its tasks name. */
-export function planProjects(plan: Pick<Plan, 'projectId' | 'body'>): string[] {
-  const others = allTasks(plan.body).flatMap((t) => (t.task.project && t.task.project !== plan.projectId ? [t.task.project] : []));
-  return [plan.projectId, ...[...new Set(others)].sort()];
-}

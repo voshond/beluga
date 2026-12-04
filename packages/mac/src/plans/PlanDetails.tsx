@@ -20,7 +20,6 @@ import { useMyAgent } from '../lib/agent-words.js';
 import type { AgentRef } from '@beluga/protocol.js';
 import { WaitingLine } from './WaitingLine.js';
 import p from './plans.module.css';
-import { useApp } from '../lib/beluga.js';
 import { revealLabel } from '../lib/os-words.js';
 
 /** The details pane shows what the plan did when this is picked. */
@@ -138,8 +137,7 @@ const FLOW_STATE: Record<FlowStep['state'], string> = { done: 'Done', active: 'N
 
 /** main ← the pull request ← the plan's branch ← each milestone, with where each stands. */
 function BranchFlow({ view }: { view: PlanView }) {
-  const projects = useApp((s) => s.projects);
-  const steps = branchFlow(view, (id) => projects.find((x) => x.id === id)?.name);
+  const steps = branchFlow(view);
   return (
     <ol className={p.flow} aria-label="Where the work goes">
       {steps.map((s) => (

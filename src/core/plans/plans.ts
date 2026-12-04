@@ -31,7 +31,6 @@ import {
   type PlanMainMerge,
   type PlanMerge,
   type PlanMove,
-  type PlanAlong,
   type PlanPr,
   type PlanShipped,
   type PlansState,
@@ -476,15 +475,6 @@ export class Plans {
     return this.change(plan, { shipped }, [event({ kind: 'beluga' }, 'done', shipped.how === 'pr' ? `merged into main via #${shipped.number}` : 'merged into main here', shipped.at)]);
   }
 
-  /** A plan across projects (BLG-1184): how its work stands in one project (its pull request, or that it reached main). */
-  setAlong(id: string, project: string, patch: PlanAlong, note?: string): Plan {
-    const plan = this.need(id);
-    const was = plan.along?.[project] ?? {};
-    const next: PlanAlong = { ...was, ...patch };
-    if (JSON.stringify(next) === JSON.stringify(was)) return plan;
-    return this.change(plan, { along: { ...(plan.along ?? {}), [project]: next } }, note ? [event({ kind: 'beluga' }, 'note', note, this.now())] : []);
-  }
-
   /**
    * Work was merged into its branch after the plan reached main (milestones added since): a new
    * round to main, in a new pull request. The merged one is kept by number, so it ships nothing again.
@@ -494,9 +484,7 @@ export class Plans {
     if (!plan.shipped) return plan;
     const merged = [plan.shipped.number, plan.pr?.number].filter((n): n is number => n !== undefined);
     const shippedBefore = [...new Set([...(plan.shippedBefore ?? []), ...merged])];
-    // Across projects: each one's last round is kept the same way (its PR number), and starts over.
-    const along = plan.along ? Object.fromEntries(Object.entries(plan.along).map(([p, a]): [string, PlanAlong] => [p, { shippedBefore: [...new Set([...(a.shippedBefore ?? []), ...[a.shipped?.number, a.pr?.number].filter((n): n is number => n !== undefined)])] }])) : undefined;
-    return this.change(plan, { shipped: undefined, pr: undefined, ...(along ? { along } : {}), ...(shippedBefore.length ? { shippedBefore } : {}) }, [
+    return this.change(plan, { shipped: undefined, pr: undefined, ...(shippedBefore.length ? { shippedBefore } : {}) }, [
       event({ kind: 'beluga' }, 'note', `has work merged into ${plan.branch ?? 'its branch'} that isn’t in main yet: it goes in a new pull request`, this.now()),
     ]);
   }
