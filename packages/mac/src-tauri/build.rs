@@ -1,5 +1,6 @@
 fn main() {
     widgets_shim();
+    pe_checksum();
     // The `beluga` plugin (src/remote.rs): the app commands a Beluga server's page may call in server mode.
     let client = tauri_build::InlinedPlugin::new()
         .commands(&[
@@ -44,6 +45,14 @@ fn main() {
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     tauri_build::try_build(tauri_build::Attributes::new().plugin("beluga", client))
         .expect("failed to run tauri-build")
+}
+
+/// Windows: the linker writes the exe's checksum (/RELEASE). Without it the header holds a wrong
+/// one, which antivirus scans count against an unsigned exe (#711, Defender took 3.10.1 for a trojan).
+fn pe_checksum() {
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/RELEASE");
+    }
 }
 
 /// The desktop widgets' reload (src/widgets.rs): WidgetCenter is Swift only, so a tiny Swift file

@@ -7,7 +7,8 @@ import { spawn } from 'node:child_process';
 import { type PtyProcess, type TerminalManager, defaultShell, installedMonoFonts, listShells, scriptShell, watchFontDirs } from '../terminal/index.js';
 import { type ShellChoice, commandArgs, shellArgs } from '../shared/shells.js';
 import type { EnvPlace } from './env-vars.js';
-import { systemOpen } from './os-open.js';
+import { type OsCommand, spawnOptions, systemOpen } from './os-open.js';
+import { shQuote as shWord, signInScript } from './sign-in-script.js';
 import { editorCommand } from './editor-command.js';
 import { tilde } from './paths.js';
 import { CHATS_PROJECT, type WorkspaceManager } from '../workspaces/manager.js';
@@ -96,6 +97,12 @@ export interface WorkbenchDeps {
   readonly runtimeStatus?: () => Promise<ReadonlyArray<{ readonly id: string } & RuntimeStatus>>;
   /** How to sign in to a runtime, as a command for Terminal (BLG-507); undefined: it has none. */
   readonly signInCommand?: (id: string) => Promise<readonly string[] | undefined>;
+  /** The system Sign In writes its script for (injected in tests; default: this one). */
+  readonly platform?: NodeJS.Platform;
+  /** Whether a program is on PATH (injected in tests: which Linux terminal there is). */
+  readonly hasProgram?: (name: string) => boolean;
+  /** Start a program, detached (injected in tests: the Linux terminal Sign In starts). */
+  readonly startProgram?: (command: OsCommand) => void;
   /** Look for a pull request (injected in tests). */
   readonly findPr?: (dir: string, branch: string) => Promise<PullRequest | undefined>;
   /** A repository's recent PRs by branch, in one call (injected in tests; without it, with an injected findPr, PRs are looked up one by one). */
@@ -184,6 +191,8 @@ export function endedWords(code: number | null, signal?: number): string {
 }
 /** PRs with checks running, or a branch just pushed. */
 export const PR_FAST_MS = 15_000;
+/** A PR GitHub is still checking for conflicts (just opened or pushed): it says which in a few seconds. */
+export const PR_CHECKING_MS = 4_000;
 /** Other open PRs, and worktrees with commits but no PR yet. */
 export const PR_SLOW_MS = 60_000;
 /** Checks can take a moment to show up after a push: with none at all, Merge When Ready merges only after this long. */
@@ -258,6 +267,8 @@ export function mergedLineDue(pr: PullRequest | undefined, before: PullRequest |
  * (merged or closed). `pushedAt`: when its branch was last pushed.
  */
 export function prCadence(pr: PullRequest | undefined, pushedAt: number | undefined, now: number): number | undefined {
+  // GitHub still working out whether it conflicts: look again soon, so Checking turns into Ready or Conflicts quickly.
+  if (pr?.state === 'OPEN' && pr.mergeState === 'checking') return PR_CHECKING_MS;
   if (pushedAt !== undefined && now - pushedAt < PR_PUSHED_FOR_MS) return PR_FAST_MS;
   if (!pr) return PR_SLOW_MS;
   if (pr.state !== 'OPEN') return undefined;
@@ -1059,7 +1070,7 @@ export class Workbench {
     if (pr.checks === 'failing') return stop(`Checks failed on PR #${pr.number}: not merging it`);
     if (pr.review === 'CHANGES_REQUESTED') return stop(`Changes were requested on PR #${pr.number}: not merging it`);
     if (pr.draft) return stop(`PR #${pr.number} is a draft: mark it ready, then merge`);
-    if (pr.checks === 'pending') return;
+    if (pr.checks === 'pending' || pr.mergeState === 'checking') return;
     if (pr.checks === 'none' && this.now() - wait.since < NO_CHECKS_GRACE_MS) return;
     // Waiting on a review, or the branch's rules: those can pass later.
     if (pr.review === 'REVIEW_REQUIRED' || pr.mergeState === 'blocked' || pr.mergeState === 'behind') return;
@@ -2279,20 +2290,29 @@ export class Workbench {
   }
 
   /**
-   * Sign in to a runtime (Claude Code, Codex): its own sign-in, in Terminal, since it asks there
-   * (a browser page, then back). A `.command` file Terminal opens; Check Again sees the result.
+   * Sign in to a runtime (Claude Code, Codex): its own sign-in, in a console window, since it asks
+   * there (a browser page, then back). A script for this system (core/sign-in-script.ts): a `.command`
+   * Terminal runs on a Mac, a `.cmd` on Windows, a `.sh` in a terminal found on Linux (#692).
+   * Check Again sees the result.
    */
   async agentSignIn(id: string): Promise<boolean> {
     const command = await this.deps.signInCommand?.(id);
     if (!command || !this.deps.open) {
-      this.deps.toast('Signing in from here isn’t available. Run its sign-in in Terminal.', 'warn');
+      this.deps.toast('Signing in from here isn’t available. Run its sign-in in a terminal.', 'warn');
       return false;
     }
-    const file = path.join(os.tmpdir(), `beluga-sign-in-${id.replace(/[^\w-]/g, '')}.command`);
-    const quote = (arg: string): string => (/^[\w./-]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`);
-    await writeFile(file, `#!/bin/sh\nclear\n${command.map(quote).join(' ')}\necho\necho 'Done? Go back to Beluga and press Check Again.'\n`, { mode: 0o700 });
+    const script = signInScript(id, command, this.deps.platform ?? process.platform, this.deps.hasProgram);
+    if (!script) {
+      this.deps.toast(`No terminal app found. Run this in a terminal, then press Check Again: ${command.map(shWord).join(' ')}`, 'warn');
+      return false;
+    }
+    const file = path.join(os.tmpdir(), script.name);
+    await writeFile(file, script.content, { mode: 0o700 });
     await chmod(file, 0o700);
-    this.deps.open(file);
+    if (script.terminal) {
+      const terminal = { ...script.terminal, args: script.terminal.args.map((a) => (a === '{file}' ? file : a)) };
+      (this.deps.startProgram ?? startDetached)(terminal);
+    } else this.deps.open(file);
     return true;
   }
 
@@ -2425,4 +2445,11 @@ export class Workbench {
     this.deps.toast('Template removed', 'success');
   }
 
+}
+
+/** Start a program on its own (a terminal for Sign In); a missing one is no error. */
+function startDetached(command: OsCommand): void {
+  spawn(command.cmd, [...command.args], spawnOptions(command))
+    .on('error', () => undefined)
+    .unref();
 }

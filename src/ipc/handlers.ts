@@ -30,6 +30,7 @@ import type { Args, Method } from './api.js';
 import { NETWORK_HANDLERS } from './network-handlers.js';
 import { SUPPORT_HANDLERS } from './support-handlers.js';
 import { AGENT_SETUP_HANDLERS } from './agent-setup-handlers.js';
+import { CHROME_ACCESS_HANDLERS } from './chrome-access-handlers.js';
 import { ACP_HANDLERS } from './acp-handlers.js';
 import { STATS_HANDLERS } from './stats-handlers.js';
 import { maybeStatsOf } from '../core/stats/counter.js';
@@ -279,6 +280,7 @@ export const HANDLERS = {
   'workspaces.restore': (s, id) => ctl(s)?.restore(id),
   'workspaces.archivePlan': (s, id) => ctl(s)?.archivePlan(id),
   'workspaces.deletePlan': (s, id) => ctl(s)?.deletePlan(id),
+  'workspaces.leavePreview': (s, id) => ctl(s)?.leavePreview(id),
   'workspaces.freeSpace': (s, id) => ctl(s)?.freeSpace(id),
   'workspaces.fillIn': (s, id) => ctl(s)?.fillIn(id),
   'workspaces.takeTurn': (s, id) => ctl(s)?.takeTurn(id),
@@ -584,6 +586,7 @@ export const HANDLERS = {
   ...NETWORK_HANDLERS,
   ...SUPPORT_HANDLERS,
   ...AGENT_SETUP_HANDLERS,
+  ...CHROME_ACCESS_HANDLERS,
   ...ACP_HANDLERS,
   ...STATS_HANDLERS,
   ...WEB_HANDLERS,

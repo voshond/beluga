@@ -55,6 +55,7 @@ import { MentionHighlighter } from './MentionHighlighter.js';
 import { useSuggestions } from './Suggestions.js';
 import { useChatMentions, useMentionWorld, worktreeOf } from './Mention.js';
 import { useSkills } from './use-skills.js';
+import { BELUGA_COMMAND_NAMES } from './command-chip.js';
 import { caretAfterDraw, useDraftChips } from './draft-chips.js';
 import { useComposeWith } from './compose-with.js';
 import { useCaret } from './use-caret.js';
@@ -380,6 +381,8 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   const chats = useChatMentions(channel, typedMention(typedTo) !== undefined);
   // "/fron…": Claude's skills and custom commands here, beside Beluga's commands.
   const skills = useSkills(channel, !shared && buffer.startsWith('/') && !buffer.includes(' '));
+  // A picked "/name " shows as a chip (BLG-1187).
+  const commandNames = useMemo(() => [...BELUGA_COMMAND_NAMES, ...skills.map((k) => k.name)], [skills]);
   // On Codex they're translated: each says what doesn't carry over (BLG-461).
   const skillsOn = fallbackFor(runtimeNow, 'skills') ? 'mapped' : 'native';
 
@@ -913,7 +916,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
         <DictationStrip box={ref} />
         <div className={s.inputWrap}>
           {keys.marks}
-          <MentionHighlighter text={buffer} world={mentionWorld} input={ref} className={s.input ?? ""} keys={keys.names} entering={keys.entering} />
+          <MentionHighlighter text={buffer} world={mentionWorld} input={ref} className={s.input ?? ""} keys={keys.names} entering={keys.entering} commands={commandNames} />
           <textarea
             ref={ref}
             className={`${s.input} ${s.overHighlight} selectable`}

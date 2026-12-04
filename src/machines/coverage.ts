@@ -153,6 +153,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'workspaces.restore': 'drive',
   'workspaces.archivePlan': 'drive',
   'workspaces.deletePlan': 'drive',
+  'workspaces.leavePreview': 'drive',
   'workspaces.freeSpace': 'drive',
   'workspaces.fillIn': 'drive',
   'workspaces.takeTurn': 'drive',
@@ -367,6 +368,9 @@ export const MACHINE: Record<Method, MachineSide> = {
   'network.read': 'drive',
   // ---- support
   'support.answer': 'drive',
+  'chrome.access': 'drive',
+  'chrome.revoke': 'drive',
+  'chrome.clearLog': 'drive',
   // ---- stats
   'honcho.status': 'drive',
   'honcho.sends': 'drive',
