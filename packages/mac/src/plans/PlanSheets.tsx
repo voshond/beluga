@@ -17,7 +17,6 @@ import { firstRepos, modeChange, newPlanTitle, withPrimary, withRepo } from './p
 import { usePlanActions, usePlanView, usePlans } from './use-plans.js';
 import p from './plans.module.css';
 import { chordLabel } from '../lib/shortcuts-model.js';
-import { useActions } from '../lib/actions.js';
 
 const AUTONOMY_ICON: Record<Autonomy, IconName> = { step: 'hand', gated: 'flag', autopilot: 'wand' };
 
@@ -27,6 +26,7 @@ const AUTONOMY_ICON: Record<Autonomy, IconName> = { step: 'hand', gated: 'flag',
  * one sentence (BLG-982; your default agent for all three unless you pick others). Opened from a
  * project it's that project's (no picker). Plan Across More Projects… ticks other projects of this
  * Mac's (primary first); a group's Plan Across Group… opens it with the group's projects ticked (BLG-19).
+ * No project (BLG-37): Beluga makes the plan a folder of its own.
  */
 export function NewPlanSheet(props: { projectId?: string; projectIds?: readonly string[]; close: () => void }) {
   // Opened while Beluga is still finding your projects: wait for them, so the form starts from the ones you have.
@@ -41,13 +41,13 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
   const all = useApp((s) => s.projects);
   const projects = useMemo(() => all.filter((p) => p.root && !p.error), [all]);
   const { api, act } = usePlanActions();
-  const actions = useActions();
   const [goal, setGoal] = useState('');
   const ids = projects.map((p) => p.id);
   const known = [...(projectIds ?? []), ...(projectId ? [projectId] : [])].some((id) => ids.includes(id));
   const [repos, setRepos] = useState(() => firstRepos(ids, projectIds ?? (projectId ? [projectId] : []), prefs.project));
   const [across, setAcross] = useState(repos.length > 1);
-  const project = repos[0] ?? '';
+  // No project (BLG-37): the plan gets a new folder of its own. With no projects yet, that's where it starts.
+  const project = repos[0] ?? NO_PROJECT;
   const [autonomy, setAutonomy] = useState<Autonomy>(DEFAULT_AUTONOMY);
   const [full, setFull] = useState(false);
   const [testsAt, setTestsAt] = useState<TestsAt>('milestone');
@@ -55,14 +55,6 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
   const mine = useMyAgent();
   const buildWith = useApp((s) => s.prefs.buildWith);
   const [roles, setRoles] = useState<RoleChoice>(() => startingRoles(buildWith));
-  if (!projects.length) {
-    // The sidebar's own "Add a Project…", one click away (every OS has it; not every one has a File menu).
-    const addProject = (): void => {
-      close();
-      actions.run({ type: 'add_project' });
-    };
-    return <FormSheet title="New Plan" intro="Plans belong to a project: a folder with your code. Add one first." submitLabel="Add a Project…" onSubmit={addProject} onCancel={close} />;
-  }
   const names = repos.flatMap((id) => projects.find((p) => p.id === id)?.name ?? []);
   return (
     <FormSheet
@@ -71,17 +63,17 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
       intro="Say what you want built. Your agent reads the code and cuts it into milestones and tasks; you talk it through, and nothing reaches the board until you approve."
       submitLabel="Plan with Your Agent"
       width={600}
-      canSubmit={Boolean(goal.trim() && project)}
+      canSubmit={Boolean(goal.trim())}
       onCancel={close}
       onSubmit={async () => {
         const agents = rolesInput(roles, runtimes, mine, buildWith);
         const input = { goal: goal.trim(), autonomy, testsAt, ...agents, ...(autonomy === 'autopilot' && full ? { fullAuto: true } : {}) };
         // Runs on one of your computers (BLG-788): the plan is made there and opens at once; held, the sheet stays.
-        const sent = repos.length > 1 ? 'here' : sendToComputer(startDeps, project, (agents.planner ?? agents.agent)?.runtime ?? myRuntime(prefsNow()), { kind: 'plan', input });
+        const sent = repos.length > 1 ? 'here' : sendToComputer(startDeps, project || undefined, (agents.planner ?? agents.agent)?.runtime ?? myRuntime(prefsNow()), { kind: 'plan', input });
         if (sent === 'held') return;
         close();
         if (sent === 'sent') return;
-        await act(() => api.create({ projectId: project, ...(repos.length > 1 ? { projectIds: [...repos] } : {}), ...input }));
+        await act(() => api.create({ ...(project ? { projectId: project } : {}), ...(repos.length > 1 ? { projectIds: [...repos] } : {}), ...input }));
       }}
     >
       <div className={p.newPlan}>
@@ -93,10 +85,11 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
         {known && !across ? null : (
           <div className={p.newPlanRow}>
             <span className={p.newPlanLabel}>{across ? 'Primary project' : 'Project'}</span>
-            <Popup label="Project" value={project} options={projects.map((p) => ({ value: p.id, label: p.name }))} onChange={(id) => setRepos(withPrimary(repos, id))} />
+            <Popup label="Project" value={project} options={projectChoices(projects)} onChange={(id) => (id === NO_PROJECT ? (setRepos([]), setAcross(false)) : setRepos(withPrimary(repos, id)))} />
           </div>
         )}
-        {projects.length > 1 ? (
+        {project === NO_PROJECT ? <div className={p.newPlanHint}>{NO_PROJECT_HINT}</div> : null}
+        {project !== NO_PROJECT && projects.length > 1 ? (
           <>
             <button type="button" className={p.newPlanMore} aria-expanded={across} onClick={() => setAcross(!across)}>
               <Icon name={across ? 'chevronDown' : 'chevronRight'} size={10} />
@@ -119,7 +112,7 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
           </>
         ) : null}
         {/* Where it runs (BLG-786): the plan and its worktrees. Only with a computer paired. */}
-        <RunsOnRow project={project} className={p.newPlanRow} labelClassName={p.newPlanLabel} />
+        <RunsOnRow {...(project ? { project } : {})} className={p.newPlanRow} labelClassName={p.newPlanLabel} />
         <div className={p.newPlanLabel} id="plan-runs">
           How it runs
         </div>
@@ -135,6 +128,16 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
       </div>
     </FormSheet>
   );
+}
+
+/** The project picker's value for no project (BLG-37). */
+const NO_PROJECT = '';
+export const NO_PROJECT_LABEL = 'No project';
+export const NO_PROJECT_HINT = 'Beluga makes a new folder for it in your code folder, named from the goal, and adds it to your projects.';
+
+/** The plan's project, or none (it gets a folder of its own): your projects first. */
+export function projectChoices(projects: readonly { readonly id: string; readonly name: string }[]): { value: string; label: string }[] {
+  return [...projects.map((x) => ({ value: x.id, label: x.name })), { value: NO_PROJECT, label: NO_PROJECT_LABEL }];
 }
 
 /** Autopilot, all the way: nothing waits for you (BLG-981). Under the cards, only with Autopilot picked. */

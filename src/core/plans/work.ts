@@ -20,6 +20,7 @@ import { dropEpics, syncEpics } from './epics.js';
 import type { BodyInput, PlanOp, RepoChangeInput, TaskInput } from './edit.js';
 import { type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanRole, type TestsAt, activeDecisions, allTasks, autonomyOf, checkerOf, decisionText, findMilestone, isMultiRepo, milestoneRepos, planAutonomy, planForHome, planRepos, planTaskOfIssue, planTitle, proposedRepos, reviewerOf, roleAgent, runOf } from './model.js';
 import { PlanMover } from './move-work.js';
+import { folderNameFor, isProjectless } from './own-folder.js';
 import { issueForWorkspace } from '../board/model.js';
 import { type PilotDeps, PlanPilot } from './pilot.js';
 import { liveFrom, type TaskView } from './progress.js';
@@ -75,6 +76,11 @@ export interface PlansWorkDeps {
    * another runtime gets the recent conversation with the next message (a quiet switch, BLG-592).
    */
   readonly followAgent?: (channel: string, agent: AgentRef | undefined) => void;
+  /**
+   * A plan with no project (BLG-37): a new git project for it, made from `name` (a folder name from
+   * its goal) and added to your projects → its project id. None: a plan needs a project.
+   */
+  readonly newProject?: (name: string) => Promise<string>;
 }
 
 const WS = 'ws:';
@@ -119,7 +125,8 @@ const testsOf = (root: string): readonly string[] => {
  * builds, `planner` and `checker` when another agent plans or checks). Full Autopilot: BLG-981.
  */
 export interface PlanStart {
-  readonly projectId: string;
+  /** None (or `chats`): no project, and the plan gets a folder of its own (BLG-37). */
+  readonly projectId?: string;
   readonly projectIds?: readonly string[];
   readonly goal: string;
   readonly autonomy?: Autonomy;
@@ -279,11 +286,12 @@ export class PlansWork {
     if (!controller) throw new Error('Plans need a project folder');
     const goal = input.goal.trim();
     if (!goal) throw new Error('Say what the plan is for');
-    const repos = this.localRepos(input.projectId, input.projectIds);
-    const chat = await controller.newChat(input.projectId, UNTITLED, undefined, { quiet: true });
+    const projectId = isProjectless(input.projectId) ? await this.ownProject(goal) : input.projectId!;
+    const repos = this.localRepos(projectId, input.projectIds);
+    const chat = await controller.newChat(projectId, UNTITLED, undefined, { quiet: true });
     if (!chat) throw new Error('Couldn’t start the plan’s conversation');
     const home = `${WS}${chat.id}`;
-    const { goal: _g, projectId, projectIds: _p, ...rest } = input;
+    const { goal: _g, projectId: _id, projectIds: _p, ...rest } = input;
     const plan = this.plans.create({ projectId, ...(repos.length > 1 ? { repos } : {}), home, goal, ...rest }, this.me());
     // Its conversation plans on the planner picked, else the agent picked for its work (a new conversation: nothing to hand off).
     // One this Mac can't run would fail the first turn, so your default plans it and the plan keeps the pick.
@@ -301,6 +309,13 @@ export class PlansWork {
       })
       .catch(() => undefined);
     return plan;
+  }
+
+  /** A plan with no project: a new folder of its own, named from its goal, added as a project (BLG-37). */
+  private async ownProject(goal: string): Promise<string> {
+    const make = this.deps.newProject;
+    if (!make) throw new Error('Pick a project for this plan: a plan without one needs the Beluga app');
+    return make(folderNameFor(goal));
   }
 
   private repoInfo(id: string): PlanRepoInfo {
