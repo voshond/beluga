@@ -43,6 +43,8 @@ export const WatchNewsSchema = z.object({
   text: z.string().min(1).max(2000),
   /** The emoji, when what came in is a reaction instead of words: a silent yes or no. */
   reaction: maybe(40),
+  /** The link of the message that got the reaction, so the answer can be traced back. */
+  source: maybe(1000),
   read: z.boolean().default(false),
 });
 export type WatchNews = z.infer<typeof WatchNewsSchema>;

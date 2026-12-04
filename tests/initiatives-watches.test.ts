@@ -345,7 +345,8 @@ describe('Initiatives follow-ups', () => {
     expect(REACTIONS_HOW).toContain('name:count|name:count');
     expect(REACTIONS_HOW).toContain('"ReactionUsers" column');
     expect(REACTIONS_HOW).toContain('the user’s own reaction is nothing');
-    expect(REACTIONS_HOW).toContain('approved <what> with ✅');
+    expect(REACTIONS_HOW).toContain('approved <what> with ✅ <the link of the message that got the reaction>');
+    expect(REACTIONS_HOW).toContain('as "source" on its news, in the "proof" of the suggestion');
     expect(REACTIONS_HOW).toContain('A reaction on a message that asked nothing (an FYI, a thank-you, small talk) is nothing');
     expect(REACTIONS_HOW).toContain('"options": ["Accepted", "Declined", "Not an answer, keep waiting"]');
     expect(REACTIONS_HOW).toContain('never ask twice about the same reaction');
@@ -355,8 +356,8 @@ describe('Initiatives follow-ups', () => {
   });
 
   it('news from a reaction keeps its emoji, and holds back the nudge as a reply does', () => {
-    const reacted = watch({ since: iso(WED - 8 * DAY), news: [{ at: iso(WED - DAY), from: 'Ana', text: 'Approved the rollout plan.', reaction: ' ✅ ', read: false }] });
-    expect(reacted.news[0]).toMatchObject({ reaction: '✅', read: false });
+    const reacted = watch({ since: iso(WED - 8 * DAY), news: [{ at: iso(WED - DAY), from: 'Ana', text: 'Approved the rollout plan.', reaction: ' ✅ ', source: 'https://example.slack.com/archives/C1/p1763990000000100', read: false }] });
+    expect(reacted.news[0]).toMatchObject({ reaction: '✅', source: 'https://example.slack.com/archives/C1/p1763990000000100', read: false });
     expect(needsNudge(reacted, WED)).toBe(false);
     expect(watch({ since: iso(WED), news: [{ at: iso(WED), text: 'Signed off.', read: false }] }).news[0]?.reaction).toBeUndefined();
   });
