@@ -1059,6 +1059,8 @@ export const NOT_EXPOSED: Readonly<Record<string, 'chat_only' | 'checker_only'>>
   resolve_question: 'chat_only',
   // An initiative's Define Success pass tries its queries read-only (BLG-141): external agents use sentinel_try_source.
   try_source: 'chat_only',
+  // Your own agent's direct message to a friend, marked as written by it: an external agent has dm_send, under its grant.
+  message_person: 'chat_only',
   // The chat tools act on your own chats (chat links). External agents are refused them.
   list_chats: 'chat_only',
   read_chat: 'chat_only',

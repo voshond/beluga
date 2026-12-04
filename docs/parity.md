@@ -365,6 +365,7 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `workspaces.restore` | ✓ |
 | `workspaces.archivePlan` | ✓ the Archive dialog says how much space it frees |
 | `workspaces.deletePlan` | ✓ the Delete dialog says how many commits were never pushed or merged, and leads with Archive (the phone's Delete step says it too); the Overview's Delete for picked rows names each worktree that would lose some |
+| `workspaces.leavePreview` | ✓ the Delete and Archive dialogs list what closes with it: servers (their ports open at a click), Docker containers, other processes and terminals |
 | `workspaces.freeSpace` | ✓ Free Up Space on a worktree: clears its dependencies, builds and caches |
 | `workspaces.takeTurn` | ✓ A task waiting for its turn in the main folder: the banner above its message box › Take It Now (BLG-1068) |
 | `workspaces.giveTurnBack` | ✓ The task holding the main folder: the banner above its message box › Give It Back (BLG-1068) |
@@ -576,6 +577,9 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `acp.remove` | ✓ Settings › Agent › ACP agents › Added › ••• › Remove (a Registry one's downloaded files too) |
 | `acp.search` | ✓ Settings › Agent › ACP agents › ACP Registry: the search box and Browse |
 | `acp.install` | ✓ Settings › Agent › ACP agents › ACP Registry › Install…, then Download and Install (a second press: they're other people's code) |
+| `chrome.access` | ✓ Settings › People & access › Your Chrome: the projects where your agent uses Chrome without asking (Always for <project> on its Chrome card writes one), and your last 100 answers on Chrome cards: who, what, project, Allowed / Always / Allowed (project) / Declined, when (Mac only) |
+| `chrome.revoke` | ✓ Settings › People & access › Your Chrome › Ask Again beside a project (Mac only) |
+| `chrome.clearLog` | ✓ Settings › People & access › Your Chrome › Clear Answers (Mac only) |
 | `chats.snapshot` | ✓ the composer in a chat another person shares with you, at Send when the words name a chat of yours: “Share a copy of <title> with <person>?” › Share Copy adds a copy of its messages (no tool output, at most 200 messages and 48 KB, secrets redacted) to the message; Send Without It and Cancel send none (`src/core/chat-links/transcript.ts`) · Mac only |
 | `chats.resolve` | ✓ a chat's chip (`chat:<owner>/<channel>` in an answer) and link: its current title, its state and where it opens (`src/core/chat-links/resolve.ts`) · the phone too |
 | `stats.get` | ✓ Usage (the whole window, no panel beside it) › your card at the top (your pass on a lanyard you can swing and flip, with your picture, name and a title earned from your stats, the others to wear, and Play Your Recap: a Wrapped-style story of your numbers ending on your title), Sessions (each 5-hour session and week of your plan: how much you used, what was left, how often you ran out; only the agents and windows your plans report, and no card when none do, e.g. an API key) and Your stats: the strip of numbers (agent time, prompts, pasted, dictated, worktrees, PRs merged, lines shipped, tokens) for a week, month, year or all time, that number over time stacked by project or agent (point for a step, press a name to hide it, Share for parts of 100%), highlights, the year's calendar, each one's share in a ring, when you work |

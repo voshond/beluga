@@ -103,6 +103,10 @@ longer timeout alone only makes it fail less often.
 
 `npm run typecheck`, `npx vitest run`, and in `packages/companion`: `npm run typecheck`.
 
+The e2e is the Mac app's: `npm run e2e` in `packages/mac` (Playwright against the demo). One e2e runs
+at a time on this Mac (it waits, saying whose run it waits for), with its own port and demo home, and
+stops everything it started when it ends.
+
 Run the whole `npx vitest run` after your last change, before you commit. CI only runs the tests on
 Linux (a failed test runs again up to twice there); macOS and Windows are checked locally. The Mac app's e2e (`npm run e2e` in `packages/mac`)
 and the Rust shell (`cargo clippy` and `cargo test` in `packages/mac/src-tauri`) run locally too, or

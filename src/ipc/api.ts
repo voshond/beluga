@@ -17,6 +17,7 @@ import { type ArgsRuntime, MAX_AGENT_ARGS, MAX_AGENT_ARG_LENGTH, agentArgsProble
 import { NETWORK_API } from './network-api.js';
 import { TRIAGE_API } from './triage-api.js';
 import { SUPPORT_API } from './support-api.js';
+import { CHROME_ACCESS_API } from './chrome-access-api.js';
 import { ACP_API } from './acp-api.js';
 import { STATS_API } from './stats-api.js';
 import { WEB_API } from './web-api.js';
@@ -182,7 +183,7 @@ const EnvRows = z.array(z.object({ key: z.union([z.literal(''), z.string().regex
 
 const WorkspaceTab = z.enum(['chat', 'files', 'review', 'terminal']);
 const Policy = z.enum(['ask', 'auto', 'deny']);
-/** 'project': always, for this project (only a .env approval offers it). */
+/** 'project': always, for this project (a .env approval, and your agent's Chrome in a project). */
 const Answer = z.enum(['yes', 'no', 'always', 'project']);
 const LinkOptions = z.object({ scope: id, can: GuestCan, knock: bool, singleUse: bool, expiresInMs: z.number().int().min(0) });
 const GuestPatch = z.object({ addProject: opt(id), room: opt(bool), can: opt(GuestCan) });
@@ -384,6 +385,8 @@ export const API = {
   'workspaces.archivePlan': args(id),
   // What deleting would lose that archiving keeps → DeletePlan (none: nothing pushed nowhere, or not a worktree of ours).
   'workspaces.deletePlan': args(id),
+  // What deleting or archiving would close → LeavePreview: its servers and ports, processes, Docker containers and terminals (BLG-1173).
+  'workspaces.leavePreview': args(id),
   // Throw away a worktree's dependencies, builds and caches → bytes freed.
   'workspaces.freeSpace': args(id),
   /** A code-only worktree gets the folders it left out (BLG-1063). */
@@ -639,6 +642,8 @@ export const API = {
 
   // ---- supporting Beluga: the star and coffee asks merges bring (support-api.ts)
   ...SUPPORT_API,
+  // ---- Claude in Chrome: the projects your agent uses it in without asking, your last answers (chrome-access-api.ts)
+  ...CHROME_ACCESS_API,
   ...ACP_API,
   // ---- your stats in the Usage tab: counted by the daemon, pastes and dictation from the Mac (stats-api.ts)
   ...STATS_API,
