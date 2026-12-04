@@ -45,15 +45,13 @@ windows-core = "0.62"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The microphone, the camera and WebRTC on for calls (src/media_access.rs): the version Tauri itself uses.
 webkit2gtk = { version = "2.0", features = ["v2_40"] }
-
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
 # Device screenshots (src/device.rs): xdg-desktop-portal's Screenshot, GNOME on Wayland included.
-[target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.11", default-features = false, features = ["tokio"] }
 # Pasting a JPEG, WebP or GIF (src/clipboard.rs): WebKitGTK reads only the clipboard's PNG. Tauri's own GTK.
 gtk = "0.18"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
