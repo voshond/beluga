@@ -46,7 +46,7 @@ describe('task worktree names', () => {
   });
 
   it("follow the project's rule, yours over the team's, and Settings have none", () => {
-    expect(slugify(taskNameText('task {key}', task))).toBe('task-blg-3');
+    expect(slugify(taskNameText('scm {key}', task))).toBe('blg-3-scm');
     const prefs = { projectNaming: { app: { taskName: '{key}' } } };
     expect(namingFor(prefs, { name: 'app', scripts: { naming: { taskName: '{title}' } } }).taskName).toEqual({ value: '{key}', source: 'yours' });
     expect(namingFor({}, { name: 'app', scripts: { naming: { taskName: '{title}' } } }).taskName).toEqual({ value: '{title}', source: 'team' });
