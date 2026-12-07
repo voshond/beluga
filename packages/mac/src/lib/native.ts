@@ -229,9 +229,14 @@ export function menuBarCounts(st: ReturnType<SocketClient['store']['getState']>)
   };
 }
 
-const invokeTray = (cmd: 'play_tray_spout' | 'set_tray_spout' | 'set_tray_status', args: Record<string, unknown>): void => {
+const invokeTray = (cmd: 'play_tray_spout' | 'set_tray_spout' | 'set_tray_status' | 'popup_app_menu', args: Record<string, unknown>): void => {
   void appInvoke(cmd, args).catch(() => undefined);
 };
+
+/** Windows: the menu bar's menus, opened at a place in the window (layout/AppMenu.tsx). */
+export function popupAppMenu(x: number, y: number): void {
+  invokeTray('popup_app_menu', { x, y });
+}
 
 /** Spout once in the real menu bar now (Settings' "Try It"). */
 export function playTraySpout(): void {

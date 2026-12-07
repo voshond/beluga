@@ -39,9 +39,8 @@ import { UpdatePill } from '../components/UpdatePill.js';
 import s from './Sidebar.module.css';
 import { shortcutKeys } from '../lib/shortcuts.js';
 import { CallPill } from '../call/CallLayer.js';
-import { AppMenu } from './AppMenu.js';
-import { WindowControls } from './WindowControls.js';
-import { ownTitleBar } from '../lib/window-frame.js';
+import { AppMenu, hasAppMenuButton } from './AppMenu.js';
+import { LinuxWindowControls } from './LinuxWindowControls.js';
 import { WebBack } from './WebBack.js';
 import { UsagePeek } from './UsagePeek.js';
 
@@ -126,12 +125,12 @@ export function Sidebar() {
     {chatDrag}
     <nav ref={drop.ref} className={cx(s.sidebar, drop.over && s.dropping)} aria-label="Sidebar">
       <div className={s.titlebar} data-tauri-drag-region="deep">
-        {/* The traffic lights' place; in a browser, which has no menu bar, the menu bar's button (Settings and the rest). */}
-        {inApp() && !ownTitleBar() ? (
+        {/* The traffic lights' place; in a browser and on Windows, which show no menu bar, the menu bar's button (Settings and the rest). */}
+        {!hasAppMenuButton() ? (
           <span className={s.trafficSpace} />
         ) : (
           <span className={s.appMenu}>
-            <WindowControls />
+            <LinuxWindowControls />
             <AppMenu />
             <WebBack />
           </span>

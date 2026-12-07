@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { COPY_KINDS, COPY_MODES } from '../shared/worktree-copy.js';
+import { PlanDone } from '../shared/plan-done.js';
 import { AgentRef, ClaudeAnswer, GuestCan, WsRole } from '../protocol.js';
 import { EmojiSchema } from '../shared/reactions.js';
 import { SSH_HOST } from '../shared/terminal-keys.js';
 import { AgentPick, ARCHIVE_SETTLED_DAYS_MAX, BRANCH_PREFIX_RE, BuildWithPick, EFFORTS, KEEP_AWAKE, LOW_POWER, NotifySettings, REFLECTION_MODEL_MAX, RUN_ON, SETTLE_IDLE_DAYS_MAX, START_MODES, THEMES, ThreadLimitsSchema, TRUST_LEVELS } from '../shared/settings-schema.js';
-import { NamingRules, PR_TITLE_RULE_MAX } from '../shared/naming.js';
+import { NamingRules, PR_TITLE_RULE_MAX, TaskNameRule } from '../shared/naming.js';
 import { AUTO_COMPACT_MAX, AUTO_COMPACT_MIN } from '../shared/context-usage.js';
 import { PARALLEL_RUNS_MAX, PARALLEL_RUNS_MIN } from '../shared/run-slots.js';
 import { CHAT_LIMIT_MAX } from '../shared/chat-limit.js';
@@ -145,6 +146,8 @@ export const PrefsPatch = z
     // Minutes between background fetches; 0: never on its own (#479).
     fetchEvery: z.union([z.literal(0), z.number().int().min(FETCH_EVERY_MIN).max(FETCH_EVERY_MAX)]),
     prOnReview: bool,
+    // Main fast-forwards on its own after a fetch finds new commits.
+    autoUpdateMain: bool,
     // Minutes Autopilot waits for your answer; 0: until you answer (BLG-998).
     autopilotWait: z.number().int().min(0).max(AUTOPILOT_WAIT_MAX),
     scratchFolder: bool,
@@ -609,10 +612,18 @@ export const API = {
   'projects.setCopy': args(id, z.enum(COPY_MODES), opt(bool)),
   /** Windows Settings › Disks & volumes, where a Dev Drive is made (BLG-1062). → whether it opened (Windows only). */
   'projects.openDevDrive': args(id),
-  /** Set It Up for Me (BLG-1069): a new Your PC chat that makes a Dev Drive and moves the project onto it, with you. → its chat id. */
+  /** What’s a Dev Drive? › Do It with Your PC (BLG-1069): a new Your PC chat that makes a Dev Drive and moves the project onto it, with you. → its chat id. */
   'projects.devDriveChat': args(id),
-  // A project's naming rules (BLG-1033): its branch prefix and pull request title rule (null clears one), yours or, team: in its beluga.json → 'yours' or the file's name.
-  'projects.setNaming': args(id, z.object({ branchPrefix: z.string().regex(BRANCH_PREFIX_RE, 'Use letters, digits and . _ - / only').nullable().optional(), prTitle: z.string().trim().max(PR_TITLE_RULE_MAX).nullable().optional() }).strict(), opt(bool)),
+  /** What Beluga would do to give this project a Dev Drive: use the one there is, make one (where, which letter, how big), or why it can't. */
+  'projects.devDrivePlan': args(id),
+  /** Make the Dev Drive: Windows asks for an administrator’s approval once. → the drive, or why not (declined: nothing was changed). */
+  'projects.makeDevDrive': args(id),
+  /** Move the project onto the Dev Drive, keeping its path. → where its files are now. */
+  'projects.moveToDevDrive': args(id),
+  // A project's naming rules (BLG-1033): its branch prefix, pull request title rule and task worktree name (null clears one), yours or, team: in its beluga.json → 'yours' or the file's name.
+  'projects.setNaming': args(id, z.object({ branchPrefix: z.string().regex(BRANCH_PREFIX_RE, 'Use letters, digits and . _ - / only').nullable().optional(), prTitle: z.string().trim().max(PR_TITLE_RULE_MAX).nullable().optional(), taskName: TaskNameRule.nullable().optional() }).strict(), opt(bool)),
+  // What the project's plans do once every milestone passed, in its beluga.json; null: back to the default (a PR on GitHub, else merge here) → the file's name.
+  'projects.setPlanDone': args(id, PlanDone.nullish()),
   'projects.addFolder': args(path),
   // Make a folder that isn't a git project one (git, a .gitignore, a first commit), then add it.
   'projects.initGit': args(path),

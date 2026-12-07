@@ -75,6 +75,7 @@ export const CLIENT_COMMANDS = [
   'play_tray_spout',
   'set_menu_state',
   'set_menu_keys',
+  'popup_app_menu',
   'set_vibrancy',
   'take_pending_links',
   'system_idle_seconds',

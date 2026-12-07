@@ -11,11 +11,15 @@ import { deviceReach } from './device-bridge.js';
 import { uploadFile } from './web-files.js';
 import { machineSocketUrl } from '../machines/pane-model.js';
 import { t } from '../i18n/index.js';
+import { keyPlatform } from './shortcuts-model.js';
 
 export { bootMode, inShell, native, remoteApp, appInvoke };
 
 /** The app with its own Beluga on this computer (otherwise: the app as a client, or a browser). */
 export const inApp = (): boolean => bootMode() === 'app';
+
+/** The app on Windows: no menu bar or title bar of its own, the app draws them. */
+export const windowsApp = (): boolean => inApp() && keyPlatform() === 'windows';
 
 export interface Endpoint {
   readonly url: string;

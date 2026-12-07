@@ -6,6 +6,7 @@ import { NamingRules } from '../shared/naming.js';
 import type { MergeMethod } from './pr-settings.js';
 import { type ReviewGuideInfo, reviewGuideInfo } from './review-guide.js';
 import { ToolSchema } from './toolbox.js';
+import { PlanDone } from '../shared/plan-done.js';
 import { COPY_MODES, type CopyMode } from '../shared/worktree-copy.js';
 
 /** Commands a project runs in its workspaces: `setup` once per new worktree, `run` on demand. */
@@ -47,10 +48,12 @@ export interface ResolvedScripts {
   readonly mergeMethod?: MergeMethod;
   /** The description template this project's pull requests follow, when you set one (kept in Beluga, not committed). */
   readonly prTemplate?: string;
-  /** The team's naming rules (beluga.json "naming": branchPrefix, prTitle; BLG-1033). */
+  /** The team's naming rules (beluga.json "naming": branchPrefix, prTitle, taskName; BLG-1033). */
   readonly naming?: NamingRules;
   /** How new worktrees are made, when it's set (yours, else beluga.json "worktreeCopy"). */
   readonly copy?: { readonly mode: CopyMode; readonly source: 'yours' | ProjectFileName };
+  /** What a plan does once every milestone passed (beluga.json "planDone"). */
+  readonly planDone?: PlanDone;
 }
 
 const Command = z.string().trim().min(1).max(2000);
@@ -61,6 +64,7 @@ export const ProjectFile = z.object({
   prPrompt: z.string().max(8000).optional(),
   /** Team Toolbox tools committed in this repo (source: 'team'). */
   tools: z.array(ToolSchema).max(50).optional(),
+  planDone: PlanDone.optional().catch(undefined),
   // A bad rule is dropped, never the whole file (its scripts still count).
   naming: NamingRules.optional().catch(undefined),
   worktreeCopy: z.enum(COPY_MODES).optional().catch(undefined),
@@ -282,7 +286,7 @@ export function resolveScripts(root: string, yours: ProjectScripts = {}): Resolv
   const run = pick('run', detectRun);
   const guide = reviewGuideInfo(root);
   const copy = yours.copy ? { mode: yours.copy, source: 'yours' as const } : file?.worktreeCopy ? { mode: file.worktreeCopy, source: name } : undefined;
-  return { ...(setup ? { setup } : {}), ...(run ? { run } : {}), ...(copy ? { copy } : {}), ...(file?.prPrompt ? { prPrompt: file.prPrompt } : {}), ...(yours.prPrompt?.trim() ? { yourPrPrompt: yours.prPrompt.trim() } : {}), ...(yours.mergeMethod ? { mergeMethod: yours.mergeMethod } : {}), ...(yours.prTemplate?.trim() ? { prTemplate: yours.prTemplate.trim() } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(file?.naming && Object.keys(file.naming).length ? { naming: file.naming } : {}) };
+  return { ...(setup ? { setup } : {}), ...(run ? { run } : {}), ...(copy ? { copy } : {}), ...(file?.prPrompt ? { prPrompt: file.prPrompt } : {}), ...(yours.prPrompt?.trim() ? { yourPrPrompt: yours.prPrompt.trim() } : {}), ...(yours.mergeMethod ? { mergeMethod: yours.mergeMethod } : {}), ...(yours.prTemplate?.trim() ? { prTemplate: yours.prTemplate.trim() } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(file?.naming && Object.keys(file.naming).length ? { naming: file.naming } : {}), ...(file?.planDone ? { planDone: file.planDone } : {}) };
 }
 
 /** Write the scripts into the project's beluga.json (or its older klaud.json) so teammates get them too (keeps other fields). */
@@ -301,6 +305,15 @@ export function saveProjectNaming(root: string, naming: NamingRules | undefined)
   const file = path.join(root, name);
   const { naming: _old, ...rest } = editableJson(file);
   writeFileSync(file, `${JSON.stringify(naming ? { ...rest, naming } : rest, null, 2)}\n`);
+  return name;
+}
+
+/** Write what the team's plans do once every milestone passed into the project's beluga.json (keeps other fields); unset: the key goes. */
+export function saveProjectPlanDone(root: string, planDone: PlanDone | undefined): ProjectFileName {
+  const name = projectFileName(root);
+  const file = path.join(root, name);
+  const { planDone: _old, ...rest } = editableJson(file);
+  writeFileSync(file, `${JSON.stringify(planDone ? { ...rest, planDone } : rest, null, 2)}\n`);
   return name;
 }
 

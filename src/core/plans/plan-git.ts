@@ -1,4 +1,5 @@
 import { type CombineResult, type MergeResult, isAncestor, tryGit } from '../../workspaces/git.js';
+import { originRepo } from '../../workspaces/github.js';
 import { createPr, explainMergeError, findPr, hasGh, mergePr, pushForPr, runGh } from '../../workspaces/pr.js';
 import type { PlanPr } from './model.js';
 import type { WorkspaceController } from '../workspace-controller.js';
@@ -54,7 +55,11 @@ export function planGitOf(controller: WorkspaceController): PlanGit {
       if (branch) await m.dropBranch(projectId, branch, into).catch(() => undefined);
     },
     findPr: (projectId, branch) => findPr(root(projectId), branch),
-    openPr: async (projectId, branch, title, body) => createPr(root(projectId), { base: await m.defaultBranchName(projectId), head: branch, title, body }),
+    openPr: async (projectId, branch, title, body) => {
+      // No GitHub origin (none, or Plastic): the plan merges into main here.
+      if (!originRepo(root(projectId))) throw new Error('This project isn’t on GitHub: merge the plan into main here instead');
+      return createPr(root(projectId), { base: await m.defaultBranchName(projectId), head: branch, title, body });
+    },
     editPrBody: async (projectId, number, body) => void (await runGh(['pr', 'edit', String(number), '--body', body], root(projectId), 60_000)),
     // A merge commit, keeping each milestone's merges.
     push: async (projectId, branch) => void (await pushForPr(root(projectId), branch)),

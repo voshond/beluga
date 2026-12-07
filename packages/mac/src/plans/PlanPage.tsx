@@ -32,7 +32,7 @@ import { PlanRepos } from './PlanRepos.js';
 import { ReviewLine } from './ReviewLine.js';
 import { CHAT_DEFAULT, DEFAULT_PLAN_LAYOUT, type Display, PLAN_LAYOUT_KEY, type PlanLayout, chatOpen, clampChatWidth, readPlanLayout, setChatOpen } from './plan-layout.js';
 import { barColumns, changeWords, headline, nextWords, shipAction, shipAllAction, titleOf } from './plans-model.js';
-import { useCheckerChat, useConversationLoaded, usePlanActions, usePlanStep, usePlanView, usePlans } from './use-plans.js';
+import { useCheckerChat, useConversationLoaded, usePlanActions, usePlanDone, usePlanStep, usePlanView, usePlans } from './use-plans.js';
 import p from './plans.module.css';
 import { TeamReviews, usePlanTeamItems } from '../team/SharedPlans.js';
 import { shortcutKeys } from '../lib/shortcuts.js';
@@ -196,7 +196,8 @@ function Page({ view, prefs, setPrefs, picked, setPicked }: { view: PlanView; pr
   const checker = useCheckerChat(next.kind === 'checking' ? next.milestone : undefined);
   const names = useApp((s) => s.projects);
   const nameOf = (projectId: string): string => names.find((x) => x.id === projectId)?.name ?? projectId;
-  const line = headline(view, nameOf);
+  const done = usePlanDone(plan.projectId);
+  const line = headline(view, nameOf, done);
   // Claude is writing the first plan: one placeholder and one line say so, nothing else.
   const drafting = !plan.body && !body?.milestones.length;
 
@@ -216,6 +217,8 @@ function Page({ view, prefs, setPrefs, picked, setPicked }: { view: PlanView; pr
   const mergeAll = (auto: boolean): void =>
     void step.run(auto ? 'merge every repo’s pull request as its checks pass' : 'merge every repo’s pull request', auto ? 'Turning On…' : 'Merging All…', () => api.mergePr(plan.id, auto ? { auto: true } : {}), auto ? 'Each pull request merges in order once its checks pass' : 'Every repo’s pull request is merged: the plan’s tasks are Done');
   const bringMainInto = (projectId: string): void => void step.run(`bring main into ${nameOf(projectId)}’s plan branch`, 'Bringing Main In…', () => api.bringInMain(plan.id, projectId));
+  const mergeHere = (branch: string): void =>
+    openSheet({ kind: 'confirm', title: `Merge ${branch} into main here?`, message: 'The main folder must be on main with no uncommitted changes. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into main here`, 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main: the plan’s tasks are Done') });
 
   // Start with ▸ (BLG-506): "Your agent" over a plan with its own agent is yours by name (none would mean the plan's again).
   const startTasks = (tasks: readonly { readonly task: { readonly id: string } }[], agent?: AgentRef): void => tasks.forEach((t) => void act(() => api.startTask(plan.id, t.task.id, agent)));
@@ -314,8 +317,16 @@ function Page({ view, prefs, setPrefs, picked, setPicked }: { view: PlanView; pr
           }
         }
         // One pull request for the whole plan (plan/<slug> → main): opened, brought up to date with main when it conflicts, merged.
-        const a = shipAction(plan, next.pr);
+        const a = shipAction(plan, next.pr, done);
         switch (a.kind) {
+          case 'local':
+            return { label: 'Merge into Main', icon: 'merge', run: () => mergeHere(next.branch) };
+          case 'status': {
+            const to = a.status === 'done' ? 'Done' : 'In Review';
+            return { label: `Move Tasks to ${to}`, icon: 'check', run: () => void step.run(`move the plan’s tasks to ${to}`, 'Moving…', async () => api.finish(plan.id), `The plan’s tasks are ${to}`) };
+          }
+          case 'agent':
+            return { label: `Ask ${who}`, icon: agentMark(mine), run: () => void step.run(`ask ${who} to do the next steps`, `Asking ${who}…`, async () => api.finish(plan.id), `${who} is on the next steps`) };
           case 'open':
             return { label: a.again ? 'Open PR Again' : 'Open PR', icon: 'pr', run: openPr };
           case 'catching_up':
@@ -378,9 +389,9 @@ function Page({ view, prefs, setPrefs, picked, setPicked }: { view: PlanView; pr
     ...(pr && !(next.kind === 'ship' && next.repos) ? [{ label: `View PR #${pr.number} on GitHub`, onSelect: () => void openExternal(pr.url) }] : []),
     ...(next.kind === 'ship' && !next.repos
       ? [
-          ...(shipAction(plan, next.pr).kind === 'wait' ? [{ label: 'Merge Now', onSelect: () => mergeNow(false) }] : []),
+          ...(shipAction(plan, next.pr, done).kind === 'wait' ? [{ label: 'Merge Now', onSelect: () => mergeNow(false) }] : []),
           ...(next.pr?.state === 'OPEN' && !next.pr.conflicts && !plan.mainMerge ? [{ label: 'Bring Main In', hint: `Merge main into ${next.branch} now`, onSelect: () => void step.run(`bring main into ${next.branch}`, 'Bringing Main In…', () => api.bringInMain(plan.id), `Main is in ${next.branch}`) }] : []),
-          { label: 'Merge into Main Locally', onSelect: () => openSheet({ kind: 'confirm', title: `Merge ${next.branch} into main here?`, message: 'The main folder must be on main with no uncommitted changes. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${next.branch} into main here`, 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main: the plan’s tasks are Done') }) },
+          ...(shipAction(plan, next.pr, done).kind === 'local' ? [] : [{ label: 'Merge into Main Locally', onSelect: () => mergeHere(next.branch) }]),
         ]
       : []),
     ...(conflictWaits && primary?.run !== askAgain ? [{ label: `Ask ${who} Again`, onSelect: askAgain }] : []),
