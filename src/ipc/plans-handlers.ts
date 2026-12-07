@@ -30,6 +30,7 @@ export const PLANS_HANDLERS = {
   'plans.openPr': (s, id) => needPlans(s).openPr(id),
   'plans.mergePr': (s, id, opts, repo) => needPlans(s).mergePr(id, opts ?? {}, repo),
   'plans.mergeLocal': (s, id, repo) => needPlans(s).mergeLocal(id, repo),
+  'plans.finish': (s, id) => needPlans(s).finish(id),
   'plans.bringInMain': (s, id, repo) => needPlans(s).bringInMain(id, repo),
   'plans.retryConflicts': (s, id) => needPlans(s).retryConflicts(id),
   'plans.showConflict': (s, id) => {

@@ -4091,6 +4091,7 @@
  "Mentions": "提及",
  "Mentions and messages": "提及和消息",
  "Mentions and messages to you": "提及和发给你的消息",
+ "Menu": "菜单",
  "Menu Bar": "菜单栏",
  "Menu Bar presets": "菜单栏预设",
  "Merge": "合并",
@@ -13112,5 +13113,8 @@
  "Drawing a screen…": "正在绘制界面…",
  "Left out:": "已省略：",
  "Something else…": "其他…",
- "Your own answer": "你自己的回答"
+ "Your own answer": "你自己的回答",
+ "Update main on its own": "自动更新 main",
+ "When a fetch finds new commits, Beluga fast-forwards each project’s main by itself. Only a clean fast-forward: if your commits or changes are in the way, Update main waits for you.": "获取到新提交时，Beluga 会自动快进每个项目的 main。只做干净的快进：如果你的提交或改动挡路，“更新 main”会等你来处理。",
+ "After a fetch finds new commits, main fast-forwards by itself.": "获取到新提交后，main 会自动快进。"
 }

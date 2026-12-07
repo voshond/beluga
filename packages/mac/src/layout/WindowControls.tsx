@@ -1,26 +1,53 @@
-import { type WindowAction, ownTitleBar, windowControl } from '../lib/window-frame.js';
+import { useEffect, useState } from 'react';
+import { windowsApp } from '../lib/boot.js';
 import s from './WindowControls.module.css';
 
-type WindowButton = { action: WindowAction; label: string; path: string };
+const win = () => import('@tauri-apps/api/window').then((m) => m.getCurrentWindow());
 
-const BUTTONS: readonly WindowButton[] = [
-  { action: 'close', label: 'Close window', path: 'M5 5l6 6M11 5l-6 6' },
-  { action: 'minimize', label: 'Minimize window', path: 'M5 10.5h6' },
-  { action: 'maximize', label: 'Maximize window', path: 'M5.5 5.5h5v5h-5z' },
-];
-
+/**
+ * Windows: minimize, maximize and close at the window's top right, drawn by the app, because the
+ * window has no title bar of its own there (tauri.windows.conf.json). What sits under them keeps
+ * clear with --window-controls-w (styles/tokens.css). A Mac has its traffic lights, Linux its own
+ * title bar, and a browser its tab: there this shows nothing.
+ */
 export function WindowControls() {
-  if (!ownTitleBar()) return null;
-  const handleClick = (action: WindowAction) => () => void windowControl(action).catch(() => undefined);
+  const shown = windowsApp();
+  const [max, setMax] = useState(false);
+  useEffect(() => {
+    if (!shown) return;
+    const read = (): void => void win().then((w) => w.isMaximized()).then(setMax).catch(() => undefined);
+    read();
+    // Once the size settles, not on every frame of a drag.
+    let wait: ReturnType<typeof setTimeout> | undefined;
+    const settle = (): void => {
+      clearTimeout(wait);
+      wait = setTimeout(read, 150);
+    };
+    window.addEventListener('resize', settle);
+    return () => {
+      clearTimeout(wait);
+      window.removeEventListener('resize', settle);
+    };
+  }, [shown]);
+  if (!shown) return null;
+  const run = (act: 'minimize' | 'toggleMaximize' | 'close') => (): void => void win().then((w) => w[act]()).catch(() => undefined);
   return (
-    <span className={s.controls}>
-      {BUTTONS.map((b) => (
-        <button key={b.action} type="button" className={s.button} aria-label={b.label} title={b.label} onClick={handleClick(b.action)}>
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <path d={b.path} />
-          </svg>
-        </button>
-      ))}
-    </span>
+    <div className={s.controls}>
+      <button type="button" className={s.button} aria-label="Minimize" onClick={run('minimize')}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M0 5h10" />
+        </svg>
+      </button>
+      <button type="button" className={s.button} aria-label={max ? 'Restore' : 'Maximize'} onClick={run('toggleMaximize')}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          {max ? <path d="M2.5 2.5v-2h7v7h-2M0.5 2.5h7v7h-7z" /> : <path d="M0.5 0.5h9v9h-9z" />}
+        </svg>
+      </button>
+      <button type="button" className={`${s.button} ${s.close}`} aria-label="Close" onClick={run('close')}>
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M0 0l10 10M10 0L0 10" />
+        </svg>
+      </button>
+    </div>
   );
 }

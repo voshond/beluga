@@ -13,6 +13,7 @@ import { thisComputer } from '../../lib/os-words.js';
 import type { NativeMenuProps } from './index.js';
 import { useNamingFields } from './ProjectNamingFields.js';
 import { useCopyField } from './ProjectCopyField.js';
+import { usePlanDoneField } from './ProjectPlanDoneField.js';
 
 type Kind = 'setup' | 'run';
 type Source = NonNullable<ResolvedScripts['setup']>['source'];
@@ -65,6 +66,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   }, [setupNow, runNow]);
   const naming = useNamingFields(project, team);
   const copy = useCopyField(project, team);
+  const planDone = usePlanDoneField(project);
   if (!project) return null;
 
   const saved = (kind: Kind): string => scripts[kind]?.command ?? '';
@@ -82,7 +84,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   };
   // Guessed values say so (once), so you check them.
   const hint = (kind: Kind, what: string) => (!edited(kind) && scripts[kind]?.source === 'detected' ? `${what} Guessed from the project: check it.` : !edited(kind) && scripts[kind]?.source === 'claude' ? `${what} Your agent worked it out from the project: check it.` : what);
-  const changed = edited('setup') || edited('run') || naming.changed || copy.changed || team || auto !== autoSetup;
+  const changed = edited('setup') || edited('run') || naming.changed || copy.changed || planDone.changed || team || auto !== autoSetup;
 
   const save = (): void => {
     for (const kind of ['setup', 'run'] as const) {
@@ -93,6 +95,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
     }
     naming.save(team);
     copy.save(team);
+    planDone.save();
     if (auto !== autoSetup) void api.session.setPrefs({ autoSetup: auto });
     close();
   };
@@ -130,7 +133,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
       intro="The commands and naming rules every workspace of this project uses. Leave a command empty for none."
       submitLabel={changed ? 'Save' : 'Done'}
       onSubmit={save}
-      canSubmit={naming.valid}
+      canSubmit={naming.valid && planDone.valid}
       onCancel={close}
       width={640}
       footer={<Checkbox checked={team} onChange={setTeam} label="Save to beluga.json" detail="Everyone on the project gets its commands, naming rules and how its worktrees are made (commit the file)" />}
@@ -144,6 +147,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
       </Field>
       {naming.fields}
       {copy.fields}
+      {planDone.fields}
       <Field label="">
         <Checkbox checked={auto} onChange={setAuto} label="Run setup in new worktrees" detail="For every project; in its Terminal tab" />
       </Field>
