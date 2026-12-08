@@ -20,19 +20,30 @@ export interface CloseRow {
   readonly ports: readonly number[];
 }
 
-/** What deleting or archiving a worktree closes (asked once the dialog opens; undefined until then). */
+/** How long the dialog waits for what's running before it reads as not known (Beluga stops at 8 s itself). */
+export const LEAVE_LOOK_MS = 10_000;
+
+/** Not known in time: the dialog says so, and Delete or Archive still stops it all. */
+const UNKNOWN: LeavePreview = { servers: [], processes: [], containers: [], terminals: [], unknown: true };
+
+/**
+ * What deleting or archiving a worktree closes (asked once the dialog opens; undefined until then).
+ * No answer within LEAVE_LOOK_MS reads as unknown (an answer after that still replaces it).
+ */
 export function useLeavePreview(id: string, worktree: boolean): LeavePreview | null | undefined {
   const api = useApi();
   const [open, setOpen] = useState<LeavePreview | null | undefined>(worktree ? undefined : null);
   useEffect(() => {
     if (!worktree) return;
     let live = true;
+    const timer = setTimeout(() => live && setOpen((p) => (p === undefined ? UNKNOWN : p)), LEAVE_LOOK_MS);
     api.workspaces.leavePreview(id).then(
       (p) => live && setOpen(p ?? null),
       () => live && setOpen(null),
     );
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [id, worktree]);
   return open;
@@ -72,11 +83,12 @@ export function closeSummary(open: LeavePreview): string {
  */
 export function WhatCloses({ open, action }: { open: LeavePreview | null | undefined; action: 'delete' | 'archive' }) {
   const [all, setAll] = useState(false);
-  if (open === undefined) return <p className={s.looking}>Looking for what’s running in it…</p>;
+  // Only what is found is shown: still looking, nothing running or not known in time says nothing,
+  // because Delete and Archive stop everything it started either way.
   if (!open) return null;
   const rows = closeRows(open);
+  if (!rows.length) return null;
   const verb = action === 'delete' ? 'Deleting' : 'Archiving';
-  if (!rows.length) return <p className={s.none}>Nothing is running in it.</p>;
   const shown = all ? rows : rows.slice(0, FIRST_ROWS);
   const volumes = open.containers.some((c) => c.project);
   const ports = rows.some((r) => r.ports.length);

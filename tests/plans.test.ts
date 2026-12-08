@@ -1135,7 +1135,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
   /** A fake of git and GitHub: what was asked, and what it answers. */
   function fakeGit() {
     /** `inRepo`: each git step with the repo it ran in ("merge cal plan/x ← klaud/y"). */
-    const log = { pushed: [] as string[], ensured: [] as string[], merged: [] as Array<{ into: string; branches: readonly string[] }>, retired: [] as Array<{ ws: string; branch?: string }>, inRepo: [] as string[] };
+    const log = { pushed: [] as string[], ensured: [] as string[], merged: [] as Array<{ into: string; branches: readonly string[] }>, retired: [] as Array<{ ws: string; branch?: string }>, inRepo: [] as string[], readied: [] as number[] };
     /** Branches there already: "plan/x" in every repo, "cal:plan/x" in one. */
     const existing = new Set<string>();
     const inMain = new Set<string>();
@@ -1182,6 +1182,11 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
       mergeLocal: async (p) => {
         log.inRepo.push(`mergelocal ${p}`);
         return { ok: true };
+      },
+      markReady: async (p, n) => {
+        log.inRepo.push(`markready ${p} #${n}`);
+        log.readied.push(n);
+        prs.set(p, { ...prs.get(p)!, draft: false });
       },
       notIn: async (_p, _into, branches) => branches.filter((b) => !log.merged.some((m) => m.branches.includes(b))),
     };
@@ -1544,6 +1549,16 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     expect(t.plans.need(t.plan.id).mainMerge).toBeUndefined();
     expect(t.log.pushed).toEqual(['plan/payments']);
     expect(t.plans.need(t.plan.id).activity.map((e) => e.text)).toContain('merged origin/main into plan/payments');
+  });
+
+  it('a draft PR is marked ready from Beluga, then merged: no trip to GitHub', async () => {
+    const t = await running();
+    await t.passSafe();
+    await t.work.openPr(t.plan.id);
+    t.setPr({ ...t.plans.need(t.plan.id).pr!, draft: true });
+    await t.work.mergePr(t.plan.id);
+    expect(t.log.readied).toEqual([7]);
+    expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'pr', number: 7 });
   });
 
   it('a PR closed on GitHub is said at once on Merge, not merged', async () => {
@@ -1913,8 +1928,8 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
   });
 });
 
-describe('a milestone that can’t start says why when the plan goes quiet over it', () => {
-  it('the plan’s limit is full: “couldn’t start … again”, never “started again” over nothing', async () => {
+describe('a milestone waiting for a free place under the plan’s limit is queued, not stuck', () => {
+  it('the plan’s limit is full: nothing goes quiet, nothing is left to you, and it starts once a place frees up', async () => {
     let clock = 1_000_000;
     const t = setup({ rescueMs: 3 * 60_000, now: () => clock });
     const plan = t.plans.create({ projectId: 'api', home: 'ws:main', autonomy: 'autopilot' }, t.claude);
@@ -1930,14 +1945,24 @@ describe('a milestone that can’t start says why when the plan goes quiet over 
     t.work.approve(plan.id);
     await tick(5);
     expect(t.made).toHaveLength(1);
-    for (let i = 0; i < 5; i++) {
+    // Long enough for every rung of the rescue ladder, were B counted as stalled.
+    for (let i = 0; i < 20; i++) {
       clock += 60_000;
       t.work.pilot.tick();
       await tick(3);
     }
     const said = t.plans.need(plan.id).activity.map((a) => a.text);
-    expect(said).toContain('the work of “B” (nothing of it is running) went quiet: couldn’t start “B” again: 1 milestone is already at work (the plan’s limit)');
-    expect(said.some((x) => x.includes('started “B” again'))).toBe(false);
+    expect(said.some((x) => x.includes('“B”') && x.includes('went quiet'))).toBe(false);
+    // A's Claude never does anything here, so A may be moved along (and left to you); B never is.
+    expect(said.some((x) => x.startsWith('Stuck on') && x.includes('“B”'))).toBe(false);
+    expect(t.plans.need(plan.id).rescue?.['b']).toBeUndefined();
+    // A's work done: its place frees up, and B starts.
+    const a = t.plans.need(plan.id).body!.milestones.find((m) => m.id === 'a')!;
+    for (const x of a.tasks) t.board.update(x.issueId!, { status: 'in_review' }, t.claude);
+    clock += 60_000;
+    t.work.pilot.tick();
+    await tick(5);
+    expect(t.made).toHaveLength(2);
     t.work.stop();
   });
 });

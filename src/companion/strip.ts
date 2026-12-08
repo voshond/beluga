@@ -8,6 +8,7 @@ import { displayMathAt, normalizeMathDelimiters } from '../shared/render/math.js
 import { richFence } from '../shared/render/rich-fence.js';
 import { isAgentUiFence } from '../shared/agent-ui.js';
 import type { ProseView, ToolKind } from './protocol.js';
+import { YOUR_COMPUTER } from '../shared/assistant.js';
 
 /**
  * What of Claude's words go to the phone: everything but code. Fenced blocks (``` or ~~~, any
@@ -119,7 +120,7 @@ export function stripCode(markdown: string): ProseView {
     if (lang === PREVIEW_FENCE) {
       const ref = parsePreviewRef(lines.slice(i + 1, i + 1 + n).join('\n'));
       // Its newest picture where the Mac drew one (views.ts withPictures), else these words.
-      out.push(ref ? `![A live preview of ${previewTitle(ref)}, on your Mac](${STILL_SCHEME}${stillName(ref.target)})` : '_A live preview, on your Mac._');
+      out.push(ref ? `![A live preview of ${previewTitle(ref)}, on ${YOUR_COMPUTER}](${STILL_SCHEME}${stillName(ref.target)})` : `_A live preview, on ${YOUR_COMPUTER}._`);
       i = j;
       continue;
     }
@@ -243,7 +244,7 @@ export function summaryWords(step: { readonly title: string; readonly hasApp?: b
   if (!step.hasApp) return stepWords(step.title);
   const tool = step.title.trim().split(' ')[0] ?? '';
   const name = tool.replace(/^mcp__.+?__/, '').replace(/[_-]+/g, ' ').trim() || 'MCP';
-  const words = clip(`${name.charAt(0).toUpperCase()}${name.slice(1)} app, on your Mac`, 300);
+  const words = clip(`${name.charAt(0).toUpperCase()}${name.slice(1)} app, on ${YOUR_COMPUTER}`, 300);
   return w(words, words, 'tool');
 }
 
