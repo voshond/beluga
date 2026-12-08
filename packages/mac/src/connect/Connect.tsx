@@ -95,11 +95,11 @@ export const Connect = () => {
     </p>
   );
 
-  if (screen.kind === 'loading') return <main className="connect" aria-busy="true" />;
+  if (screen.kind === 'loading') return <main className="connect" data-tauri-drag-region aria-busy="true" />;
 
   if (screen.kind === 'connecting') {
     return (
-      <main className="connect" aria-busy="true">
+      <main className="connect" data-tauri-drag-region aria-busy="true">
         <h1>Connecting…</h1>
         <p className="connect-lead">{screen.server}</p>
       </main>
@@ -108,7 +108,7 @@ export const Connect = () => {
 
   if (screen.kind === 'unreachable') {
     return (
-      <main className="connect">
+      <main className="connect" data-tauri-drag-region>
         <h1>Can’t reach the server</h1>
         <p className="connect-lead">{screen.server}</p>
         <p className="connect-error" role="alert">
@@ -128,7 +128,7 @@ export const Connect = () => {
 
   if (screen.kind === 'server') {
     return (
-      <main className="connect">
+      <main className="connect" data-tauri-drag-region>
         <h1>Connect to a server</h1>
         <p className="connect-lead">Open a Beluga that runs on another computer. Nothing runs on this one.</p>
         <form className="connect-form" onSubmit={handleConnect} noValidate>
@@ -157,7 +157,7 @@ export const Connect = () => {
   }
 
   return (
-    <main className="connect">
+    <main className="connect" data-tauri-drag-region>
       <h1>Welcome to Beluga</h1>
       <p className="connect-lead">Where should your projects and agents run?</p>
       <div className="connect-choices">

@@ -6,6 +6,7 @@ import { PANES, SETTINGS } from '../packages/mac/src/dialogs/settings-index.js';
 import { HIDEABLE_BUTTONS } from '../src/ui/settings-menus.js';
 import { EXPERIMENTS, EXPERIMENT_INFO } from '../src/shared/experiments.js';
 import { flatHits, foldText, hitAnchors, searchSettings, settingAnchor } from '../packages/mac/src/lib/settings-search.js';
+import { takeTurnsLabel } from '../packages/mac/src/lib/os-words.js';
 
 /** Settings search (BLG-740): find a setting by typing, and jump to its row. */
 
@@ -142,7 +143,7 @@ const s = (...names: string[]) => names.map((n) => fn(SETTINGS_TSX, n)).join('\n
 const PANE_SOURCES: Record<string, string> = {
   general: [s('General', 'PictureRow'), fn(read('dialogs/UpdateSettings.tsx'), 'UpdateSettingsGroup')].join('\n'),
   appearance: [s('Appearance'), read('dialogs/ThemePicker.tsx'), read('dialogs/ArchiveSettledRow.tsx')].join('\n'),
-  claude: [s('AgentPane', 'AgentsGroup'), ...['LaunchFlagsSettings', 'McpSettings', 'LocalModelsSettings', 'AcpAgentsSettings', 'ContextSettings', 'UsageLimitSettings', 'UsageSourceSettings', 'ParallelSettings', 'ChatLimitSettings', 'AutopilotWaitSettings'].map((f) => read(`dialogs/${f}.tsx`)), fn(read('dialogs/AgentThreadsSettings.tsx'), 'ThreadLimitsSettings'), ...THREAD_LIMIT_ROWS.map(({ label }) => `'${label}'`)].join('\n'),
+  claude: [s('AgentPane', 'AgentsGroup'), ...['LaunchFlagsSettings', 'McpSettings', 'LocalModelsSettings', 'AcpAgentsSettings', 'ContextSettings', 'UsageLimitSettings', 'UsageSourceSettings', 'ParallelSettings', 'ChatLimitSettings', 'AutopilotWaitSettings', 'HeavyWorkSettings'].map((f) => read(`dialogs/${f}.tsx`)), fn(read('dialogs/AgentThreadsSettings.tsx'), 'ThreadLimitsSettings'), ...THREAD_LIMIT_ROWS.map(({ label }) => `'${label}'`), `'${takeTurnsLabel()}'`].join('\n'),
   skills: ['MachineNoteSettings', 'SharedSkillsSettings', 'AgentsDocSettings', 'BuiltInInstructions'].map((f) => read(`dialogs/agent-setup/${f}.tsx`)).join('\n'),
   notifications: ['dialogs/NotificationSettings.tsx', 'dialogs/sound/SoundSettings.tsx', 'dialogs/sound/TestNotification.tsx'].map(read).join('\n'),
   // Its toolbar buttons' rows are made from HIDEABLE_BUTTONS, and so are their entries.
