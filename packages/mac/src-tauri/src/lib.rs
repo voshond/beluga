@@ -6,6 +6,7 @@
 //! keeping Beluga's daemon running. Everything Beluga does happens in the daemon.
 
 mod clipboard;
+mod clipboard_image;
 mod daemon;
 mod device;
 #[cfg(target_os = "macos")]
@@ -364,7 +365,8 @@ pub fn run() {
             frame::window_control,
             clipboard::clipboard_image_types,
             clipboard::clipboard_image,
-            export::save_image
+            export::save_image,
+            clipboard_image::copy_image_data
         ]))
         .manage(quit::Quitting::default())
         .manage(updater::Updates::default())
@@ -419,6 +421,7 @@ pub fn run() {
             device::device_prompt_answer,
             export::save_export,
             export::save_image,
+            clipboard_image::copy_image_data,
             sounds::sound_install,
             sounds::sound_prune,
             sounds::sound_play_system,

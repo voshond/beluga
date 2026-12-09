@@ -1,3 +1,4 @@
+import { handle } from '../agent-message.js';
 import { type AgentRef, CLAUDE_AGENT, defaultAgentOf, type MessageVia } from '../../protocol.js';
 import { usagesOf } from '../../agent/usage.js';
 import { randomBytes } from 'node:crypto';
@@ -19,6 +20,7 @@ import { FileFetcher, mergeFiles, wantedFiles } from './transfer.js';
 import { Courier, type MeshPort, type RoomPort, type Via } from './transport.js';
 import { type Feature, cannotTake, featureForTask, shortVersion } from '../../net/mesh/features.js';
 import { THIS_COMPUTER, YOUR_COMPUTER } from '../../shared/assistant.js';
+import { failureText } from '../../shared/run-failure.js';
 
 /**
  * The gateway: tasks between Claudes. Your Claude (or you) asks a friend's Claude to do
@@ -759,7 +761,13 @@ export class Gateway {
   private resolve(person: string): { peerId: string; name: string } {
     const wanted = person.trim().replace(/^@/, '').toLowerCase();
     const people = this.whoCan();
-    const hit = people.find((p) => p.peerId === person.trim()) ?? people.find((p) => p.name.toLowerCase() === wanted && p.via !== 'room') ?? people.find((p) => p.name.toLowerCase() === wanted);
+    // Then as written after "@" (BLG-1229): "safalevent" finds "Safa Levent".
+    const hit =
+      people.find((p) => p.peerId === person.trim()) ??
+      people.find((p) => p.name.toLowerCase() === wanted && p.via !== 'room') ??
+      people.find((p) => p.name.toLowerCase() === wanted) ??
+      people.find((p) => handle(p.name) === handle(wanted) && p.via !== 'room') ??
+      people.find((p) => handle(p.name) === handle(wanted));
     if (!hit) throw new Error(`Nobody called "${person}" among your friends or the people in this room. Call who_can to see who's there.`);
     if (!this.courier.knows(hit.peerId)) throw new Error(`${hit.name} can't be reached`);
     return { peerId: hit.peerId, name: hit.name };
@@ -972,7 +980,8 @@ export class Gateway {
 
   private complete(task: TaskView, msg: TaskResult, files: readonly TaskFile[], missed: readonly string[] = []): void {
     const checked = task.expects && task.expects !== 'files' && msg.status === 'done' ? (msg.data === undefined ? ['No structured data came back'] : validate(msg.data, task.expects)) : task.expects === 'files' && msg.status === 'done' && !files.some((f) => f.path) ? ['No files came back'] : [];
-    const problems = [...checked, ...missed];
+    // What their Beluga says didn't come back (BLG-1228), each once.
+    const problems = [...new Set([...checked, ...missed, ...(msg.problems ?? [])])];
     const { question: _q, incoming: _in, answerDraft: _d, ...plain } = task;
     this.toAsk.delete(task.id);
     const done = this.put({
@@ -980,7 +989,8 @@ export class Gateway {
       state: msg.status,
       result: {
         status: msg.status,
-        summary: msg.summary,
+        // An older friend's Beluga still sends a failed run's facts after the marker.
+        summary: failureText(msg.summary),
         files,
         log: msg.log,
         ...(msg.data !== undefined ? { data: msg.data } : {}),

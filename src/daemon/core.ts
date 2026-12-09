@@ -440,7 +440,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     session.start();
     // The Beluga network (friends, groups, presence): only the daemon runs it, and only when it's turned on.
     // It can be turned on and off later too (`network.setEnabled`).
-    if (opts.network) stopNetwork = networkSwitch({ session, store, identity: you.identity, name: config.name, dir: belugaHome(), demo: Boolean(demo), warn: (text) => session.system(text, 'warn') }, saved).stop;
+    if (opts.network) stopNetwork = networkSwitch({ session, store, identity: you.identity, name: saved.displayName ?? config.name, dir: belugaHome(), demo: Boolean(demo), warn: (text) => session.system(text, 'warn') }, saved).stop;
     // Merged work made in Beluga, counted once per branch: the first and fifth merge ask for a star and a coffee.
     if (opts.network) stopSupport = launchSupport({ session, store, demo: Boolean(demo), asks: belugaEnv('DEMO_ASKS') });
     // Your stats for the Usage tab: prompts, agent time, worktrees, pull requests, by project and agent.

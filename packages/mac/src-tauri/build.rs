@@ -42,6 +42,7 @@ fn main() {
             "clipboard_image_types",
             "clipboard_image",
             "save_image",
+            "copy_image_data",
         ])
         .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands);
     tauri_build::try_build(tauri_build::Attributes::new().plugin("beluga", client))
