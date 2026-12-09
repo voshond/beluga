@@ -106,6 +106,7 @@ export const CLIENT_COMMANDS = [
   'clipboard_image_types',
   'clipboard_image',
   'save_image',
+  'copy_image_data',
 ] as const;
 
 export type ClientCommand = (typeof CLIENT_COMMANDS)[number];
