@@ -4,6 +4,7 @@ import { PromptQueue } from './live-run.js';
 import { ownerMcpServers } from './owner-mcp.js';
 import { sdkServers } from './sdk-mount.js';
 import { claudeExecutable } from '../../claude-code.js';
+import { onSubscription } from './sign-in-env.js';
 
 /**
  * A side call on Claude Code (agent/side-calls.ts): one model turn or a few, no saved session, no
@@ -25,6 +26,7 @@ export async function claudeComplete(req: CompletionRequest, claudePath?: string
   const pick = vet ? req.ownerMcp : undefined;
   const own = pick ? Object.fromEntries(Object.entries(ownerMcpServers(req.cwd)).filter(([name]) => pick(name))) : {};
   const mounted = req.suites || pick ? { ...own, ...(req.suites ? sdkServers(req.suites) : {}) } : undefined;
+  const env = onSubscription(undefined, req.signInEnv?.());
   try {
     const q = query({
       prompt,
@@ -56,6 +58,7 @@ export async function claudeComplete(req: CompletionRequest, claudePath?: string
               },
             }
           : {}),
+        ...(env ? { env: { ...env } } : {}),
         ...claudeExecutable(claudePath),
       },
     });

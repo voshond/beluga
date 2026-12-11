@@ -336,6 +336,13 @@ export interface MilestoneAlong {
   readonly branch?: string;
 }
 
+/** The plan's branch as last pushed to an origin that isn't GitHub. */
+export interface PlanPublished {
+  readonly at: number;
+  /** Where its merge request is opened: the page the host named while it was pushed, else a well-known host's, else the repository's. */
+  readonly url?: string;
+}
+
 /** A task that builds on several unmerged tasks: their branches are being combined into its start. */
 export interface Combining {
   readonly at: number;
@@ -415,6 +422,8 @@ export interface TaskWatch {
   readonly wokeAt?: number;
   /** It stalled again soon after a wake: it waits for you (Resume, or Open Chat). */
   readonly needsYou?: boolean;
+  /** It stopped on the answer to its own question (often "Not now"): it waits for you from the first stop, never woken (see watchdog.ts). */
+  readonly answered?: boolean;
   /** What it said last when it came to wait for you (often what it needs from you), clipped. */
   readonly said?: string;
   /** The one line it's shown with: “KLD-36 stopped, woke it at 11:13”. */
@@ -437,7 +446,7 @@ export interface PlanShipped {
  * `gate`: Claude was asked to check a milestone, `checked`: its check passed (`failed`: it didn't);
  * `merged`: a milestone's work went into the plan's branch; `autonomy`: the run mode changed.
  */
-export type PlanEventKind = 'created' | 'drafted' | 'approved' | 'changed' | 'started' | 'finished' | 'gate' | 'checked' | 'merged' | 'passed' | 'failed' | 'autonomy' | 'paused' | 'resumed' | 'done' | 'note' | 'problem' | 'ran';
+export type PlanEventKind = 'created' | 'drafted' | 'approved' | 'changed' | 'started' | 'finished' | 'gate' | 'checked' | 'merged' | 'passed' | 'failed' | 'autonomy' | 'paused' | 'resumed' | 'done' | 'closed' | 'note' | 'problem' | 'ran';
 
 /** 'ran': the project's own last step ran (beluga.json "planDone"). */
 export interface PlanEvent {
@@ -510,6 +519,8 @@ export interface Plan {
   readonly prs?: Readonly<Record<string, PlanPr>>;
   readonly shipped?: PlanShipped;
   readonly shippedIn?: Readonly<Record<string, PlanShipped>>;
+  /** The plan's branch pushed to a repo's origin that isn't GitHub (cnb.cool, GitLab…), by project id, and where its merge request is opened. */
+  readonly published?: Readonly<Record<string, PlanPublished>>;
   readonly mergeAll?: { readonly at: number; readonly auto: boolean };
   /**
    * The pull requests of its earlier rounds to main (merged already): work merged into its branch
@@ -540,6 +551,9 @@ export interface Plan {
   readonly updatedAt: number;
   readonly approvedAt?: number;
   readonly doneAt?: number;
+  /** Closed in its chat (`plan_close`, or Close on a screen): kept, read-only, never run again. Its chat can open a new one. */
+  readonly closedAt?: number;
+  readonly closedBy?: Actor;
 }
 
 /**
@@ -631,8 +645,11 @@ export function reducePlans(state: PlansSlice, action: PlansAction): PlansSlice 
 
 export const planById = (state: PlansState, id: string): Plan | undefined => state.plans.find((p) => p.id === id);
 
-/** The plan a conversation is the home of (the newest, when several were). A plan that moved away has no home here any more. */
-export const planForHome = (state: PlansState, channel: string): Plan | undefined => [...state.plans].reverse().find((p) => p.home === channel && !p.movedTo);
+/** The plan a conversation is the home of now (the newest that isn't closed). A plan that moved away has no home here any more. */
+export const planForHome = (state: PlansState, channel: string): Plan | undefined => [...state.plans].reverse().find((p) => p.home === channel && !p.closedAt && !p.movedTo);
+
+/** Every plan a conversation was the home of, closed ones too: newest first. */
+export const plansOfHome = (state: PlansState, channel: string): readonly Plan[] => state.plans.filter((p) => p.home === channel).reverse().sort((a, b) => b.createdAt - a.createdAt);
 
 /** The plans that run here (one that moved to another computer is only its record). */
 export const plansHere = (state: PlansState): readonly Plan[] => state.plans.filter((p) => !p.movedTo);

@@ -54,7 +54,7 @@ function mergedPrs(state: DomainState): readonly AutoSettled[] {
   return out;
 }
 
-/** A plan's row settles on merge only from the plan's own PR (branch into main). */
+/** A plan's row settles on merge only from the plan's own PRs (branch into main): once it's in main in every repo. */
 function mergedPlanPrs(state: DomainState): readonly AutoSettled[] {
   const out: AutoSettled[] = [];
   for (const plan of state.plans.plans) {

@@ -5,16 +5,17 @@ import { teamEnvDetail, teamEnvWords, teamShareDetail, teamShareWords } from '..
 import type { PendingQuestion } from '../core/collab-store.js';
 import type { TaskView as GwTask } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
-import { isRunCard, runAskIn } from '../core/run-ask.js';
 import { type Plan, isMultiRepo, planBranchFor, planPrFor, planTitle, prRef, reviewState, shipOrder, shippedIn } from '../core/plans/model.js';
 import { firstLine, sentinelById } from '../core/sentinel/model.js';
 import { type PlanView as PlanProgress, planView } from '../core/plans/progress.js';
 import { type NeedsYou, Topic } from './protocol.js';
+import { questionSteps } from './question-steps.js';
 import { plainLine, stripCode } from './strip.js';
 import { promptItems } from './prompt-needs.js';
 import { agentLabel } from '../shared/agent-label.js';
 import { skillChangeDetail } from '../shared/agent-setup.js';
 import { type AgentRef, defaultAgentOf } from '../protocol.js';
+import { imageLinksAsWords } from '../shared/attachment-links.js';
 import { COMPUTER_WORD, upFirst, YOUR_COMPUTER } from '../shared/assistant.js';
 
 /**
@@ -63,7 +64,8 @@ function approvalItem(state: DomainState, a: Approval): NeedsYou {
     // Agents hit a limit on messages to each other: your decision, with its own words on the buttons.
     kind: a.kind === 'chain' ? 'decision' : a.kind === 'request' ? 'request' : 'approval',
     title: clip(a.title, 500),
-    ...(a.detail ? { detail: clip(plainLine(a.detail, 64_000), 64_000) } : {}),
+    // What saying yes means comes first, in plain words; then exactly what it would touch.
+    ...(a.detail || a.why ? { detail: clip([a.why, a.detail ? plainLine(a.detail, 64_000) : undefined].filter(Boolean).join('\n'), 64_000) } : {}),
     from,
     ...(topic ? { topic } : {}),
     ...(a.askedAt !== undefined ? { askedAt: a.askedAt } : {}),
@@ -78,13 +80,6 @@ function approvalItem(state: DomainState, a: Approval): NeedsYou {
     ],
   };
 }
-
-/** The commands a question asks you to run (its code blocks), line for line: the card's title can't hold them. */
-const commandsIn = (markdown: string): string =>
-  [...markdown.matchAll(/^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)(?:^\1[ \t]*$|(?![\s\S]))/gm)]
-    .map((m) => m[2]!.trimEnd())
-    .filter(Boolean)
-    .join('\n\n');
 
 /** Claude's question (or plan to approve), or a plan task waiting on your decision. */
 function questionItem(state: DomainState, q: PendingQuestion): NeedsYou {
@@ -106,41 +101,15 @@ function questionItem(state: DomainState, q: PendingQuestion): NeedsYou {
       answer: { method: 'questions.answer', args: [q.qid, { kind: 'plan', approve: false, feedback: '' }], slot: [1, 'feedback'], text: true, picks: false, label: 'Send changes' },
     };
   }
-  const [first, ...rest] = q.question.questions.filter((x) => !(x.question in q.picked));
-  const head = first ?? q.question.questions[0]!;
   const decision = parseDecisionQid(q.qid);
   const plan = decision ? state.plans.plans.find((p) => p.id === decision.plan) : undefined;
   const planT = plan ? planTopic(plan.id) : undefined;
-  // Answers to the earlier questions of this prompt (picked one at a time with questions.pick).
-  const picked = Object.fromEntries(Object.entries(q.picked).filter(([k]) => !k.endsWith('#multi')));
-  const last = !rest.length;
-  const single = last && !head.multiSelect && head.options.length > 0 && head.options.length <= 3;
-  const detail = [commandsIn(head.question), ...rest.map((r) => plainLine(r.question, 1000))].filter(Boolean).join('\n');
-  // A run card (run_for_me): where it runs leads, since the commands are only in the detail.
-  const run = isRunCard(q.question) ? runAskIn(head.question) : undefined;
-  const why = run ? head.question.slice(0, Math.max(0, head.question.lastIndexOf('\n\nRun'))) : head.question;
-  const title = plainLine(why || head.question, 500);
-  // Several picks (joined with ", " as the Mac does) or your own words go where `slot` says: the
-  // last question sends every answer (questions.answer); an earlier one is kept with questions.pick.
-  const answer: NonNullable<NeedsYou['answer']> = last
-    ? { method: 'questions.answer', args: [q.qid, { kind: 'answers', answers: { ...picked, [head.question]: '' } }], slot: [1, 'answers', head.question], join: ', ', text: true, picks: head.options.length > 0, label: 'Send' }
-    : { method: 'questions.pick', args: [q.qid, head.question, ''], slot: [2], join: ', ', text: true, picks: head.options.length > 0, label: 'Next' };
   return {
     ...base,
     kind: decision ? 'decision' : 'question',
     ...(decision ? { from: plan ? `the plan “${clip(planTitle(plan), 80)}”` : 'a plan' } : {}),
     ...(decision && planT ? { topic: planT } : {}),
-    title: clip(run ? `Run ${run.on ? `on ${run.on}` : 'this'}: ${title}` : title, 500),
-    ...(detail ? { detail: clip(detail, 64_000) } : {}),
-    choices: head.options.slice(0, 12).map((o) => ({ label: clip(o.label, 200), ...(o.description ? { description: clip(o.description, 1000) } : {}) })),
-    multi: head.multiSelect,
-    freeText: true,
-    // One question with a few options: a button each (the phone sends the rest, multi-select or words, itself).
-    actions: [
-      ...(single ? head.options.map((o) => ({ label: clip(o.label, 40), tone: 'plain' as const, method: 'questions.answer', args: [q.qid, { kind: 'answers', answers: { ...picked, [head.question]: o.label } }] })) : []),
-      { label: 'Skip', tone: 'danger', method: 'questions.answer', args: [q.qid, { kind: 'skip' }] },
-    ],
-    answer,
+    ...questionSteps({ qid: q.qid, questions: q.question.questions, picked: q.picked }, imageLinksAsWords),
   };
 }
 
@@ -226,7 +195,7 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
       id: `plan:${plan.id}:stalled:${taskId}`,
       kind: 'decision',
       // What it said last is usually what it waits on you for: shown first, with what to do.
-      title: clip(w.said ? `“${titles.get(taskId) ?? 'A task'}” needs you` : `“${titles.get(taskId) ?? 'A task'}” stopped twice: resume it?`, 500),
+      title: clip(w.said ? `“${titles.get(taskId) ?? 'A task'}” needs you` : `“${titles.get(taskId) ?? 'A task'}” ${w.answered ? 'stopped on your answer' : 'stopped twice'}: resume it?`, 500),
       // Claude's own words: no code on the phone, as its answers (stripCode).
       detail: clip(w.said ? `It says: “${plainLine(w.said, 300)}” Do what it asks, then Resume it.` : w.reason, 64_000),
       ...at,
@@ -246,9 +215,10 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
     }));
   // A merge conflict Claude couldn't fix (a milestone into the plan's branch, or main into it for its PR): ask it again.
   const merging = Object.entries(plan.merging ?? {}).filter(([, m]) => m.conflict?.stuck);
+  const main = plan.mainMerge?.conflict?.stuck ? plan.mainMerge : undefined;
   const conflicts = [
     ...merging.map(([id, m]) => ({ key: id, files: m.conflict!.files, at: m.conflict!.at, what: `merging “${titles.get(id) ?? 'a milestone'}” into ${plan.branch ?? 'the plan’s branch'}` })),
-    ...(plan.mainMerge?.conflict?.stuck ? [{ key: 'main', files: plan.mainMerge.conflict.files, at: plan.mainMerge.conflict.at, what: `merging ${plan.mainMerge.main} into ${plan.branch ?? 'the plan’s branch'} for its pull request` }] : []),
+    ...(main?.conflict?.stuck ? [{ key: 'main', files: main.conflict.files, at: main.conflict.at, what: `merging ${main.main} into ${plan.branch ?? 'the plan’s branch'} for its pull request` }] : []),
   ].map(
     (c): NeedsYou => ({
       id: `plan:${plan.id}:conflict:${c.key}`,
@@ -767,7 +737,7 @@ export function waitingNeeds(state: DomainState): NeedsYou[] {
     ...state.approvals.map((a) => approvalItem(state, a)),
     ...state.questions.map((q) => questionItem(state, q)),
     ...state.gateway.tasks.flatMap((t) => gatewayItems(state, t)),
-    ...state.plans.plans.filter((p) => p.status !== 'done').flatMap((p) => planItems(p, progressOf(state, p))),
+    ...state.plans.plans.filter((p) => p.status !== 'done' && !p.closedAt).flatMap((p) => planItems(p, progressOf(state, p))),
     ...state.plans.plans.filter((p) => p.status === 'done' && !p.shipped && isMultiRepo(p)).flatMap((p) => shipItems(state, p)),
     ...knockItems(state),
     ...joinItems(state),

@@ -12,8 +12,10 @@ import { sideCalls } from '../../side-calls.js';
 import { syncProbes } from '../../sync-main.js';
 import type { AgentBackend, AgentRunInput, FollowUp, LiveStatus, RoomBridge, Steer } from '../../types.js';
 import { ViewShelf } from '../../view-tools.js';
-import { BACKGROUND_LIMIT_MS, INTERRUPT_TIMEOUT_MS } from '../types.js';
-import { type CodexConnect, type CodexConnection, spawnAppServer } from './app-server.js';
+import { BACKGROUND_LIMIT_MS, INTERRUPT_TIMEOUT_MS, type RuntimeOptions, type SignInEnv } from '../types.js';
+import { type CodexConnect, type CodexConnection, OPENAI_PROVIDER, connectOn, spawnAppServer } from './app-server.js';
+import { SUBSCRIPTION_SIGN_IN } from '../../../shared/subscriptions.js';
+import { type ShellPolicy, commandEnv } from './command-env.js';
 import { CodexSubAgents } from './subagents.js';
 import { codexComplete } from './complete.js';
 import { CodexEvents, type TurnSink, contextEvent, usageEvent } from './events.js';
@@ -44,6 +46,11 @@ export interface CodexBackendOptions {
   readonly toolHost?: ToolHost;
   /** Your saved variables for Settings' MCP check in a folder (RuntimeOptions.ownEnv). */
   readonly ownEnv?: (cwd: string) => Readonly<Record<string, string>>;
+  /** Another subscription of yours to run on, and the room's conversation they share (RuntimeOptions). */
+  readonly signInEnv?: SignInEnv;
+  readonly severalSignIns?: () => boolean;
+  readonly roomSession?: { id?: string };
+  readonly onModels?: RuntimeOptions['onModels'];
 }
 
 const CODEX_AGENT = { runtime: 'codex', label: 'Codex' } as const;
@@ -84,6 +91,21 @@ export async function pickCodexModel(model: string | undefined, list: () => Prom
   if (!own || !models.length || models.some((m) => m.id === own || m.model === own)) return undefined;
   return models.find((m) => m.isDefault)?.id;
 }
+
+/**
+ * With several ChatGPT accounts, the model this one runs for `picked` (which may be another one's): as
+ * picked, else as your config says, when the account has it; else its default. Always by name: left
+ * out, Codex goes on with the conversation's last model. With no list to go by, `picked` as it is.
+ */
+export async function modelOnAccount(picked: string | undefined, models: readonly Model[], configured: () => Promise<string | undefined>): Promise<string | undefined> {
+  const own = models.find((m) => m.isDefault)?.id;
+  if (!own) return picked;
+  const want = picked ?? (await configured().catch(() => undefined));
+  return want && models.some((m) => m.id === want || m.model === want) ? want : own;
+}
+
+/** What Beluga reads of Codex's config besides its MCP servers. */
+const configOf = (rpc: CodexConnection['rpc']): Promise<{ readonly model_provider?: string | null; readonly shell_environment_policy?: ShellPolicy }> => rpc.request<{ config?: { model_provider?: string | null; shell_environment_policy?: ShellPolicy } }>('config/read', {}, MODEL_TIMEOUT_MS).then((r) => r.config ?? {}, () => ({}));
 
 /** The model Codex's own config names (~/.codex/config.toml `model`), when it names one. */
 export function configuredModel(rpc: CodexConnection['rpc']): Promise<string | undefined> {
@@ -167,8 +189,8 @@ const deferred = <T>() => {
  * its sandbox (see sandbox.ts); when it asks to go further, you're asked through canUseTool.
  */
 export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
-  let sessionId: string | undefined;
-  const connect = opts.connect ?? spawnAppServer;
+  const room = opts.roomSession ?? {};
+  const connect = connectOn(opts.connect ?? spawnAppServer, opts.signInEnv);
   const host = (): ToolHost => opts.toolHost ?? toolHost();
   // Your Codex MCP servers for Settings (BLG-518): asked of an app-server of their own, started where
   // Claude's list starts (Codex has no per-request folder for the list, so a project's own
@@ -177,6 +199,11 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
   // Settings › Environment is found (#442).
   const mcp = new CodexMcp((cwd) => connect({ cwd, env: { ...process.env, ...opts.ownEnv?.(cwd) }, ...(opts.codexPath ? { bin: opts.codexPath } : {}) }));
   const mcpCwd = (_projects: readonly string[]): string => opts.cwd;
+  /** Where a conversation's requests must go when it may have come from another subscription: OpenAI for an added one, what your config says for your first. Undefined: wherever it went. */
+  const providerHere = async (rpc: CodexConnection['rpc']): Promise<string | undefined> => {
+    if (opts.signInEnv) return OPENAI_PROVIDER;
+    return opts.severalSignIns?.() ? ((await configOf(rpc)).model_provider ?? OPENAI_PROVIDER) : undefined;
+  };
 
   return {
     async run(input: AgentRunInput): Promise<string> {
@@ -190,8 +217,8 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
       const autoEdit = !askOnly && !input.dialogue?.readOnly && (place?.autoEdit ?? opts.autoEdit);
       const fixup = place?.fixup;
       const syncMain = askOnly ? place?.syncMain : undefined;
-      const policy = { cwd, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}) };
-      const remember = (id: string): void => (place ? place.onSession(id) : void (sessionId = id));
+      const policy = { cwd, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}) };
+      const remember = (id: string): void => (place ? place.onSession(id) : void (room.id = id));
       const shelf = new ViewShelf();
       // The model and effort, settled once Codex can list its models (see settle), and again when another model is picked mid-run.
       let model: string | undefined;
@@ -202,6 +229,13 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
       const listOf = (rpc: CodexConnection['rpc']): Promise<readonly Model[]> => (models ??= rpc.request<{ data: Model[] }>('model/list', {}, MODEL_TIMEOUT_MS).then((r) => r.data, () => []));
       const settle = async (rpc: CodexConnection['rpc'], want: string | undefined): Promise<void> => {
         model = await pickCodexModel(want, () => listOf(rpc), () => configuredModel(rpc));
+        // At your own gateway the models are its own, whatever OpenAI lists.
+        const account = opts.severalSignIns?.() && (await providerHere(rpc)) === OPENAI_PROVIDER ? await listOf(rpc) : [];
+        model = await modelOnAccount(model, account, () => configuredModel(rpc));
+        if (model && account.length) {
+          const channel = input.channel ?? input.compacts;
+          opts.onModels?.(toCodexModelChoices(account), { ...(channel ? { channel } : {}), ...(codexModel(want) ? { picked: want! } : {}), model, ids: account.flatMap((m) => [m.id, m.model]) });
+        }
         if (!input.effort) return;
         const list = await listOf(rpc);
         const its = list.find((m) => (model ? m.id === model || m.model === model : m.isDefault));
@@ -306,10 +340,15 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
             await settle(rpc, routing ? (codexTierModel(want, await listOf(rpc)) ?? want) : want);
           }
           const roles = routing ? await codexRoleConfig(routing, await listOf(rpc), path.join(belugaHome(), 'codex-roles')) : {};
-          const params = { cwd, ...(model ? { model } : {}), developerInstructions: runInstructions(input, opts.bridge.selfName(), CODEX_AGENT), config: { ...confined.config, ...PROJECT_DOCS, ...runFeatures(confined.row.yourTools), ...mcpConfig(mounted.servers), ...roles }, approvalPolicy: approval, ...(confined.sandbox ? { sandbox: confined.sandbox } : {}) };
+          // On another subscription, its commands see what they would on your first one.
+          const commands = link.moved ? commandEnv(link.moved.from, link.moved.to, { ...(await configOf(rpc)).shell_environment_policy, ...(confined.row.yourTools ? {} : { inherit: 'core' }) }) : {};
+          const provider = await providerHere(rpc);
+          const params = { cwd, ...(model ? { model } : {}), developerInstructions: runInstructions(input, opts.bridge.selfName(), CODEX_AGENT), config: { ...confined.config, ...PROJECT_DOCS, ...runFeatures(confined.row.yourTools), ...mcpConfig(mounted.servers), ...commands, ...roles }, approvalPolicy: approval, ...(confined.sandbox ? { sandbox: confined.sandbox } : {}) };
           let thread: ThreadStartResponse | undefined;
           if (resume) {
             thread = await rpc.request<ThreadStartResponse>('thread/resume', { threadId: resume, ...params }).catch(() => undefined);
+            // A conversation keeps the model provider it began with, and Codex won't change it: a copy of it goes on here instead.
+            if (thread && provider && thread.modelProvider && thread.modelProvider !== provider) thread = await rpc.request<ThreadStartResponse>('thread/fork', { threadId: resume, ...params, modelProvider: provider }).catch(() => undefined);
             if (!thread) input.onEvent('progress', 'Started a new Codex conversation (the last one couldn’t be opened)');
           }
           thread ??= await rpc.request<ThreadStartResponse>('thread/start', params);
@@ -325,7 +364,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
         // own conversation, so a fork starts a new one, and says so (BLG-461).
         const forked = Boolean(place?.forkSession && place.resume);
         if (forked) input.onEvent('progress', fallbackFor('codex', 'fork')!);
-        let threadId = await open(Boolean(input.plan), place ? (forked ? undefined : place.resume) : sessionId);
+        let threadId = await open(Boolean(input.plan), place ? (forked ? undefined : place.resume) : room.id);
         remember(threadId);
         if (input.signal.aborted) throw new Error('aborted');
         const rpc = () => conn!.rpc;
@@ -486,7 +525,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
             sink.onEvent('text', note);
             return r.text ? `${shelf.finish(r.text)}\n\n${note}` : note;
           }
-          if (r.turn.status === 'failed') throw codexFailure({ result: `${r.turn.error?.message ?? 'Codex stopped'}${r.turn.error?.codexErrorInfo === 'unauthorized' ? SIGN_IN : ''}`, ...(r.turn.error?.additionalDetails ? { error: r.turn.error.additionalDetails } : {}), ...(typeof r.turn.error?.codexErrorInfo === 'string' ? { errorInfo: r.turn.error.codexErrorInfo } : {}), stderr: conn?.stderr() ?? [] });
+          if (r.turn.status === 'failed') throw codexFailure({ result: `${r.turn.error?.message ?? 'Codex stopped'}${r.turn.error?.codexErrorInfo === 'unauthorized' ? (opts.signInEnv ? ` ${SUBSCRIPTION_SIGN_IN}, then resend.` : SIGN_IN) : ''}`, ...(r.turn.error?.additionalDetails ? { error: r.turn.error.additionalDetails } : {}), ...(typeof r.turn.error?.codexErrorInfo === 'string' ? { errorInfo: r.turn.error.codexErrorInfo } : {}), stderr: conn?.stderr() ?? [] });
           if (r.turn.status === 'interrupted') throw new Error('aborted');
           return shelf.finish(r.text);
         };
@@ -610,7 +649,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
     },
 
     // Side calls (naming, drafting, chat answers…) through Codex's one-shot call.
-    ...sideCalls((req) => codexComplete(req, { connect, ...(opts.codexPath ? { bin: opts.codexPath } : {}) }), opts.cwd, opts.model),
+    ...sideCalls((req) => codexComplete({ ...req, ...(opts.severalSignIns ? { severalSignIns: opts.severalSignIns } : {}) }, { connect, ...(opts.codexPath ? { bin: opts.codexPath } : {}) }), opts.cwd, opts.model),
 
     // Codex's plan windows without a run (the usage tab): reported for Codex, so nothing is filed as Claude's.
     async refreshUsage() {

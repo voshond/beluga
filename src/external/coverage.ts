@@ -41,6 +41,7 @@ const COMPUTERS = 'It manages your other computers, or moves work between them: 
 const HONCHO = 'Where the person\'s conversations are sent is their choice, and its setup holds an API key.';
 const USAGE_GATEWAY = 'The usage source holds the person\'s ai-gateway key.';
 const TEAM_ENV = 'Sending a project\'s secrets to a teammate, or taking theirs, is a person\'s answer (BLG-1071).';
+const SUBSCRIPTIONS = 'Which of your accounts pays for a run, and what they are called, is yours alone.';
 const NO_TOOL = 'No tool reaches it yet: a tool for it comes with its own decision.';
 
 export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
@@ -329,6 +330,14 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'chrome.access': { refused: 'What may use your Chrome is your own choice, made in Beluga itself.' },
   'chrome.revoke': { refused: 'What may use your Chrome is your own choice, made in Beluga itself.' },
   'chrome.clearLog': { refused: 'What may use your Chrome is your own choice, made in Beluga itself.' },
+  'subscriptions.add': { refused: SUBSCRIPTIONS },
+  'subscriptions.rename': { refused: SUBSCRIPTIONS },
+  'subscriptions.signIn': { refused: SUBSCRIPTIONS },
+  'subscriptions.setDefault': { refused: SUBSCRIPTIONS },
+  'subscriptions.setProject': { refused: SUBSCRIPTIONS },
+  'subscriptions.remove': { refused: SUBSCRIPTIONS },
+  'subscriptions.pick': { refused: SUBSCRIPTIONS },
+  'subscriptions.check': { refused: SUBSCRIPTIONS },
   'claudeCode.steps': 'gated',
   'claudeCode.step': 'gated',
   'claudeCode.findAgent': 'gated',
@@ -517,6 +526,8 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'plans.setStyle': 'covered',
   'plans.verify': 'gated',
   'plans.fixReview': 'covered',
+  'plans.close': { refused: NO_TOOL },
+  'plans.ofHome': { refused: NO_TOOL },
   'dialogues.start': 'covered',
   'dialogues.confirm': 'covered',
   'dialogues.continue': 'covered',
@@ -622,6 +633,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'workspaces.rename': 'covered',
   'workspaces.regenerateTitle': 'covered',
   'workspaces.deletePlan': 'covered',
+  'workspaces.deleteLoss': { refused: 'It is for a dialog that names the work to a person. chat_remove refuses when a thread would lose work.' },
   'workspaces.leavePreview': { refused: NO_TOOL },
   'workbench.pushPr': 'covered',
   'workbench.rerunChecks': 'covered',
@@ -651,6 +663,8 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'calls.decline': 'gated',
   'calls.set': 'gated',
   'calls.signal': 'gated',
+  'calls.ice': { refused: 'It hands out TURN relay logins: only the call\'s own window asks for them.' },
+  'calls.bridge': { refused: 'It opens a local port for a call line: only the call\'s own window asks for one.' },
   'calls.notes': 'gated',
   'calls.forgetNotes': 'gated',
   'web.link': { refused: WEB_SESSION },

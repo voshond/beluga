@@ -349,7 +349,7 @@ function Properties({ item, save }: { item: Sentinel; save: (patch: SentinelPatc
   const a = useSentinelActions();
   const all = useApp((st) => st.projects);
   const sentinelModel = useApp((st) => st.prefs.sentinelModel);
-  const agents = useAgentEntries(sentinelModel);
+  const agents = useAgentEntries({ project: item.projectId }, sentinelModel);
   const projects = all.filter((p) => p.root && !p.error);
   const agent = sharedAgent(item.steps);
   const claudeSteps = item.steps.some((x) => x.kind === 'claude');

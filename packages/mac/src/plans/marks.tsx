@@ -1,5 +1,5 @@
 import type { Actor } from '@beluga/core/board/model.js';
-import { type Plan, type PlanMilestone, type PlanPr, draftRepoPlan, milestoneRepos } from '@beluga/core/plans/model.js';
+import { type Plan, type PlanMilestone, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planPrFor, planRepos } from '@beluga/core/plans/model.js';
 import type { TaskState } from '@beluga/core/plans/progress.js';
 import { useRef } from 'react';
 import { Icon } from '../components/Icon.js';
@@ -12,6 +12,7 @@ import { breath, turn, useLive } from '../lib/live-motion.js';
 import { type Need, type Signal, signalOf } from '../layout/attention-model.js';
 import { SignalMark } from '../layout/signal-marks.js';
 import { type Headline, type Tone, type Who, TASK_STATE, milestoneRepoNames, prWords } from './plans-model.js';
+import { useProjectName } from './use-plans.js';
 import { translated } from '../i18n/index.js';
 import p from './plans.module.css';
 
@@ -233,11 +234,23 @@ export function TaskChatMark({ worktree }: { worktree?: string }) {
   );
 }
 
-/** The plan's pull request, one click from GitHub, with what stands in its way (the page's header, and above its conversation). */
-export function PlanPrChip({ pr }: { pr: PlanPr }) {
+/** A plan's pull requests, one per repo that has one (a plan across repos names each repo). */
+export function PlanPrChips({ plan }: { plan: Plan }) {
+  const name = useProjectName();
+  const several = isMultiRepo(plan);
+  return planRepos(plan).map((project) => {
+    const pr = planPrFor(plan, project);
+    if (!pr) return null;
+    const where = several ? name(project) : undefined;
+    return <PlanPrChip key={project} pr={pr} {...(where ? { where } : {})} />;
+  });
+}
+
+/** A pull request, one click from GitHub, with what stands in its way (the page's header, and above its conversation). `where`: its repo, when the plan is in several. */
+export function PlanPrChip({ pr, where }: { pr: PlanPr; where?: string }) {
   return (
-    <Button size="small" variant="quiet" icon="pr" title={`#${pr.number} ${pr.title}: ${prWords(pr)}. Open on GitHub`} onClick={() => void openExternal(pr.url)} className={p.prChip} data-state={pr.state === 'OPEN' ? (pr.conflicts || pr.checks === 'failing' ? 'problem' : 'open') : pr.state.toLowerCase()}>
-      #{pr.number} · {pr.state === 'OPEN' ? prWords(pr) : pr.state === 'MERGED' ? 'Merged' : 'Closed'}
+    <Button size="small" variant="quiet" icon="pr" title={`#${pr.number} ${pr.title}${where ? ` in ${where}` : ''}: ${prWords(pr)}. Open on GitHub`} onClick={() => void openExternal(pr.url)} className={p.prChip} data-state={pr.state === 'OPEN' ? (pr.conflicts || pr.checks === 'failing' ? 'problem' : 'open') : pr.state.toLowerCase()}>
+      {where ? `${where} ` : ''}#{pr.number} · {pr.state === 'OPEN' ? prWords(pr) : pr.state === 'MERGED' ? 'Merged' : 'Closed'}
     </Button>
   );
 }

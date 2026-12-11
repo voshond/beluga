@@ -4,6 +4,7 @@ import type { RuntimeChoice, RuntimeModel } from './agent-runtimes.js';
 import { modelName } from './agent-label.js';
 import { latestModels } from './model-families.js';
 import type { Effort } from './settings-schema.js';
+import { type RunsFor, type SubscribedState, modelRunIn, subscribedModels } from './subscriptions.js';
 
 /**
  * The agent picker (BLG-446), as the Mac's composer and the phone show it: runtimes as groups
@@ -13,12 +14,12 @@ import type { Effort } from './settings-schema.js';
  */
 
 /** The parts of the app's state the picker reads. */
-export interface PickerState {
+export interface PickerState extends SubscribedState {
   readonly runtimes: readonly RuntimeChoice[];
   /** Claude Code's own models (the 'claude' runtime's). */
   readonly models: readonly RuntimeModel[];
-  readonly prefs: { readonly model?: string; readonly initiativeModel?: string; readonly projectAgents?: Readonly<Record<string, AgentRef>> };
-  readonly projects: ReadonlyArray<{ readonly name?: string; readonly workspaces: ReadonlyArray<{ readonly id: string; readonly agent?: AgentRef; readonly model?: string }> }>;
+  readonly prefs: SubscribedState['prefs'] & { readonly model?: string; readonly initiativeModel?: string; readonly projectAgents?: Readonly<Record<string, AgentRef>> };
+  readonly projects: ReadonlyArray<{ readonly name?: string; readonly workspaces: ReadonlyArray<{ readonly id: string; readonly agent?: AgentRef; readonly model?: string; readonly subscription?: string; readonly projectId?: string }> }>;
   /** Your Mac's chats, each with its own agent when it picked one. */
   readonly assistant?: { readonly chats: ReadonlyArray<{ readonly channel: string; readonly agent?: AgentRef }> };
   /** The initiatives' chats, each with its own model when it picked one. */
@@ -45,7 +46,7 @@ export interface AgentPicker {
   /** The conversation it picks for (undefined: new conversations). */
   readonly conversation?: string;
   readonly runtime: string;
-  /** The picked model's value ('' = the runtime's default). */
+  /** The picked model's value ('' = the runtime's default, also when the subscription it runs on hasn't the picked one). */
   readonly model: string;
   /** The chip: "Opus", or "Codex · GPT-5" for a runtime other than your default. */
   readonly label: string;
@@ -107,25 +108,27 @@ export function runtimeOf(state: PickerState, channel: string, defaultRuntime = 
   return (workspaceOf(state, channel, defaultRuntime)?.agent ?? followedIn(state, channel))?.runtime ?? defaultRuntime;
 }
 
-function modelsOf(state: PickerState, r: RuntimeChoice, keep: readonly string[] = []): readonly RuntimeModel[] {
+/** A runtime's models: the ones of the subscription it runs on there, when you have several. */
+function modelsOf(state: PickerState, r: RuntimeChoice, at: RunsFor, keep: readonly string[] = []): readonly RuntimeModel[] {
   if (!r.available) return [];
-  return latestModels(r.id === DEFAULT_RUNTIME ? state.models : (r.models ?? [{ value: '', label: 'Default', description: `${r.label}'s choice` }]), keep);
+  const own = subscribedModels(state, at, r.id);
+  return latestModels(own ?? (r.id === DEFAULT_RUNTIME ? state.models : (r.models ?? [{ value: '', label: 'Default', description: `${r.label}'s choice` }])), keep);
 }
 
-/** `draft`: a new worktree's own pick, before it exists (the New Worktree box). */
 const withAuto = (models: readonly RuntimeModel[], auto: AutoChoice): readonly RuntimeModel[] => {
   const row = { value: '', label: 'Auto', description: auto.description };
   return models.some((m) => m.value === '') ? models.map((m) => (m.value === '' ? { ...m, ...row } : m)) : [row, ...models];
 };
 
-export function agentPicker(state: PickerState, channel: string, defaultRuntime = DEFAULT_RUNTIME, draft?: AgentRef, auto?: AutoChoice): AgentPicker {
+/** `draft`: a new worktree's own pick, before it exists (the New Worktree box); `project`: where it'll be. */
+export function agentPicker(state: PickerState, channel: string, defaultRuntime = DEFAULT_RUNTIME, draft?: AgentRef, project?: string, auto?: AutoChoice): AgentPicker {
   const conversation = channel === 'room' || channel === 'draft' ? undefined : channel;
   const ws = conversation ? workspaceOf(state, conversation, defaultRuntime) : undefined;
   const followed = conversation ? followedIn(state, conversation) : undefined;
   const pinned = ws?.agent ?? (conversation ? followed : draft);
   const runtime = pinned?.runtime ?? defaultRuntime;
   const own = ws ? (ws.model ?? (ws.agent ? undefined : followed?.model)) : draft?.model;
-  const model = own ?? (runtime === defaultRuntime ? state.prefs.model : undefined) ?? '';
+  const model = modelRunIn(state, { channel, project }, runtime, own ?? (runtime === defaultRuntime ? state.prefs.model : undefined) ?? '');
   const order = [...state.runtimes].sort((a, b) => Number(b.id === defaultRuntime) - Number(a.id === defaultRuntime));
   const groups = order.map((r): PickerGroup => ({
     runtime: r.id,
@@ -134,7 +137,7 @@ export function agentPicker(state: PickerState, channel: string, defaultRuntime 
     ...(r.why ? { why: r.why } : {}),
     isDefault: r.id === defaultRuntime,
     current: r.id === runtime,
-    models: (auto?.runtime === r.id ? withAuto(modelsOf(state, r, [model]), auto) : modelsOf(state, r, r.id === runtime ? [model] : [])).map((m) => ({ ...m, on: r.id === runtime && m.value === (auto?.active && auto.runtime === r.id ? '' : model) })),
+    models: (auto?.runtime === r.id ? withAuto(modelsOf(state, r, { channel, project }, [model]), auto) : modelsOf(state, r, { channel, project }, r.id === runtime ? [model] : [])).map((m) => ({ ...m, on: r.id === runtime && m.value === (auto?.active && auto.runtime === r.id ? '' : model) })),
   }));
   const group = groups.find((g) => g.current);
   const picked = group?.models.find((m) => m.on);

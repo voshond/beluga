@@ -8,10 +8,11 @@ import { openMilestone } from './apply.js';
 import { openMilestoneEpic } from './epics.js';
 import { type MilestoneAlong, type Plan, type PlanMerge, type PlanMilestone, type PlanPr, allTasks, isMultiRepo, milestoneRepos, openMilestones, planAutonomy, planBranchFor, planBranchName, planPrFor, planRepos, prRef, shipOrder, shippedIn, startsByItself } from './model.js';
 import type { PlanGit } from './plan-git.js';
-import type { Plans } from './plans.js';
+import { CLOSED, type Plans } from './plans.js';
 import { FINISHED, type MilestoneView, type PlanView, type TaskState, type TaskView, agentTasks, agentsAtWork, liveFrom, planView, startable, tidyOffer, waitingOnYou } from './progress.js';
 import { checkFailedPrompt, checkNudgePrompt, checkPrompt, criteriaNeedCheck, fixupPrompt, mainFixupPrompt, mergeFixupPrompt, milestoneNextPrompt, milestonePrompt, milestoneWhere, recapPrompt, type RepoCheck, repoChecks, stuckPrompt } from './prompt.js';
-import { TaskWatchdog } from './watchdog.js';
+import { hhmm } from '../../shared/clock.js';
+import { TaskWatchdog, limitHolds, limitResumesFor, stoppedByLimit, type RunInfo } from './watchdog.js';
 import { PLAN_PR_FAST_MS, PLAN_PR_FOCUS_FRESH_MS, type RepoPrState, planPrCadence, repoPrState } from './pr-cadence.js';
 import { pace } from '../power-saver.js';
 import { lastStepRan } from '../../shared/plan-done.js';
@@ -168,7 +169,9 @@ export function stallOf(view: PlanView, m: MilestoneView): StallKind | undefined
   if (m.state === 'merging') return 'merging';
   if (m.state === 'failed') return m.autonomy === 'autopilot' ? 'failed' : undefined;
   if (m.tasks.some((t) => t.state === 'asking')) return undefined;
-  if (m.tasks.some((t) => t.state === 'stalled')) return 'stalled';
+  if (m.tasks.some((t) => t.state === 'stalled' && !t.watch?.answered)) return 'stalled';
+  // Stopped on your answer to its question: it waits on you, like a question still open (watchdog.ts).
+  if (m.tasks.some((t) => t.state === 'stalled')) return undefined;
   if (m.state === 'checking' || (m.state === 'gate' && m.milestone.criteria.length && !m.run.check)) return 'checking';
   if (m.state !== 'running' || !startsByItself(view.plan, m.autonomy)) return undefined;
   const todo = agentTasks(m).filter((t) => !FINISHED.has(t.state));
@@ -238,6 +241,8 @@ export function plansByChannel(plans: readonly Plan[], board: BoardState): Map<s
 
 export class PlanPilot {
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Runs stopped on your usage limit that the plan already said it waits for (by request id). */
+  private readonly limitTold = new Set<string>();
   /** Board tasks being started now (a worktree takes a few seconds to make). */
   private readonly starting = new Set<string>();
   /** Board tasks that failed to start: not tried again by themselves (you can start them). */
@@ -406,6 +411,8 @@ export class PlanPilot {
         // Its branch, catching up, merges: paused or done, they go on (nothing new starts).
         if (plan.body && plan.status !== 'draft') this.tend(plan);
         // Started tasks that stopped without finishing: woken once, then they wait for you.
+        // A closed plan is only tended (its merges finish): nothing is woken, started or checked.
+        if (plan.closedAt) continue;
         if (plan.body && plan.status === 'active') this.watch(this.deps.plans.need(plan.id));
         if (plan.status === 'active' && !plan.paused && !plan.draft) this.step(this.deps.plans.need(plan.id));
       } catch (err) {
@@ -423,6 +430,7 @@ export class PlanPilot {
    */
   async startNow(planId: string, taskId: string, by: Actor, agent?: AgentRef): Promise<string> {
     const plan = this.deps.plans.need(planId);
+    if (plan.closedAt) throw new Error('The plan is closed: nothing of it starts any more');
     if (plan.movedTo) throw new Error(`This plan moved to ${plan.movedTo.name}: it runs there now`);
     if (plan.status !== 'active' || !plan.body) throw new Error('The plan isn’t approved yet');
     if (plan.draft) throw new Error('Changes to the plan are waiting for approval: approve or discard them first');
@@ -456,6 +464,7 @@ export class PlanPilot {
    */
   async startForAgent(planId: string, taskId: string, by: Actor): Promise<string> {
     const plan = this.deps.plans.need(planId);
+    if (plan.closedAt) throw new Error(`${CLOSED}. ${NO_AGAIN}`);
     if (plan.movedTo) throw new Error(`This plan moved to ${plan.movedTo.name}: it runs there now. ${NO_AGAIN}`);
     if (plan.status !== 'active' || !plan.body) throw new Error(`The plan isn’t approved yet: nothing starts until the user approves it, and then Beluga starts ready tasks by itself. ${NO_AGAIN}`);
     if (plan.draft) throw new Error(`Changes to the plan wait for the user’s approval: nothing starts until they approve or discard them, and then Beluga starts ready tasks by itself. ${NO_AGAIN}`);
@@ -512,7 +521,8 @@ export class PlanPilot {
    * they're in); then those that waited on it open (their tasks come out of the Backlog), or the plan is done.
    */
   pass(planId: string, milestoneId: string, by: Actor): Plan {
-    const plan = this.deps.plans.need(planId);
+    // A closed plan passes nothing new: only a merge already under way finishes (see merge()).
+    const plan = this.deps.plans.open(planId);
     if (!plan.body?.milestones.some((m) => m.id === milestoneId)) throw new Error('That milestone isn’t in the approved plan');
     if (plan.runs[milestoneId]?.passedAt) return plan;
     if (plan.merging?.[milestoneId]) return plan;
@@ -548,15 +558,20 @@ export class PlanPilot {
   }
 
   /** It passed (its work is in the plan's branch, or there's none): what waited on it opens. */
-  private passed(planId: string, milestoneId: string, by: Actor): Plan {
+  private passed(planId: string, milestoneId: string, by: Actor, merged = false): Plan {
     const before = this.deps.plans.need(planId);
     const passed = before.body?.milestones.find((m) => m.id === milestoneId);
     if (!passed) throw new Error('That milestone isn’t in the approved plan');
     const wasOpen = new Set(openMilestones(before));
-    const after = this.deps.plans.pass(planId, milestoneId, by);
+    const after = this.deps.plans.pass(planId, milestoneId, by, { merged });
     // Its checker is done: archived (what it said is kept, and the plan still knows it).
     const checker = after.runs[milestoneId]?.checker;
     if (checker) this.deps.retireChat?.(checker);
+    // A closed plan starts nothing new: no milestone opens, and its chat (maybe a new plan's now) hears nothing.
+    if (after.closedAt) {
+      this.schedule();
+      return after;
+    }
     const next = openMilestones(after)
       .filter((id) => !wasOpen.has(id))
       .map((id) => after.body!.milestones.find((m) => m.id === id)!);
@@ -690,7 +705,8 @@ export class PlanPilot {
       channels.add(plan.home);
       for (const x of view.open) if (x.agent) channels.add(`${WS_PREFIX}${x.agent.worktree}`);
     }
-    for (const c of channels) if (live.busy(c) || live.asking(c) || this.deps.alive?.(c)) return true;
+    // Waiting on your usage limit to reset is waiting, not stuck: it goes on by itself then.
+    for (const c of channels) if (live.busy(c) || live.asking(c) || this.deps.alive?.(c) || this.limitHeld(c, live.run?.(c))) return true;
     // Its Claude asked you something (plan_ask): it waits on you, not stalled.
     if (m?.tasks.some((t) => plan.asks?.[t.task.id])) return true;
     const key = (id: string): string => `${plan.id}:${id}`;
@@ -878,8 +894,22 @@ export class PlanPilot {
       if (live.busy(channel) || this.deps.alive?.(channel) || m.tasks.some((t) => t.worktree === agent.worktree && (t.state === 'running' || t.state === 'asking' || t.state === 'idle' || t.state === 'stalled'))) continue;
       const ready = todo.filter((t) => t.state === 'ready');
       if (!ready.length) continue;
+      // Stopped on your usage limit: sent on once it resets, not before (it would be refused, and look like not answering).
+      const run = live.run?.(channel);
+      if (this.limitHeld(channel, run)) {
+        if (run && !this.limitTold.has(run.requestId)) {
+          this.limitTold.add(run.requestId);
+          const until = limitHolds(run, this.deps.now?.() ?? Date.now(), (u) => limitResumesFor(this.deps.store.getState().prefs, channel, u))!;
+          const resumes = limitResumesFor(this.deps.store.getState().prefs, channel, until);
+          this.deps.plans.note(plan.id, 'note', `the agent doing “${m.milestone.title}” stopped on your usage limit: ${resumes ? `it’s sent on to ${ready[0]!.issue!.key} once it resets, at ${hhmm(until)}` : 'continuing on its own is off, so it waits for you'}`, { kind: 'beluga' });
+        }
+        continue;
+      }
       const sig = ready.map((t) => t.issue!.id).join(',');
-      const sent = this.sentOn.get(key);
+      // Back from the limit: what it was sent before never reached it, so it's sent afresh (once: then it's like any send).
+      const before = this.sentOn.get(key);
+      const back = stoppedByLimit(run) && before?.after !== run?.requestId;
+      const sent = back ? undefined : before;
       // Its run since it was last sent hasn't come and gone yet.
       if (sent && this.lastRun(channel) === sent.after) continue;
       if (sent?.sig === sig && sent.count >= 1) {
@@ -893,8 +923,14 @@ export class PlanPilot {
       this.handed.delete(key);
       this.deps.askClaude(milestoneNextPrompt(view, m, ready, fresher ? 'new' : 'continue'), channel, false);
       this.sentOn.set(key, { sig, ...this.after(channel), count: sent?.sig === sig ? sent.count + 1 : 1 });
-      this.deps.plans.note(plan.id, 'note', `sent the agent doing “${m.milestone.title}” on to ${ready[0]!.issue!.key} “${ready[0]!.task.title}”`, { kind: 'beluga' });
+      this.deps.plans.note(plan.id, 'note', `${back ? 'Usage is back: s' : 's'}ent the agent doing “${m.milestone.title}” on to ${ready[0]!.issue!.key} “${ready[0]!.task.title}”`, { kind: 'beluga' });
     }
+  }
+
+  /** A conversation stopped on your usage limit that hasn't come back yet (see watchdog.ts limitHolds). */
+  private limitHeld(channel: string, run: RunInfo | undefined = liveFrom(this.deps.store.getState()).run?.(channel)): boolean {
+    const prefs = this.deps.store.getState().prefs;
+    return limitHolds(run, this.deps.now?.() ?? Date.now(), (until) => limitResumesFor(prefs, channel, until)) !== undefined;
   }
 
   /** Its conversation's last run now (what a reply has to come after). */
@@ -1052,7 +1088,7 @@ export class PlanPilot {
     const plan = this.deps.plans.need(planId);
     const run = plan.runs[milestone.id];
     // Passed (or asked) while its conversation was being made.
-    if (run?.passedAt || run?.checkAsked !== undefined || plan.merging?.[milestone.id] || plan.status !== 'active') return;
+    if (run?.passedAt || run?.checkAsked !== undefined || plan.merging?.[milestone.id] || plan.status !== 'active' || plan.closedAt) return;
     const view = this.view(plan);
     const m = view.milestones.find((x) => x.milestone.id === milestone.id);
     if (!m) return;
@@ -1360,7 +1396,8 @@ export class PlanPilot {
    * one merged in after): that work isn't in main, so the plan goes to main again (a new PR, or here).
    */
   private shipAgain(plan: Plan): void {
-    if (!plan.shipped) return;
+    // A closed plan goes to main no more: what a late merge left in its branch stays there.
+    if (!plan.shipped || plan.closedAt) return;
     if (!this.deps.store.getState().board.issues.some((i) => i.plan?.id === plan.id && i.status === 'in_plan')) return;
     this.deps.plans.shipAgain(plan.id);
   }
@@ -1389,6 +1426,8 @@ export class PlanPilot {
    */
   async bringInMain(planId: string, repo?: string): Promise<Plan> {
     const was = this.deps.plans.need(planId);
+    // A closed plan only finishes what's under way.
+    if (!was.mainMerge) this.deps.plans.open(planId);
     const busy = was.mainMerge ? (was.mainMerge.projectId ?? was.projectId) : undefined;
     const at = repo ?? busy ?? shipOrder(was).find((r) => planPrFor(was, r)?.conflicts) ?? was.projectId;
     if (busy && busy !== at) throw new Error(`Main is being merged into ${this.branchIn(was, busy)} first`);
@@ -1427,6 +1466,11 @@ export class PlanPilot {
       this.stuckTried.delete(key);
       this.deps.plans.setMainMerge(planId, undefined);
       this.deps.plans.note(planId, 'passed', `merged ${main} into ${label}`, beluga);
+      // Only where its pull request is open: in a repo that is only here, or before it's opened, nothing is up to bring along.
+      if (planPrFor(plan, at)?.state !== 'OPEN') {
+        void this.publish(planId);
+        return this.deps.plans.need(planId);
+      }
       await git.push(at, branch).catch((err: unknown) => {
         throw new Error(`Merged ${main} into ${label}, but couldn’t push it: ${firstLine(err)}`);
       });
@@ -1481,7 +1525,7 @@ export class PlanPilot {
    * deleted if merged; those already in main go to Done. No: nothing changes, and it isn't asked again.
    */
   tidyUp(planId: string, yes: boolean, by: Actor): Plan {
-    const plan = this.deps.plans.need(planId);
+    const plan = this.deps.plans.open(planId);
     if (!plan.branch) throw new Error('The plan has no branch yet');
     if (yes) {
       const offer = new Set(tidyOffer(this.view(plan)).map((t) => t.milestoneId));
@@ -1547,7 +1591,8 @@ export class PlanPilot {
     }
     // Only tasks In Review (finished) are merged and retired.
     // Each task merges into its own repo's plan branch; one in a repo without one stays as it is.
-    let tasks = m.tasks.filter((t) => t.issue?.branch && t.issue.worktrees.length && t.state === 'review' && planBranchFor(plan, t.issue.projectId));
+    // One finished on the computer the plan moved from has its branch here and no worktree.
+    let tasks = m.tasks.filter((t) => t.issue?.branch && (t.issue.worktrees.length || plan.movedFrom) && t.state === 'review' && planBranchFor(plan, t.issue.projectId));
     if (merge.catchUp) {
       const left: TaskView[] = [];
       for (const t of tasks) {
@@ -1556,6 +1601,17 @@ export class PlanPilot {
       }
       tasks = left;
     }
+    // A task branch deleted outside Beluga (its work merged by hand, or dropped): nothing of it to merge,
+    // so it never stops the milestone (git would say "not something we can merge" every time).
+    const goneBranches = new Set<string>();
+    if (git.gone && tasks.length) {
+      for (const repo of new Set(tasks.map((t) => t.issue!.projectId))) {
+        const names = [...new Set(tasks.filter((t) => t.issue!.projectId === repo).map((t) => t.issue!.branch!))];
+        for (const b of await git.gone(repo, names).catch(() => [])) goneBranches.add(`${repo}\0${b}`);
+      }
+    }
+    const gone = tasks.filter((t) => goneBranches.has(`${t.issue!.projectId}\0${t.issue!.branch!}`));
+    if (gone.length) tasks = tasks.filter((t) => !gone.includes(t));
     // A milestone across repos: its agent's worktrees in the other repos merge into theirs too.
     const along = tasks.length ? (plan.runs[milestoneId]?.agent?.along ?? []).filter((a) => a.branch && planBranchFor(plan, a.projectId)) : [];
     const repos = [...new Set([...tasks.map((t) => t.issue!.projectId), ...along.map((a) => a.projectId)])];
@@ -1606,14 +1662,41 @@ export class PlanPilot {
     this.fixAsked.delete(key);
     this.stuckTried.delete(key);
     for (const t of tasks) this.deps.work.board.planMoved(t.issue!.id, 'in_plan', `merged into ${branch}: “${m.milestone.title}” passed`);
+    for (const t of gone) this.deps.work.board.planMoved(t.issue!.id, 'in_plan', `its branch ${t.issue!.branch} was gone when “${m.milestone.title}” passed: nothing of it to merge into ${branch}`);
+    if (gone.length) {
+      const names = [...new Set(gone.map((t) => t.issue!.branch!))];
+      this.deps.plans.note(planId, 'problem', `passed “${m.milestone.title}” without merging ${gone.map((t) => t.issue!.key).join(', ')}: ${names.join(', ')} ${names.length > 1 ? 'were' : 'was'} deleted outside Beluga. If ${names.length > 1 ? 'their' : 'its'} work isn’t in ${branch} yet, merge it there by hand.`, beluga);
+    }
     this.deps.plans.setMerging(planId, milestoneId, undefined);
     for (const repo of repos) {
       const what = [...tasks.filter((t) => t.issue!.projectId === repo).map((t) => t.issue!.key), ...along.filter((a) => a.projectId === repo).map((a) => a.branch!)];
       this.deps.plans.note(planId, 'passed', `merged ${what.join(', ')} into ${this.branchIn(plan, repo)}`, beluga);
     }
-    if (!merge.catchUp) this.passed(planId, milestoneId, merge.by);
+    if (!merge.catchUp) this.passed(planId, milestoneId, merge.by, true);
     // Cleared away in the background: the next merge (another milestone passed) doesn't wait for archiving.
     void this.retireAll(plan, tasks, along);
+    void this.publish(planId);
+  }
+
+  /**
+   * The plan's branch pushed to origin where it isn't GitHub (cnb.cool, GitLab, Gitee…), after each
+   * milestone merges into it: it's there to see and to open a merge request from. GitHub's goes up with its PR.
+   */
+  private async publish(planId: string): Promise<void> {
+    const git = this.deps.git;
+    const plan = this.deps.plans.get(planId);
+    if (!git?.publish || !plan) return;
+    for (const repo of planRepos(plan)) {
+      const branch = planBranchFor(plan, repo);
+      if (!branch) continue;
+      const where = isMultiRepo(plan) ? ` in ${this.repoName(repo)}` : '';
+      try {
+        const out = await git.publish(repo, branch);
+        if (out) this.deps.plans.setPublished(planId, repo, out.url, where);
+      } catch (err) {
+        this.deps.plans.note(planId, 'problem', `couldn’t push ${branch} to origin${where}: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`, { kind: 'beluga' });
+      }
+    }
   }
 
   /** A repo's plan branch, said with the repo's name when the plan has several. */
@@ -1741,6 +1824,7 @@ export class PlanPilot {
 
   /** Open the plan's pull request (its branch → main); across repos, one per repo, each linking the others. */
   async openPr(planId: string): Promise<Plan> {
+    this.deps.plans.open(planId);
     if (isMultiRepo(this.deps.plans.need(planId))) return this.openPrs(planId);
     const { git, plan, branch } = this.shippable(planId);
     const view = this.view(plan);
@@ -1815,7 +1899,8 @@ export class PlanPilot {
    * or (no repo) Merge All, upstream repos first, stopping at the first that fails.
    */
   async mergePr(planId: string, opts: { readonly auto?: boolean } = {}, repo?: string): Promise<Plan> {
-    const plan = this.deps.plans.need(planId);
+    // Asked once, for every repo: closed while they merge, the rest still do (never half of them in main).
+    const plan = this.deps.plans.open(planId);
     if (!isMultiRepo(plan)) return this.mergeOne(planId, plan.projectId, opts);
     return repo ? this.mergeOne(planId, repo, opts) : this.mergeAll(planId, opts);
   }
@@ -1930,7 +2015,7 @@ export class PlanPilot {
 
   /** Merge the plan's branch into main here; across repos, one repo's, or (no repo) each in order. */
   async mergeLocal(planId: string, repo?: string): Promise<Plan> {
-    const plan = this.deps.plans.need(planId);
+    const plan = this.deps.plans.open(planId);
     if (!isMultiRepo(plan) || repo) return this.mergeLocalOne(planId, repo ?? plan.projectId);
     const { plan: shippable } = this.shippablePlan(planId);
     for (const r of shipOrder(shippable).filter((x) => !shippedIn(shippable, x))) {
@@ -1950,7 +2035,7 @@ export class PlanPilot {
    * once: again only after something else happened on the plan.
    */
   finish(planId: string): Plan {
-    const plan = this.deps.plans.need(planId);
+    const plan = this.deps.plans.open(planId);
     if (!plan.branch) throw new Error('This plan has no branch of its own');
     const step = this.deps.store.getState().projects.find((p) => p.id === plan.projectId)?.scripts?.planDone;
     if (lastStepRan(plan.activity)) throw new Error('The project’s last step ran already, and nothing changed since');
@@ -1979,6 +2064,16 @@ export class PlanPilot {
       throw new Error(`Merging ${branch} into main conflicts in ${res.files.slice(0, 3).join(', ')}: nothing was changed`);
     }
     this.ship(plan, 'local', undefined, repo);
+    // An origin that isn't GitHub (cnb.cool, GitLab…): main goes up too, so the plan reaches it, not only this Mac.
+    if (git.pushMain) {
+      const where = isMultiRepo(plan) ? ` in ${this.repoName(repo)}` : '';
+      try {
+        const main = await git.pushMain(repo);
+        if (main) this.deps.plans.note(planId, 'note', `pushed ${main} to origin${where}`, { kind: 'beluga' });
+      } catch (err) {
+        this.deps.plans.note(planId, 'problem', `merged into main here${where}, but couldn’t push it to origin: ${firstLine(err)}`, { kind: 'beluga' });
+      }
+    }
     return this.deps.plans.need(planId);
   }
 
@@ -2014,7 +2109,7 @@ export class PlanPilot {
 
   /** You resume a task whose Claude stopped (it waits for you): woken now, with what it missed. */
   resume(planId: string, taskId: string, by: 'you' | 'beluga' = 'you'): string {
-    const plan = this.deps.plans.need(planId);
+    const plan = this.deps.plans.open(planId);
     const t = this.view(plan)
       .milestones.flatMap((m) => m.tasks)
       .find((x) => x.task.id === taskId || answersTo(x.issue, taskId));

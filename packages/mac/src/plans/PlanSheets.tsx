@@ -119,7 +119,7 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
         <AutonomyCards value={autonomy} onChange={setAutonomy} />
         {autonomy === 'autopilot' ? <FullAutoBox checked={full} onChange={setFull} /> : null}
         <div className={p.newPlanLabel}>Agents</div>
-        <AgentRoles value={roles} onChange={setRoles} />
+        <AgentRoles project={repos.length === 1 ? project : undefined} value={roles} onChange={setRoles} />
         <div className={p.newPlanRow}>
           <span className={p.newPlanLabel}>When to run tests</span>
           <Popup label="When to run tests" value={testsAt} options={TESTS_AT.map((t) => ({ value: t, label: TESTS_AT_INFO[t].label }))} onChange={setTestsAt} />
