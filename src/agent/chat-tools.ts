@@ -13,7 +13,7 @@ import { MAX_SEARCH_HITS } from '../core/chat-links/transcript.js';
 const MAX_MESSAGE = MAX_TEXT;
 const limit = z.number().int().min(1).max(200).optional();
 /** What a run that only reads gets. */
-const READS = new Set(['list_chats', 'read_chat', 'search_chats']);
+const READS = new Set(['list_chats', 'read_chat']);
 /** An own Codex run asks about each MCP tool that does not say it only reads, and Beluga rejects that question. */
 const READ_ONLY = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 
