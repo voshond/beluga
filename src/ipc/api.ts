@@ -5,7 +5,7 @@ import { AgentRef, ClaudeAnswer, GuestCan, WsRole } from '../protocol.js';
 import { EmojiSchema } from '../shared/reactions.js';
 import { SSH_HOST } from '../shared/terminal-keys.js';
 import { AgentPick, ARCHIVE_SETTLED_DAYS_MAX, BRANCH_PREFIX_RE, BuildWithPick, EFFORTS, KEEP_AWAKE, LOW_POWER, NotifySettings, REFLECTION_MODEL_MAX, RUN_ON, SETTLE_IDLE_DAYS_MAX, START_MODES, THEMES, ThreadLimitsSchema, TRUST_LEVELS } from '../shared/settings-schema.js';
-import { NamingRules, PR_TITLE_RULE_MAX, TaskNameRule } from '../shared/naming.js';
+import { NamingRules, PR_TITLE_RULE_MAX, TaskNameRule, WORKTREE_NAME_RULE_MAX } from '../shared/naming.js';
 import { AUTO_COMPACT_MAX, AUTO_COMPACT_MIN } from '../shared/context-usage.js';
 import { PARALLEL_RUNS_MAX, PARALLEL_RUNS_MIN } from '../shared/run-slots.js';
 import { HeavyWork } from '../shared/heavy-work.js';
@@ -20,6 +20,7 @@ import { NETWORK_API } from './network-api.js';
 import { TRIAGE_API } from './triage-api.js';
 import { SUPPORT_API } from './support-api.js';
 import { CHROME_ACCESS_API } from './chrome-access-api.js';
+import { SUBSCRIPTIONS_API } from './subscriptions-api.js';
 import { ACP_API } from './acp-api.js';
 import { STATS_API } from './stats-api.js';
 import { WEB_API } from './web-api.js';
@@ -128,18 +129,22 @@ export const PrefsPatch = z
     branchPrefix: z.string().regex(BRANCH_PREFIX_RE, 'Use letters, digits and . _ - / only'),
     // How pull request titles are written (null: no rule), and a project's own rules by project name (BLG-1033).
     prTitleRule: z.string().trim().max(PR_TITLE_RULE_MAX).nullable().optional(),
+    worktreeNameRule: z.string().trim().max(WORKTREE_NAME_RULE_MAX).nullable().optional(),
     projectNaming: z.record(z.string().min(1).max(80), NamingRules),
     contextMeter: bool,
     autoCompact: bool,
     autoCompactAt: z.number().int().min(AUTO_COMPACT_MIN).max(AUTO_COMPACT_MAX),
     autoContinue: bool,
+    outsideEdits: z.enum(['ask', 'never']),
     autoContinueOff: z.array(z.string().max(200)).max(AUTO_CONTINUE_OFF_MAX),
     autoContinueSkip: z.number().int().min(0),
+    opusAtFableLimit: bool,
     parallelRuns: z.number().int().min(PARALLEL_RUNS_MIN).max(PARALLEL_RUNS_MAX),
     // How tests and builds take turns on this computer (BLG-1212).
     heavyWork: HeavyWork,
     chatLimit: z.number().int().min(0).max(CHAT_LIMIT_MAX),
     agentThreads: bool,
+    threadOffer: z.enum(['ask', 'move']),
     threadLimits: ThreadLimitsSchema,
     chatCategories: bool,
     settleOnMerge: bool,
@@ -162,6 +167,7 @@ export const PrefsPatch = z
     reflectionSkillModel: z.string().trim().min(1).max(REFLECTION_MODEL_MAX),
     initiativeModel: z.string().trim().max(REFLECTION_MODEL_MAX),
     sentinelModel: z.string().trim().max(REFLECTION_MODEL_MAX),
+    chatPlans: bool,
     writingStyle: z.enum(WRITING_STYLES),
     subagents: z.enum(['full', 'compact', 'hidden']),
     hiddenButtons: z.array(z.string().max(40)).max(40),
@@ -386,6 +392,7 @@ export const API = {
   // Here: the new one runs there, this one is archived (saying where it went). There: a landed one whose move didn't finish, archived again.
   'workspaces.moveDone': args(id, z.string().min(1).max(80)),
   'workspaces.moveUndo': args(id),
+  // `children`: from a screen of before threads followed their chat; "keep" is refused (core/threads/family.ts).
   // `quiet`: no success toast; a batch says it once for all its chats (the sidebar's chat selection).
   'workspaces.archive': args(id, opt(bool), opt(z.object({ children: opt(z.enum(['with', 'keep'])), quiet: opt(bool) }).strict())),
   'workspaces.restore': args(id),
@@ -393,6 +400,8 @@ export const API = {
   'workspaces.archivePlan': args(id),
   // What deleting would lose that archiving keeps → DeletePlan (none: nothing pushed nowhere, or not a worktree of ours).
   'workspaces.deletePlan': args(id),
+  // The work that deleting it drops, read now → DeleteLoss: uncommitted files (an archived one's too) and commits pushed nowhere. It rejects when Beluga cannot tell.
+  'workspaces.deleteLoss': args(id),
   // What deleting or archiving would close → LeavePreview: its servers and ports, processes, Docker containers and terminals (BLG-1173).
   'workspaces.leavePreview': args(id),
   // Throw away a worktree's dependencies, builds and caches → bytes freed.
@@ -403,8 +412,9 @@ export const API = {
   'workspaces.takeTurn': args(id),
   /** The task holding the main folder gives it back to you (its work parked for its next turn). → whether it did. */
   'workspaces.giveTurnBack': args(id),
-  // `quiet`: as for archive.
-  'workspaces.remove': args(id, opt(z.object({ children: opt(z.enum(['with', 'keep'])), quiet: opt(bool) }).strict())),
+  // `children` and `quiet`: as for archive.
+  // `told`: the threads whose losses the dialog named. Work in a thread that is not in it stops the delete. → whether it went.
+  'workspaces.remove': args(id, opt(z.object({ children: opt(z.enum(['with', 'keep'])), quiet: opt(bool), told: opt(z.array(id).max(1000).readonly()) }).strict())),
   'workspaces.commit': args(id, opt(z.string().max(2000))),
   'workspaces.merge': args(id),
   // Straight to main: land a worktree's work on its base in the main folder now (rebased, fast-forwarded, nothing pushed) → how it went.
@@ -626,7 +636,7 @@ export const API = {
   /** Move the project onto the Dev Drive, keeping its path. → where its files are now. */
   'projects.moveToDevDrive': args(id),
   // A project's naming rules (BLG-1033): its branch prefix, pull request title rule and task worktree name (null clears one), yours or, team: in its beluga.json → 'yours' or the file's name.
-  'projects.setNaming': args(id, z.object({ branchPrefix: z.string().regex(BRANCH_PREFIX_RE, 'Use letters, digits and . _ - / only').nullable().optional(), prTitle: z.string().trim().max(PR_TITLE_RULE_MAX).nullable().optional(), taskName: TaskNameRule.nullable().optional() }).strict(), opt(bool)),
+  'projects.setNaming': args(id, z.object({ branchPrefix: z.string().regex(BRANCH_PREFIX_RE, 'Use letters, digits and . _ - / only').nullable().optional(), prTitle: z.string().trim().max(PR_TITLE_RULE_MAX).nullable().optional(), taskName: TaskNameRule.nullable().optional(), worktreeName: z.string().trim().max(WORKTREE_NAME_RULE_MAX).nullable().optional() }).strict(), opt(bool)),
   // What the project's plans do once every milestone passed, in its beluga.json; null: back to the default (a PR on GitHub, else merge here) → the file's name.
   'projects.setPlanDone': args(id, PlanDone.nullish()),
   'projects.addFolder': args(path),
@@ -660,6 +670,8 @@ export const API = {
   ...SUPPORT_API,
   // ---- Claude in Chrome: the projects your agent uses it in without asking, your last answers (chrome-access-api.ts)
   ...CHROME_ACCESS_API,
+  // ---- several subscriptions per agent provider (subscriptions-api.ts)
+  ...SUBSCRIPTIONS_API,
   ...ACP_API,
   // ---- your stats in the Usage tab: counted by the daemon, pastes and dictation from the Mac (stats-api.ts)
   ...STATS_API,

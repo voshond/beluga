@@ -16,7 +16,7 @@ export function PlansNav() {
   const actions = useActions();
   const enabled = useApp((s) => s.plans.enabled);
   const selected = useApp((s) => isPlansView(s.view.kind));
-  const running = useApp((s) => s.plans.plans.filter((x) => x.status === 'active').length);
+  const running = useApp((s) => s.plans.plans.filter((x) => x.status === 'active' && !x.closedAt).length);
   if (!enabled) return null;
   return (
     <>
@@ -39,7 +39,7 @@ export function PlansNav() {
  */
 export function PlanSideRows() {
   const plans = useApp((s) => s.plans.plans);
-  const running = plans.filter((x) => x.status === 'active' && !x.movedTo).sort((a, b) => (b.approvedAt ?? b.createdAt) - (a.approvedAt ?? a.createdAt));
+  const running = plans.filter((x) => x.status === 'active' && !x.movedTo && !x.closedAt).sort((a, b) => (b.approvedAt ?? b.createdAt) - (a.approvedAt ?? a.createdAt));
   return (
     <>
       {running.map((plan) => (

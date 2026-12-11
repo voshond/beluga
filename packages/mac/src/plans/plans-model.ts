@@ -1,6 +1,6 @@
 import type { BoardState } from '../../../../src/core/board/model.js';
 import type { Actor } from '../../../../src/core/board/model.js';
-import { AUTONOMY_INFO, type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanBody, type PlanEvent, type PlanMilestone, type PlanPr, type PlansState, diffBodies, draftRepoPlan, isMultiRepo, milestoneDeps, milestoneRepos, planBranchFor, planRepos, planTitle, prRef, reviewState, shownBody, startsByItself } from '../../../../src/core/plans/model.js';
+import { AUTONOMY_INFO, type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanBody, type PlanEvent, type PlanMilestone, type PlanPr, type PlansState, diffBodies, draftRepoPlan, isMultiRepo, milestoneDeps, milestoneRepos, planBranchFor, planRepos, planTitle, prRef, proposedRepos, reviewState, shownBody, startsByItself } from '../../../../src/core/plans/model.js';
 import { type MilestoneState, type MilestoneView, type NextStep, type PlanView, type ShipRepo, type TaskState, type TaskView, agentNowWords } from '../../../../src/core/plans/progress.js';
 import { pulseWords } from '../../../../src/core/plans/watchdog.js';
 import { taskTimes } from '../../../../src/core/plans/times.js';
@@ -62,6 +62,7 @@ export function milestoneLabel(view: Pick<PlanView, 'milestones' | 'open'>, m: M
 /** How a plan is, in one word, for lists and the page's header. */
 export function planStatus(view: Pick<PlanView, 'plan' | 'next'>): { readonly label: string; readonly tone: Tone } {
   const { plan, next } = view;
+  if (plan.closedAt) return { label: 'Closed', tone: 'muted' };
   if (!plan.body) return { label: 'Draft', tone: 'muted' };
   if (plan.status === 'done' && !plan.draft && next.kind === 'ship' && next.repos) {
     const closed = next.repos.some((r) => !r.shipped && r.pr?.state === 'CLOSED');
@@ -118,6 +119,23 @@ export function milestoneNowWords(m: Pick<MilestoneView, 'agentNow' | 'agent' | 
   return w ? { label: w.label, tone: w.asking ? 'warn' : 'claude', ...(w.sub ? { sub: w.sub } : {}), onCard: w.onCard } : undefined;
 }
 
+/** The milestones that wait for you (a question, a gate to pass, a merge stuck on a conflict), first to last: what the canvas opens on. */
+export function waitingMilestones({ next }: Pick<PlanView, 'next' | 'plan'>): string[] {
+  switch (next.kind) {
+    case 'answer':
+    case 'stalled':
+    case 'start':
+      return [...new Set(next.tasks.map((t) => t.milestoneId))];
+    case 'pass':
+    case 'failed':
+      return [next.milestone.milestone.id];
+    case 'merging':
+      return next.milestone.merging?.conflict?.stuck ? [next.milestone.milestone.id] : [];
+    default:
+      return [];
+  }
+}
+
 /** The one thing to do next, in words (the page's main button and its line). */
 export function nextWords(next: NextStep): { readonly title: string; readonly detail?: string } {
   switch (next.kind) {
@@ -167,8 +185,8 @@ export function nextWords(next: NextStep): { readonly title: string; readonly de
   }
 }
 
-/** A project's plans: running first, then drafts, then finished; newest first in each. */
-const planRank = (p: Plan): number => (p.status === 'active' ? 0 : p.status === 'draft' ? 1 : 2);
+/** A project's plans: running first, then drafts, then finished (a closed plan too); newest first in each. */
+const planRank = (p: Plan): number => (p.closedAt ? 2 : p.status === 'active' ? 0 : p.status === 'draft' ? 1 : 2);
 const byRank = (a: Plan, b: Plan): number => planRank(a) - planRank(b) || b.updatedAt - a.updatedAt;
 
 export function plansOf(state: PlansState, projectId: string | undefined): Plan[] {
@@ -179,10 +197,17 @@ export type PlanSections = { readonly now: readonly Plan[]; readonly finished: r
 
 export function planSections(state: PlansState, projectId: string | undefined): PlanSections {
   const shown = state.plans.filter((p) => !p.movedTo && (!projectId || planRepos(p).includes(projectId))).sort(byRank);
-  return { now: shown.filter((p) => p.status !== 'done'), finished: shown.filter((p) => p.status === 'done') };
+  const over = (p: Plan): boolean => p.status === 'done' || Boolean(p.closedAt);
+  return { now: shown.filter((p) => !over(p)), finished: shown.filter(over) };
 }
 
 export const titleOf = planTitle;
+
+/** The repos a plan works in, as shown (a draft's as proposed): primary first. */
+export const projectsOf = (plan: Plan): readonly string[] => proposedRepos(plan);
+
+/** The project whose default subscription a plan-wide agent pick starts from: the plan's one repo, none when it has several. */
+export const planSubscriptionProject = (plan: Plan | undefined): string | undefined => (plan && !isMultiRepo(plan) ? plan.projectId : undefined);
 
 /** Which repos a milestone runs in, by name, for its chip: only on a plan across repos (BLG-20). */
 export function milestoneRepoNames(plan: Pick<Plan, 'projectId' | 'repos'>, milestone: Pick<PlanMilestone, 'repos'>, projects: ReadonlyArray<{ readonly id: string; readonly name: string }>): readonly string[] {
@@ -318,6 +343,8 @@ export function headline(view: PlanView, nameOf?: (projectId: string) => string,
   const running = view.active.filter((t) => t.state === 'running' || t.state === 'idle');
   const inMilestones = new Set(running.map((t) => t.milestoneId)).size;
   const alsoRunning = running.length ? ` · ${count(running.length, 'task')} running` : '';
+  // Closed in its chat: a record (a merge that was under way still finishes).
+  if (plan.closedAt) return mergingLine(view) ?? { who: 'beluga', text: 'Closed: you can read it, but it no longer runs or changes' };
   // Questions still open (BLG-8): answering them comes before approving.
   const open = plan.draft?.openQuestions?.length ?? 0;
   if (open && view.milestones.length) return { who: 'you', text: `Answer ${open === 1 ? 'the open question' : `${open} open questions`} in the conversation, then approve the plan` };

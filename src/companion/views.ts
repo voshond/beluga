@@ -13,10 +13,12 @@ import { OFFER_DETAIL, offerWords, waitingOn, waitingWords, workingOn, workingWo
 import { type Issue, STATUS_INFO, stageName, stageOf, stagesOf, actorName, activityText, assigneeName, boardName, boardOf, byStatus, isArchived, isEpic, isOwnBoard, isStartable, isVisiting, issueById, progressOf as boardProgress, reposOf, showsOn } from '../core/board/model.js';
 import type { CcAgent } from '../core/claude-code/model.js';
 import type { PendingQuestion } from '../core/collab-store.js';
+import { heldNews } from '../core/threads/family.js';
+import { heldIn, rowHolders } from '../core/threads/holder.js';
 import { chatsWithThreadsWorking } from '../core/threads/model.js';
 import { type TaskView as GwTask, isFinal, requestGist, stateLabel, stateTone, targetLabel } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
-import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planForHome, planRepos, planTitle, prRef, reviewState } from '../core/plans/model.js';
+import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planForHome, planRepos, planTitle, plansOfHome, prRef, reviewState } from '../core/plans/model.js';
 import { autopilotIn } from '../core/autopilot/model.js';
 import { verifyProgress } from '../core/plans/verify-progress.js';
 import { planOwnerOf } from '../core/plans/owner.js';
@@ -44,7 +46,6 @@ import { learnedScope, learnedTitle } from '../shared/learned.js';
 import { changedEntry } from '../shared/memory.js';
 import { chatPeople, claudePill, offlineNote, waitingIn, waitingLabel } from '../core/chat-people.js';
 import { type AgentRef, CLAUDE_AGENT, type Profile, defaultAgentOf } from '../protocol.js';
-import { threadNesting } from '../ui/thread-tree.js';
 import { type RuntimeReadiness, providerCards } from '../ui/usage-cards.js';
 import { type AgentWeek, agentWeek } from '../ui/agent-week.js';
 import type { StatsSnapshot } from '../shared/stats.js';
@@ -517,8 +518,8 @@ function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[
       };
     }
     if (item.said) return { id: item.id, who: item.said.byAgent ? 'claude' : item.said.from === me ? 'you' : 'friend', name: clip(item.said.name, 100), prose: proseOf(item.said.text), ts: item.said.ts };
-    // Info lines stay on the Mac, but a merge (and Continue After Merge's line) is news here too, and so is a plan you answered.
-    if (item.level === 'info' && !item.merged && !item.shipped && !item.plan) return undefined;
+    // Info lines stay on the Mac, but a merge (and Continue After Merge's line) is news here too, and so are a plan and the questions you answered.
+    if (item.level === 'info' && !item.merged && !item.shipped && !item.plan && !item.asked) return undefined;
     return { id: item.id, who: 'system', name: 'Beluga', prose: proseOf(item.text), ts: item.ts };
   }
   if (item.type === 'shell') {
@@ -624,10 +625,14 @@ function summaryOf(state: DomainState, conv: Conversation, waiting: ReadonlySet<
   // A note about a steered message ("reads this after its current step") isn't the last thing said.
   const last = [...items].reverse().find((l) => (l.type === 'chat' || (l.type === 'agent' && !steerWaiting(l) && l.text !== STEERED_IN && l.text !== TAKEN_BACK)) && (l.type === 'chat' ? l.text : l.text || l.prompt));
   const lastText = last?.type === 'chat' ? last.text : last?.type === 'agent' ? last.text || last.prompt || '' : '';
-  const status: ConvSummary['status'] = waiting.has(topic) ? 'waiting' : running.length || chatsWithThreadsWorking(state).has(conv.channel) ? 'working' : lastAgent && (lastAgent.status === 'error' || lastAgent.status === 'denied') ? 'failed' : 'idle';
+  // A chat's threads have no row, here or on the Mac: what they need shows on the chat's.
+  const held = conv.channel.startsWith('ws:') ? heldIn(state, conv.channel.slice(3)) : [];
+  const asks = waiting.has(topic) || held.some((id) => waiting.has(`conv:ws:${id}`));
+  const status: ConvSummary['status'] = asks ? 'waiting' : running.length || chatsWithThreadsWorking(state).has(conv.channel) ? 'working' : lastAgent && (lastAgent.status === 'error' || lastAgent.status === 'denied') ? 'failed' : 'idle';
   const lastAt = Math.max(0, ...items.map((l) => (l.type === 'agent' ? (l.lastAt ?? l.endTs ?? l.ts) : l.ts)));
   const subs = running.reduce((n, a) => n + a.subagents.filter((s) => s.status === 'running' && s.kind !== 'background').length, 0);
-  const unread = state.unread[conv.channel] ?? 0;
+  const news = held.length ? state.projects.flatMap((p) => p.workspaces).filter((w) => held.includes(w.id) && heldNews(state, w)).length : 0;
+  const unread = (state.unread[conv.channel] ?? 0) + news;
   const fresh = freshOutputs(state, ctx, conv);
   // While it works, its line is what it's doing now (as the conversation's live step says it).
   const liveLine = running.length ? liveStep(running.at(-1)!) : undefined;
@@ -639,7 +644,7 @@ function summaryOf(state: DomainState, conv: Conversation, waiting: ReadonlySet<
     ...(liveLine && status === 'working' ? { last: liveLine } : lastText ? { last: plainLine(refWords(state, lastText), 300) } : {}),
     ...(lastAt ? { lastAt } : {}),
     ...(unread ? { unread } : {}),
-    ...(waiting.has(topic) ? { needsYou: true } : {}),
+    ...(asks ? { needsYou: true } : {}),
     ...(subs ? { agents: subs } : {}),
     ...(conv.projectId && conv.projectId !== 'asked' ? { projectId: clip(conv.projectId, 200), ...iconOf(ctx, conv.projectId) } : {}),
     ...(fresh ? { fresh } : {}),
@@ -676,6 +681,12 @@ function refWords(state: DomainState, text: string): string {
   });
 }
 
+/** The conversations that Home and Work list: all but the threads a chat's row stands for, as in the Mac's sidebar. The chat's Threads sheet opens those. */
+function rowsOf(state: DomainState): Conversation[] {
+  const holders = rowHolders(state);
+  return conversations(state).filter((c) => !c.channel.startsWith('ws:') || !holders.has(c.channel.slice(3)));
+}
+
 const waitingTopics = (items: readonly NeedsYou[]): Set<string> => new Set(items.flatMap((n) => (n.topic ? [n.topic] : [])));
 
 // ---- the views
@@ -683,10 +694,10 @@ const waitingTopics = (items: readonly NeedsYou[]): Set<string> => new Set(items
 export function homeView(state: DomainState, ctx: ViewContext): HomeView {
   const items = needsYou(state);
   const waiting = waitingTopics(items);
-  const convs = conversations(state);
+  const convs = rowsOf(state);
   const summaries = convs.flatMap((c) => summaryOf(state, c, waiting, ctx) ?? []);
   const running = summaries.filter((s) => s.status === 'working' || s.status === 'waiting').sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
-  const work = convs.reduce((n, c) => n + (state.unread[c.channel] ?? 0), 0);
+  const work = summaries.reduce((n, c) => n + (c.unread ?? 0), 0);
   const chats = state.network.friends.reduce((n, f) => n + f.unread, 0) + state.network.groups.reduce((n, g) => n + g.unread, 0);
   const review = boardIssues(state).filter((i) => i.status === 'in_review');
   const first = review[0] ? taskTopic(review[0].id) : undefined;
@@ -712,8 +723,7 @@ export function homeView(state: DomainState, ctx: ViewContext): HomeView {
 
 export function workView(state: DomainState, ctx?: ViewContext): WorkView {
   const waiting = waitingTopics(needsYou(state));
-  const convs = conversations(state);
-  const nesting = threadNesting(state);
+  const convs = rowsOf(state);
   const byProject = new Map<string, { id: string; name: string; conversations: ConvSummary[]; icon?: string }>();
   // Your Mac has its own places (Home, the Ask sheet's first target).
   for (const c of convs) {
@@ -722,7 +732,7 @@ export function workView(state: DomainState, ctx?: ViewContext): WorkView {
     if (!s) continue;
     const key = c.projectId ?? (c.channel === 'room' ? 'room' : `shared:${c.project ?? ''}`);
     const entry = byProject.get(key) ?? { id: clip(key, 200), name: clip(c.project ?? c.title, 200), conversations: [], ...(c.projectId ? iconOf(ctx, c.projectId) : {}) };
-    entry.conversations.push({ ...s, ...threadRowOf(state, c.channel, nesting), ...triageFields(state, c.channel) });
+    entry.conversations.push({ ...s, ...threadRowOf(state, c.channel), ...triageFields(state, c.channel) });
     byProject.set(key, entry);
   }
   // Every project of yours, even one with nothing in it yet (one just added on a server): the Ask
@@ -868,8 +878,8 @@ function pickerOf(state: DomainState, channel: string, mine: boolean): { agent?:
  * 1.35 (BLG-498): the list a task's or a plan's agent is picked from: your default agent's runtime
  * first, `ref` (the task's or plan's own pick; none: your default) the one marked on.
  */
-function workPicker(state: DomainState, ref: AgentRef | undefined): AgentPickerView {
-  const p = pickerView(agentPicker(state, 'draft', defaultAgentOf(state.self).runtime, ref));
+function workPicker(state: DomainState, ref: AgentRef | undefined, project: string | undefined): AgentPickerView {
+  const p = pickerView(agentPicker(state, 'draft', defaultAgentOf(state.self).runtime, ref, project));
   // None picked: the phone's "Your agent" row is the one on, not your default's model.
   return ref ? p : { ...p, groups: p.groups.map((g) => ({ ...g, models: g.models.map((m) => ({ ...m, on: false })) })) };
 }
@@ -906,7 +916,8 @@ function waitingOf(state: DomainState, channel: string): { waiting?: string } {
 
 function planBand(state: DomainState, plan: Plan, topic: Topic): NonNullable<ConvView['plan']> {
   const progress = progressOf(state, plan);
-  return { topic, title: clip(planTitle(plan), 300), state: planState(plan, progress), done: progress.done, total: progress.total, milestones: progress.milestones.length };
+  const earlier = plansOfHome(state.plans, plan.home).length - 1;
+  return { topic, title: clip(planTitle(plan), 300), state: planState(plan, progress), done: progress.done, total: progress.total, milestones: progress.milestones.length, ...(earlier > 0 ? { earlier } : {}) };
 }
 
 const base = (p: string): string => p.split(/[\\/]/).at(-1) ?? p;
@@ -938,8 +949,8 @@ function branchViewOf(state: DomainState, ws: Workspace): BranchView | undefined
   if (!b) return undefined;
   const next = b.steps[0];
   const url = state.prs[ws.id]?.url;
-  // Create PR with Instructions is the Mac's sheet: the phone has the other ways.
-  const phoneSteps = b.steps.filter((s) => s.id !== 'pr_custom');
+  // Create PR with Your Agent opens a sheet on the Mac; the phone runs it at once, so no "…".
+  const phoneSteps = b.steps.map((s) => (s.id === 'pr_claude' ? { ...s, label: s.label.replace(/…$/, '') } : s));
   return {
     kind: b.kind,
     label: clip(b.label, 80),
@@ -963,7 +974,7 @@ function queueOf(state: DomainState, channel: string): NonNullable<ConvView['que
     .map((l) => ({ id: clip(l.requestId, 200), text: plainLine(l.prompt ?? '', 300) || 'A message', ...(l.slotWait ? { waiting: clip(slotWaitDetail(l.slotWait), 300) } : {}), ...(l.origin ? { origin: { ref: clip(l.origin.ref, 400), title: clip(l.origin.title, 200), agent: clip(l.origin.agent.label, 64), ...(l.origin.sentinel ? { sentinel: clip(l.origin.sentinel.name, 200) } : {}) } } : {}) }));
 }
 
-const planState = (plan: Plan, progress: PlanProgress): string => (plan.status === 'active' && plan.paused ? 'paused' : plan.status === 'active' && progress.next.kind === 'done' ? 'done' : plan.status);
+const planState = (plan: Plan, progress: PlanProgress): string => (plan.closedAt ? 'closed' : plan.status === 'active' && plan.paused ? 'paused' : plan.status === 'active' && progress.next.kind === 'done' ? 'done' : plan.status);
 
 export function plansView(state: DomainState): PlansView {
   return {
@@ -1047,6 +1058,8 @@ export function planPageView(state: DomainState, id: string): PlanView | undefin
     ...(repoChanges.length ? { repoChanges } : {}),
     ...(goal ? { goal: clip(plainLine(goal, 4000), 4000) } : {}),
     state: planState(plan, progress),
+    // 1.65 (BLG-419): closed in its chat: read-only, nothing to pick or run.
+    ...(plan.closedAt ? { closedAt: plan.closedAt } : {}),
     ...(home ? { topic: home } : {}),
     milestones: progress.milestones.slice(0, 50).map((m) => ({
       id: clip(m.milestone.id, 200),
@@ -1091,7 +1104,7 @@ export function planPageView(state: DomainState, id: string): PlanView | undefin
 
     // 1.35 (BLG-498): who works its milestones and tasks (none: your default), and the list to change it from.
     ...(plan.agent ? { agent: agentRefView(plan.agent) } : {}),
-    ...(plan.status !== 'done' ? { agents: workPicker(state, plan.agent) } : {}),
+    ...(plan.status !== 'done' && !plan.closedAt ? { agents: workPicker(state, plan.agent, isMultiRepo(plan) ? undefined : plan.projectId) } : {}),
     // 1.61 (BLG-982, BLG-981): who plans and checks it when not its builder, and Full Autopilot.
     ...(plan.planner ? { planner: agentRefView(plan.planner) } : {}),
     ...(plan.checker ? { checker: agentRefView(plan.checker) } : {}),
@@ -1265,7 +1278,7 @@ export function taskPageView(state: DomainState, id: string, ctx?: ViewContext):
     // Who works it (BLG-498), shown only (BLG-569): with a worktree on it, the agent and model running
     // there (changed in its conversation); else its own (none: your default). The list is for Start with….
     ...(live ? { agent: agentRefView(live) } : i.agent ? { agent: agentRefView(i.agent) } : {}),
-    ...(isStartable(i) ? { agents: workPicker(state, i.agent) } : {}),
+    ...(isStartable(i) ? { agents: workPicker(state, i.agent, i.projectId) } : {}),
   };
 }
 

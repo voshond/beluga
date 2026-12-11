@@ -6,10 +6,10 @@ const step = (id: BranchStep['id']): BranchStep => ({ id, label: id, hint: '' })
 const ids = (steps: readonly BranchStep[]): string[] => steps.map((s) => s.id);
 
 describe('withPrWayFirst', () => {
-  const steps = [step('pr'), step('pr_claude'), step('pr_custom'), step('pr_draft'), step('merge_base'), step('commit')];
+  const steps = [step('pr'), step('pr_claude'), step('pr_custom'), step('pr_draft'), step('merge'), step('commit')];
 
   it('puts the way you picked last in Create PR’s place, Create PR into the menu', () => {
-    expect(ids(withPrWayFirst(steps, 'pr_custom'))).toEqual(['pr_custom', 'pr', 'pr_claude', 'pr_draft', 'merge_base', 'commit']);
+    expect(ids(withPrWayFirst(steps, 'pr_custom'))).toEqual(['pr_custom', 'pr', 'pr_claude', 'pr_draft', 'merge', 'commit']);
   });
 
   it('keeps the order for plain Create PR, or a way this branch doesn’t offer', () => {
@@ -24,6 +24,6 @@ describe('withPrWayFirst', () => {
 
   it('knows the ways', () => {
     expect(isPrWay('pr_draft')).toBe(true);
-    expect(isPrWay('merge_base')).toBe(false);
+    expect(isPrWay('merge')).toBe(false);
   });
 });

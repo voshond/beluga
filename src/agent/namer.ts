@@ -54,11 +54,20 @@ const withTicketKey = (name: string, key: string): string | undefined => {
   return NAME.test(prefixed) ? prefixed : undefined;
 };
 
+const NAME_SYSTEM = 'You name git worktrees. Reply with only the name: 2 to 4 lowercase English words joined by hyphens (e.g. "fix-login-redirect"). Name it after what the work changes, never after how it was asked: no "work-on", "look-into", "ticket" or "issue". If the task has a ticket key, start the name with it in lowercase (e.g. "run-117-fix-nav-offset"). If nothing besides the key says what the work is, reply with only the key in lowercase. No other text.';
+
+/** The namer's system prompt, with your rule for names (BLG-1230) when there is one. The name check still holds. */
+export function nameSystem(rule?: string): string {
+  const own = rule?.trim();
+  return own ? `${NAME_SYSTEM}\nThe user's rule for names (follow it, but the reply must still be only lowercase letters, digits and hyphens, at most 40 characters): ${own}` : NAME_SYSTEM;
+}
+
 /**
  * Ask a small, fast model (Haiku) to name a worktree after the task. Runs with no tools
  * and no saved session, on your own Claude login. Falls back to `slugify` on any trouble.
+ * `rule`: how you want names written (Settings or the project's naming rules).
  */
-export async function nameTask(prompt: string, opts: { cwd: string; complete: Complete; model?: string }): Promise<string> {
+export async function nameTask(prompt: string, opts: { cwd: string; complete: Complete; model?: string; rule?: string }): Promise<string> {
   const key = ticketKey(prompt);
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), NAME_TIMEOUT_MS);
@@ -69,7 +78,7 @@ export async function nameTask(prompt: string, opts: { cwd: string; complete: Co
       cwd: opts.cwd,
       model: opts.model ?? 'haiku',
       signal: abortController.signal,
-      system: 'You name git worktrees. Reply with only the name: 2 to 4 lowercase English words joined by hyphens (e.g. "fix-login-redirect"). Name it after what the work changes, never after how it was asked: no "work-on", "look-into", "ticket" or "issue". If the task has a ticket key, start the name with it in lowercase (e.g. "run-117-fix-nav-offset"). If nothing besides the key says what the work is, reply with only the key in lowercase. No other text.',
+      system: nameSystem(opts.rule),
     });
     const name = cleanName(said);
     return (name && key ? withTicketKey(name, key) : name) ?? slugify(prompt);

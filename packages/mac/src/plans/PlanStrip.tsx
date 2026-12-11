@@ -4,8 +4,9 @@ import { issueForWorkspace } from '@beluga/core/board/model.js';
 import { Icon } from '../components/Icon.js';
 import { Button, Tip } from '../components/ui.js';
 import { useApp } from '../lib/beluga.js';
-import { PlanPrChip, Said } from './marks.js';
-import { headline, taskHeadline } from './plans-model.js';
+import { usePlanBeside } from '../lib/panel.js';
+import { PlanPrChips, Said } from './marks.js';
+import { headline, planSubscriptionProject, taskHeadline } from './plans-model.js';
 import { usePlanActions, usePlanDone, usePlanView } from './use-plans.js';
 import { useStartWith } from '../components/agent-options.js';
 import { SplitButton } from '../components/SplitButton.js';
@@ -26,8 +27,11 @@ export function PlanStrip({ workspaceId }: { workspaceId: string }) {
   const part = useMemo(() => (issueId && !home ? planTaskOfIssue(plans, issueId) : undefined), [plans, issueId, home]);
   const view = usePlanView(home ?? part?.plan);
   const { api, act, open } = usePlanActions();
-  const startWith = useStartWith();
+  const startWith = useStartWith(planSubscriptionProject(home));
   const done = usePlanDone(home?.projectId);
+  const beside = usePlanBeside();
+  // Its Plan tab is open beside this chat: it says all of this, and has the same buttons.
+  if (home && beside) return null;
   // An empty draft has nothing to show yet (the box below says what this mode does).
   if (home && view && (home.body || view.milestones.length)) {
     const canApprove = (view.next.kind === 'approve' && view.milestones.length > 0) || view.next.kind === 'review_changes';
@@ -56,8 +60,8 @@ export function PlanStrip({ workspaceId }: { workspaceId: string }) {
             <Said line={headline(view, undefined, done)} className={p.stripNext} />
           </button>
         </Tip>
-        {/* Its pull request, as on the plan's page: the conversation opened whole still says where the work stands. */}
-        {home.pr ? <PlanPrChip pr={home.pr} /> : null}
+        {/* Its pull requests, as on the plan's page: the conversation opened whole still says where the work stands. */}
+        <PlanPrChips plan={home} />
         {canApprove ? (
           <>
             {/* The plan beside this same conversation: read it, ask about it, have it changed, then approve there. */}

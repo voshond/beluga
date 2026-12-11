@@ -73,6 +73,7 @@ export interface PanelPrefs {
   readonly sidebar: boolean;
   readonly inspector: boolean;
   readonly bottomOpen: boolean;
+  readonly planDockOpen?: boolean | undefined;
   readonly drawer: boolean;
   readonly panelShown: ShownTabs;
 }
@@ -90,6 +91,7 @@ export function restorePatch(prefs: PanelPrefs, view: View, panels: PanelSnapsho
     ...(panels.sidebar !== prefs.sidebar ? { sidebar: panels.sidebar } : {}),
     ...(fits && panels.inspector !== prefs.inspector ? { inspector: panels.inspector } : {}),
     ...(fits && panels.bottomOpen !== prefs.bottomOpen ? { bottomOpen: panels.bottomOpen } : {}),
+    ...(fits && panels.planDockOpen !== prefs.planDockOpen ? { planDockOpen: panels.planDockOpen } : {}),
     ...(drawerFits(view) && panels.drawer !== prefs.drawer ? { drawer: panels.drawer } : {}),
     ...(tabs !== prefs.panelShown ? { panelShown: tabs } : {}),
   };

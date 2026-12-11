@@ -18,7 +18,7 @@ import { coherenceWarnings, warningsText } from './coherence.js';
 import { DraftReviewer } from './draft-review.js';
 import { dropEpics, syncEpics } from './epics.js';
 import type { BodyInput, PlanOp, RepoChangeInput, TaskInput } from './edit.js';
-import { type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanRole, type TestsAt, activeDecisions, allTasks, autonomyOf, checkerOf, decisionText, findMilestone, isMultiRepo, milestoneRepos, planAutonomy, planForHome, planRepos, planTaskOfIssue, planTitle, proposedRepos, reviewerOf, roleAgent, runOf } from './model.js';
+import { type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanRole, type TestsAt, activeDecisions, allTasks, autonomyOf, checkerOf, decisionText, findMilestone, isMultiRepo, milestoneRepos, planAutonomy, planForHome, planRepos, planTaskOfIssue, planTitle, plansOfHome, proposedRepos, reviewerOf, roleAgent, runOf } from './model.js';
 import { PlanMover } from './move-work.js';
 import { folderNameFor, isProjectless } from './own-folder.js';
 import { answersTo, issueForWorkspace } from '../board/model.js';
@@ -26,7 +26,7 @@ import { type PilotDeps, PlanPilot } from './pilot.js';
 import { liveFrom, type TaskView } from './progress.js';
 import { type PlanGit, planGitOf } from './plan-git.js';
 import { type Plans, UNTITLED } from './plans.js';
-import { type MilestoneWhere, type NearRepo, type PlanRepoInfo, checkFailedPrompt, checkerBrief, describePlan, handbackPrompt, headBrief, milestoneNote, milestoneWhere, planningBrief, reviewerBrief, sizeWords, workerNote } from './prompt.js';
+import { type MilestoneWhere, type NearRepo, type PlanRepoInfo, WRITE_CHAT_PLAN_PROMPT, chatPlanBrief, checkFailedPrompt, checkerBrief, describePlan, earlierPlansText, handbackPrompt, headBrief, milestoneNote, milestoneWhere, planningBrief, reviewerBrief, sizeWords, workerNote } from './prompt.js';
 import { THIS_COMPUTER } from '../../shared/assistant.js';
 
 /**
@@ -61,7 +61,7 @@ export interface PlansWorkDeps {
   readonly takeOver?: (channel: string) => Promise<readonly string[]>;
   readonly now?: () => number;
   /** A short name for a new plan from its goal (a quick model call; undefined when there's none). */
-  readonly titlePlan?: (goal: string) => Promise<string | undefined>;
+  readonly titlePlan?: (goal: string, project?: string) => Promise<string | undefined>;
   readonly delayMs?: number;
   /** One Claude per milestone (default), or a worktree per task: see PlanPilot. */
   readonly workers?: 'milestone' | 'task';
@@ -81,6 +81,18 @@ export interface PlansWorkDeps {
    * its goal) and added to your projects → its project id. None: a plan needs a project.
    */
   readonly newProject?: (name: string) => Promise<string>;
+  /** Whether a runtime can be given Beluga's tools (a chat whose agent can't isn't offered a plan of its own). None: every one can. */
+  readonly takesTools?: (runtime: string) => boolean;
+}
+
+/** One plan of a chat, as its list shows it (plans.ofHome). `current`: the chat's plan now (planForHome). */
+export interface HomePlan {
+  readonly id: string;
+  readonly title: string;
+  readonly status: Plan['status'];
+  readonly createdAt: number;
+  readonly closedAt?: number;
+  readonly current: boolean;
 }
 
 const WS = 'ws:';
@@ -222,7 +234,7 @@ export class PlansWork {
               if (ws && plan.agent) deps.controller!.manager.setAgent(ws.id, plan.agent);
               return ws?.id;
             },
-            retireChat: (id) => void deps.controller!.archive(id, false, { quiet: true }).catch(() => undefined),
+            retireChat: (id) => void deps.controller!.retire(id).catch(() => undefined),
           }
         : {}),
       ...(deps.alive ? { alive: deps.alive } : {}),
@@ -302,7 +314,7 @@ export class PlansWork {
     this.deps.askClaude(goal, home, true);
     // Named in a moment by a quick model (your message is never its name); Claude's plan_write names it after that.
     void this.deps
-      .titlePlan?.(goal)
+      .titlePlan?.(goal, projectId)
       .then((title) => {
         const named = title ? this.plans.autoTitle(plan.id, title) : undefined;
         if (named) this.nameHome(named, UNTITLED);
@@ -459,7 +471,8 @@ export class PlansWork {
    * Not while it has open questions (BLG-8): settle them first, or approve `anyway` (they stay on the plan, unsettled).
    */
   approve(id: string, by: Actor = this.me(), opts: { readonly anyway?: boolean } = {}): Plan {
-    const plan = this.plans.need(id);
+    // Closed: refused before anything reaches the board.
+    const plan = this.plans.open(id);
     const open = plan.draft?.openQuestions ?? [];
     if (open.length && !opts.anyway) throw new Error(`${open.length === 1 ? 'A question is' : `${open.length} questions are`} still open: ${open.map((q) => `“${q}”`).join(', ')}. Answer ${open.length === 1 ? 'it' : 'them'} in the plan’s conversation, or approve anyway.`);
     let applied: ReturnType<typeof applyDraft>;
@@ -499,11 +512,13 @@ export class PlansWork {
 
   /** Fix: the draft's review findings go to the plan's agent (see draft-review.ts). */
   fixReview(id: string): Plan {
+    this.plans.open(id);
     return this.reviewer.fix(id);
   }
 
   /** Verify the draft with a fresh agent (`thenApprove`: approve it once it reads well). */
-  verify(id: string, thenApprove = false): Promise<Plan> {
+  async verify(id: string, thenApprove = false): Promise<Plan> {
+    this.plans.open(id);
     return this.reviewer.verify(id, thenApprove);
   }
 
@@ -512,7 +527,7 @@ export class PlansWork {
     const chat = plan.review?.chat;
     if (!chat) return;
     if (this.plans.get(plan.id)) this.plans.setReview(plan.id, undefined);
-    void this.deps.controller?.archive(chat, false, { quiet: true }).catch(() => undefined);
+    void this.deps.controller?.retire(chat).catch(() => undefined);
   }
 
   /**
@@ -536,6 +551,21 @@ export class PlansWork {
     } catch {
       // The task went: nothing to keep in step.
     }
+  }
+
+  /** Close a plan (you, or its chat's agent): kept, read-only; its chat can open a new one. */
+  close(id: string, by: Actor = this.me()): Plan {
+    // Closing belongs to chat plans: with the pref off, a plan stays open (the phone and the Mac too).
+    if (!this.deps.store.getState().prefs.chatPlans) throw new Error('Turn on Chat plans in Settings › Agent to close a plan');
+    const plan = this.plans.close(id, by);
+    this.pilot.schedule();
+    return plan;
+  }
+
+  /** Every plan of a chat, closed and done ones too, newest first: what a list of them shows (a screen opens one by id). */
+  ofHome(channel: string): readonly HomePlan[] {
+    const current = planForHome(this.plans.state(), channel)?.id;
+    return plansOfHome(this.plans.state(), channel).map((p) => ({ id: p.id, title: planTitle(p), status: p.status, createdAt: p.createdAt, current: p.id === current, ...(p.closedAt ? { closedAt: p.closedAt } : {}) }));
   }
 
   /**
@@ -597,7 +627,7 @@ export class PlansWork {
    * conversation moves to it too. → in words.
    */
   setWorkAgent(id: string, agent: AgentPick | null): string {
-    const was = this.plans.need(id).agent;
+    const was = this.plans.open(id).agent;
     const plan = this.plans.setWorkAgent(id, agent ?? undefined, this.me());
     // The plan's own conversation follows it, so the one you plan with is the one you picked (even when the pick didn't change: it brings a drifted conversation back).
     // One already on it isn't moved: a move clears the conversation's own effort and model.
@@ -616,7 +646,7 @@ export class PlansWork {
    */
   setRoleAgent(id: string, role: PlanRole, agent: AgentPick | null): string {
     if (role === 'builder') return this.setWorkAgent(id, agent);
-    const before = this.plans.need(id);
+    const before = this.plans.open(id);
     const was = roleAgent(before, role);
     const plan = this.plans.setRoleAgent(id, role, agent ?? undefined, this.me());
     const now = roleAgent(plan, role);
@@ -647,7 +677,7 @@ export class PlansWork {
 
   /** Not yet: what's missing goes to the head Claude, which adds the work to the plan. */
   sendBack(id: string, milestone: string, note: string): Plan {
-    const plan = this.plans.need(id);
+    const plan = this.plans.open(id);
     const m = plan.body?.milestones.find((x) => x.id === milestone);
     if (!m) throw new Error('That milestone isn’t in the approved plan');
     const text = note.trim();
@@ -760,8 +790,12 @@ export class PlansWork {
 
   // ------------------------------------------------------------------ for Claude
 
-  /** A run in a plan's home conversation (yours): the plan's tools, and how to plan or run it. `said`: what you asked in it (kept as the plan's request until it's approved); `chain`: the chat chain the run is in. */
-  forRun(channel: string, from: string, said?: string, chain?: () => ChatChain): { readonly tools?: PlanTools; readonly brief?: string; readonly checker?: boolean } | undefined {
+  /**
+   * A run in a plan's home conversation (yours): the plan's tools, and how to plan or run it. `said`: what you asked in it (kept as the plan's request until it's approved); `chain`: the chat chain the run is in.
+   * With the chatPlans pref, a chat of yours that is no plan home gets plan_open (`opener`: nothing else
+   * of the plan's, so the chat stays as it is), and a plan home also gets plan_close and plan_open.
+   */
+  forRun(channel: string, from: string, said?: string, chain?: () => ChatChain): { readonly tools?: PlanTools; readonly brief?: string; readonly checker?: boolean; readonly opener?: boolean } | undefined {
     const me = this.deps.board.me();
     if (me.kind !== 'person' || from !== me.id) return undefined;
     // A milestone's checker: its brief, and only plan_get and plan_gate.
@@ -775,14 +809,63 @@ export class PlansWork {
       const m = view.milestones.find((x) => x.milestone.id === checking.milestone);
       return m ? { tools: this.checkerTools(checking.plan.id, m.milestone.id, this.deps.board.myClaude(channel)), brief: checkerBrief(view, m, this.pilot.repoChecks(checking.plan, m.milestone)), checker: true } : undefined;
     }
+    const chatPlans = this.deps.store.getState().prefs.chatPlans && this.isOwnChat(channel);
     const found = planForHome(this.plans.state(), channel);
-    if (!found) return this.workerOf(channel);
+    if (!found) return this.workerOf(channel) ?? (chatPlans ? this.openerRun(channel) : undefined);
     const plan = this.tagged((said && this.plans.noteRequest(found.id, said)) || found, said ?? '');
     const board = this.deps.store.getState().board;
     const view = this.pilot.view(plan);
     const planning = planningBrief(plan, board, this.plans.planningStyle, this.repoInfos(plan), this.nearRepos(plan));
     const brief = plan.body ? headBrief(view) + planning : planning;
-    return { tools: this.toolsFor(plan.id, undefined, chain), brief };
+    const tools = this.toolsFor(plan.id, undefined, chain);
+    return { tools: chatPlans ? { ...tools, open: () => this.openHere(channel), close: () => this.closeHere(plan.id) } : tools, brief };
+  }
+
+  /** chatPlans: a chat of yours in a project, whose agent takes Beluga's tools (not a worktree, nor a thread). */
+  private isOwnChat(channel: string): boolean {
+    if (!channel.startsWith(WS)) return false;
+    const id = channel.slice(WS.length);
+    const state = this.deps.store.getState();
+    const project = state.projects.find((p) => p.workspaces.some((w) => w.id === id));
+    const ws = project?.workspaces.find((w) => w.id === id);
+    return Boolean(project?.root && ws && ws.kind === 'chat' && !ws.thread && !ws.archived && !ws.purpose && (this.deps.takesTools?.(this.deps.board.myClaude(channel).agent?.runtime ?? 'claude') ?? true));
+  }
+
+  /** chatPlans, in a chat that is no plan home: plan_open, and plan_get for its earlier plans (read-only). */
+  private openerRun(channel: string): { readonly tools: PlanTools; readonly brief: string; readonly opener: true } {
+    const earlier = (): readonly Plan[] => plansOfHome(this.plans.state(), channel);
+    const refuse = (): never => {
+      throw new Error('This chat has no current plan: plan_open starts one');
+    };
+    return {
+      opener: true,
+      brief: chatPlanBrief(earlier().length),
+      tools: {
+        only: ['plan_get', 'plan_open'],
+        get: () => earlierPlansText(earlier().map((p) => this.pilot.view(p))),
+        write: refuse,
+        update: refuse,
+        gate: refuse,
+        start: async () => refuse(),
+        message: refuse,
+        open: () => this.openHere(channel),
+      },
+    };
+  }
+
+  /** plan_open: a new draft with this chat as its home, then one turn here that writes it (with the full plan tools). */
+  private openHere(channel: string): string {
+    const live = planForHome(this.plans.state(), channel);
+    if (live && live.status !== 'done') throw new Error(`This chat already has a current plan (“${planTitle(live)}”). Close it with plan_close first`);
+    const plan = this.here(channel);
+    this.deps.askClaude(WRITE_CHAT_PLAN_PROMPT, channel, false);
+    return `Opened a new draft plan (${plan.id}) in this chat. End your turn now. Beluga starts a new turn here with the plan tools, and in that turn you write the plan with plan_write.`;
+  }
+
+  /** plan_close: the chat's current plan is closed (kept, read-only). */
+  private closeHere(planId: string): string {
+    const plan = this.close(planId, this.claude());
+    return `Closed the plan “${planTitle(plan)}”. It stays in this chat as a record that you can read but not change. plan_open starts a new plan in this chat.`;
   }
 
   /**

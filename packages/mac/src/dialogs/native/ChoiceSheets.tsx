@@ -20,7 +20,7 @@ import { revealLabel, thisComputer } from '../../lib/os-words.js';
  */
 export function ModelSheet({ menu, close }: NativeMenuProps<'model'>) {
   const api = useApi();
-  const picker = useApp((st) => agentPicker(pickerState(st), menu.channel ?? 'draft', myRuntime(st.prefs), undefined, menu.channel ? autoChoice(st, menu.channel) : undefined), samePicker);
+  const picker = useApp((st) => agentPicker(pickerState(st), menu.channel ?? 'draft', myRuntime(st.prefs), undefined, undefined, menu.channel ? autoChoice(st, menu.channel) : undefined), samePicker);
   const group = picker.groups.find((g) => g.current);
   const models = group?.models ?? [];
   const current = models.find((m) => m.on)?.value ?? picker.model;

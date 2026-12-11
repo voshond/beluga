@@ -34,7 +34,7 @@ type Hit = { ref: string; title?: string; state: string; pos: string; at: string
 type Answer = { query: string; order: string; loosened?: boolean; note?: string; hits: Hit[]; moreChats?: number };
 
 const tools = (state: DomainState, opts: { requester?: string; own?: string; sources?: () => readonly SearchSource[] } = {}) =>
-  chatToolsOf({ state: () => state, requester: opts.requester ?? ME, chain: () => ({ chainId: 'c', hop: 0 }), ...(opts.own ? { own: opts.own } : {}), ...(opts.sources ? { sources: opts.sources } : {}) });
+  chatToolsOf({ state: () => state, requester: opts.requester ?? ME, chain: () => ({ chainId: 'c', hop: 0 }), messages: { send: () => Promise.reject(new Error('no sends')), wait: () => Promise.reject(new Error('no sends')) }, ...(opts.own ? { own: opts.own } : {}), ...(opts.sources ? { sources: opts.sources } : {}) });
 
 const answer = (text: string): Answer => {
   const inside = /<chat_data>\n([\s\S]*)\n<\/chat_data>/.exec(text)?.[1];

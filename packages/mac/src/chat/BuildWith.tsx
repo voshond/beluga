@@ -6,7 +6,8 @@ import { agentForChoice } from '@beluga/ui/agent-choice.js';
 import type { ActionItem } from '../components/SpecMenu.js';
 import { Icon } from '../components/Icon.js';
 import { Tip, cx } from '../components/ui.js';
-import { agentMenuItems, useAgentEntries } from '../components/agent-options.js';
+import { type RunsFor } from '@beluga/shared/subscriptions.js';
+import { agentMenuItems, useAgentEntries, useRuntimesIn } from '../components/agent-options.js';
 import { useApi, useApp } from '../lib/beluga.js';
 import { EFFORT_INFO, modelInfo } from './ModelPicker.js';
 import s from './composer.module.css';
@@ -18,10 +19,9 @@ export const samePick = (a: AgentPick | undefined, b: AgentPick | undefined): bo
  * pick, a section per runtime, then with `effort` an "Effort ▸" row for how hard the picked one
  * thinks (only the levels its model takes). A new model keeps the effort when it takes it.
  */
-export function usePickItems(): (current: AgentPick | undefined, pick: (agent: AgentPick) => void, opts?: { readonly effort?: boolean }) => ActionItem[] {
-  const entries = useAgentEntries();
-  const runtimes = useApp((s) => s.runtimes);
-  const models = useApp((s) => s.models);
+export function usePickItems(at: RunsFor = {}): (current: AgentPick | undefined, pick: (agent: AgentPick) => void, opts?: { readonly effort?: boolean }) => ActionItem[] {
+  const entries = useAgentEntries(at);
+  const { runtimes, models } = useRuntimesIn(at);
   const effortsOf = (agent: AgentPick): ReadonlySet<string> => new Set(modelInfo({ runtimes, models }, agent.runtime, agent.model ?? '')?.efforts ?? EFFORTS);
   return (current, pick, opts = {}) => {
     const pickModel = (value: string): void => {

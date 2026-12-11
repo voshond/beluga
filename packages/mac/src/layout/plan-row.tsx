@@ -12,6 +12,7 @@ import { RepoStack } from '../plans/marks.js';
 import { ProgressRing } from '../plans/PlansNav.js';
 import { nextWords, planStatus, titleOf } from '../plans/plans-model.js';
 import { usePlanActions, usePlanView } from '../plans/use-plans.js';
+import { planPlace as lastPlace } from '../plans/use-plan-place.js';
 import { planRowSignal } from './attention-model.js';
 import { usePrefs } from '../lib/prefs.js';
 import { taskChatsItem } from './plan-task-chats.js';
@@ -33,7 +34,9 @@ import m from './signal.module.css';
  */
 export function PlanRow({ plan, indent, extras }: { plan: Plan; indent: number; extras?: RowExtras }) {
   const view = usePlanView(plan)!;
-  const { open, openList } = usePlanActions();
+  const { open, openList, openWorktree } = usePlanActions();
+  // Back where you left it: its page, or its whole conversation (the head Claude's chat, full size).
+  const reopen = (): void => (lastPlace(plan.id) === 'chat' && plan.home.startsWith('ws:') ? openWorktree(plan.home.slice(3)) : open(plan.id));
   const uiPrefs = usePrefs();
   // Its project's colour, so the project's rows line up as one rail.
   const color = useProjectColor(plan.projectId);
@@ -76,7 +79,7 @@ export function PlanRow({ plan, indent, extras }: { plan: Plan; indent: number; 
         icon={isMultiRepo(plan) ? <RepoStack repos={planRepos(plan)} size={16} /> : <Icon name="flag" size={14} />}
         label={<ExtrasName name={title} extras={extras} className={nameClass(signal)} />}
         detail={extras ? `${extras.where} › ${tip}` : tip}
-        onClick={() => (extras ? extras.open() : open(plan.id))}
+        onClick={() => (extras ? extras.open() : reopen())}
         trailing={
           <>
             {extras?.trailing}

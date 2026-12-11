@@ -14,6 +14,7 @@ import type { NativeMenuProps } from './index.js';
 import { useNamingFields } from './ProjectNamingFields.js';
 import { useCopyField } from './ProjectCopyField.js';
 import { usePlanDoneField } from './ProjectPlanDoneField.js';
+import { useSubscriptionFields } from './ProjectSubscriptionFields.js';
 
 type Kind = 'setup' | 'run';
 type Source = NonNullable<ResolvedScripts['setup']>['source'];
@@ -30,7 +31,7 @@ const SOURCE: Record<Source, { label: string; tone: 'team' | 'mine' | 'guess'; d
 export type ProjectTab = 'general' | 'environment' | 'worktrees' | 'review' | 'pulls';
 
 const TABS: ReadonlyArray<{ value: ProjectTab; label: string; hint: string }> = [
-  { value: 'general', label: 'General', hint: 'Setup, Run, naming, new worktrees and its agent' },
+  { value: 'general', label: 'General', hint: 'Setup, Run, naming, new worktrees, its agent and subscriptions' },
   { value: 'environment', label: 'Environment', hint: 'Its variables and .env' },
   { value: 'worktrees', label: 'Worktrees', hint: 'How worktrees share env' },
   { value: 'review', label: 'Review Guide', hint: 'What pull requests are checked against' },
@@ -67,6 +68,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   const naming = useNamingFields(project, team);
   const copy = useCopyField(project, team);
   const planDone = usePlanDoneField(project);
+  const subscriptions = useSubscriptionFields(projectId);
   if (!project) return null;
 
   const saved = (kind: Kind): string => scripts[kind]?.command ?? '';
@@ -84,7 +86,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   };
   // Guessed values say so (once), so you check them.
   const hint = (kind: Kind, what: string) => (!edited(kind) && scripts[kind]?.source === 'detected' ? `${what} Guessed from the project: check it.` : !edited(kind) && scripts[kind]?.source === 'claude' ? `${what} Your agent worked it out from the project: check it.` : what);
-  const changed = edited('setup') || edited('run') || naming.changed || copy.changed || planDone.changed || team || auto !== autoSetup;
+  const changed = edited('setup') || edited('run') || naming.changed || copy.changed || planDone.changed || subscriptions.changed || team || auto !== autoSetup;
 
   const save = (): void => {
     for (const kind of ['setup', 'run'] as const) {
@@ -96,6 +98,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
     naming.save(team);
     copy.save(team);
     planDone.save();
+    subscriptions.save();
     if (auto !== autoSetup) void api.session.setPrefs({ autoSetup: auto });
     close();
   };
@@ -146,6 +149,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
         <TextInput id="script-run" value={values.run} onChange={(v) => (setTouched(true), setValues({ ...values, run: v }))} mono placeholder="npm run dev" />
       </Field>
       {naming.fields}
+      {subscriptions.fields}
       {copy.fields}
       {planDone.fields}
       <Field label="">

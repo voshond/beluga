@@ -18,6 +18,12 @@ export const usePlans = (): PlansState => useApp((s) => s.plans);
 export const usePlanDone = (projectId: string | undefined): PlanDone =>
   useApp((s) => planDoneOr(s.projects.find((p) => p.id === projectId)?.scripts?.planDone, !projectId || onGitHub(s, { projectId })));
 
+/** A project's name by its id (undefined: one that isn't here). */
+export function useProjectName(): (id: string) => string | undefined {
+  const names = useApp((s): Readonly<Record<string, string>> => Object.fromEntries(s.projects.map((p) => [p.id, p.name])), sameDeep);
+  return useCallback((id: string) => names[id], [names]);
+}
+
 /** A plan where it stands now: from the board and what Claude is doing in each worktree. */
 export function usePlanView(plan: Plan | undefined): PlanView | undefined {
   // Worked out again only when what it's made of changes, and given out again only when it reads

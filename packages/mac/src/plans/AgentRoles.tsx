@@ -9,9 +9,9 @@ import { Popup } from '../components/FormSheet.js';
 import { Icon } from '../components/Icon.js';
 import { ActionsDropdown, type ActionItem } from '../components/SpecMenu.js';
 import { Button } from '../components/ui.js';
-import { YOUR_AGENT, useAgentEntries } from '../components/agent-options.js';
+import { YOUR_AGENT, useAgentEntries, useRuntimesIn } from '../components/agent-options.js';
 import { usePickItems } from '../chat/BuildWith.js';
-import { useApp } from '../lib/beluga.js';
+import { planSubscriptionProject } from './plans-model.js';
 import { useMyAgent } from '../lib/agent-words.js';
 import { t } from '../i18n/index.js';
 import p from './plans.module.css';
@@ -47,8 +47,8 @@ export function rolesInput(v: RoleChoice, runtimes: readonly RuntimeChoice[], mi
   };
 }
 
-export function AgentRoles({ value, onChange }: { value: RoleChoice; onChange: (v: RoleChoice) => void }) {
-  const entries = useAgentEntries();
+export function AgentRoles({ project, value, onChange }: { project: string | undefined; value: RoleChoice; onChange: (v: RoleChoice) => void }) {
+  const entries = useAgentEntries({ project });
   const [split, setSplit] = useState(mixed(value));
   if (!split) {
     return (
@@ -94,9 +94,9 @@ export function AgentRoles({ value, onChange }: { value: RoleChoice; onChange: (
  * builder" (the planner, the checker).
  */
 export function PlanAgentsButton({ plan, pick }: { plan: Plan; pick: (role: PlanRole, agent: AgentPick | null) => void }) {
-  const pickItems = usePickItems();
-  const runtimes = useApp((s) => s.runtimes);
-  const models = useApp((s) => s.models);
+  const project = planSubscriptionProject(plan);
+  const pickItems = usePickItems({ project });
+  const { runtimes, models } = useRuntimesIn({ project });
   const mine = useMyAgent();
   const refs = PLAN_ROLES.map((r) => roleAgent(plan, r) ?? mine);
   const names = refs.map((ref) => agentChoiceLabel(ref, runtimes, models));

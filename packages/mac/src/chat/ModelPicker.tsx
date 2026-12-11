@@ -8,6 +8,8 @@ import { runtimeMark } from '@beluga/shared/agent-marks.js';
 import { type AgentPicker, type AutoChoice, type PickerGroup, type PickerState, agentPicker, effortIn, pickAction } from '@beluga/shared/agent-picker.js';
 import { conversationRoute, draftSummary, routableRuntime, routeModelLabel, routeSummary } from '@beluga/core/board/routing.js';
 import type { RuntimeModel } from '@beluga/shared/agent-runtimes.js';
+import { opusStandsIn } from '@beluga/shared/fable-limit.js';
+import { resetWords } from '@beluga/shared/run-failure.js';
 import type { AgentOption } from '@beluga/ui/agent-choice.js';
 import { Icon } from '../components/Icon.js';
 import type { SelectEntry } from '../components/Select.js';
@@ -16,6 +18,8 @@ import { ModelList } from './ModelList.js';
 import { useApi, useApp } from '../lib/beluga.js';
 import s from './picker.module.css';
 import { knownOr } from '@beluga/shared/known-or.js';
+import { type SubscriptionView, cantRun, subscriptionViews } from '../lib/subscriptions.js';
+import { hasSubscriptions, projectSubscription, subscriptionIn } from '@beluga/shared/subscriptions.js';
 
 type Api = ReturnType<typeof useApi>;
 type Prefs = AppState['prefs'];
@@ -43,7 +47,7 @@ export function setMyAgent(api: Api, runtime: string, label: string, model: stri
 }
 
 /** The picker's view of the state: "your default model" is your agent's, whichever runtime it is. */
-export const pickerState = (st: AppState): PickerState => ({ ...st, prefs: { model: myModel(st.prefs) || undefined, initiativeModel: st.prefs.initiativeModel, projectAgents: st.prefs.projectAgents } });
+export const pickerState = (st: AppState): PickerState => ({ ...st, prefs: { ...st.prefs, model: myModel(st.prefs) || undefined } });
 
 export const autoChoice = (st: AppState, channel: string): AutoChoice | undefined => {
   const found = conversationRoute(st, channel, myRuntime(st.prefs));
@@ -152,16 +156,16 @@ interface Move {
  * providers, drawn a page at a time: ModelList, BLG-945); effort below, Auto then Low to Max
  * on one track, what the level means above it. `draft`: a new chat's or worktree's pick (it has no
  * conversation yet), kept by its box: there, picking changes that one alone, never Settings (`agents`:
- * another runtime can be picked too).
+ * another runtime can be picked too; `project`: where it'll be).
  */
 const sameAgent = (a: AgentRef, b: AgentRef): boolean => a.runtime === b.runtime && (a.model ?? '') === (b.model ?? '');
 
-export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktree, projectAgent }: { channel: string; draft?: DraftPick; onDraft?: (pick: DraftPick) => void; agents?: boolean; forWorktree?: boolean; projectAgent?: AgentRef }) {
+export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktree, projectAgent, project }: { channel: string; draft?: DraftPick; onDraft?: (pick: DraftPick) => void; agents?: boolean; forWorktree?: boolean; projectAgent?: AgentRef; project?: string }) {
   const api = useApi();
   // Only what the picker shows (not the whole state): not drawn again on every streamed event (KLD-48).
   const runtime = useApp((st) => myRuntime(st.prefs));
   const shownDraft = draftAgent(draft, runtime) ?? projectAgent;
-  const picker = useApp((st) => agentPicker(pickerState(st), channel, myRuntime(st.prefs), shownDraft, forWorktree ? draftAutoChoice(st, shownDraft) : onDraft ? undefined : autoChoice(st, channel)), samePicker);
+  const picker = useApp((st) => agentPicker(pickerState(st), channel, myRuntime(st.prefs), shownDraft, project, forWorktree ? draftAutoChoice(st, shownDraft) : onDraft ? undefined : autoChoice(st, channel)), samePicker);
   // This conversation's own effort (the default for new ones): picking here never changes another chat's.
   const chosenEffort = useApp((st) => (onDraft ? draftEffort(draft, effortIn(st, channel)) : effortIn(st, channel)));
   const routed = useApp((st) => (onDraft ? undefined : routedEffort(st, channel)));
@@ -179,8 +183,10 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
   const model = groups.find((g) => g.current)?.models.find((m) => m.on);
   // Some models take only some effort levels.
   const allowed = new Set((model?.efforts ?? EFFORTS) as readonly string[]);
-  const label = picker.label;
-  const chip = `${label}${effort ? ` · ${EFFORT_INFO[effort].label}` : ''}`;
+  // Fable is picked and at its limit: the button says who answers (the pick itself stays, in the list).
+  const standIn = useApp((st) => (opusStandsIn(st.prefs.opusAtFableLimit, picker.model, st.context[channel]?.standIn) ? st.context[channel]?.standIn : undefined));
+  const label = standIn ? 'Opus for now' : picker.label;
+  const chip = `${label}${effort ? ` · ${EFFORT_INFO[effort].label}` : ''}${standIn ? `. Fable stays picked: it answers again after its limit resets (${resetWords(standIn)})` : ''}`;
   const pick = (g: PickerGroup, value: string): void => {
     if (onDraft && !conversation) {
       // A new chat or worktree: its own model (Settings' again when you pick that one), or another runtime.
@@ -297,11 +303,63 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
                   ))}
                 </div>
               </div>
+              {conversation ? <SubscriptionPick channel={conversation} runtime={picker.runtime} /> : null}
             </>
           )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/**
+ * Which of your subscriptions this conversation runs on, when its agent's provider has several
+ * (Settings › Agent › Subscriptions): what it follows first, then each one as a pick of its own.
+ */
+function SubscriptionPick({ channel, runtime }: { channel: string; runtime: string }) {
+  const api = useApi();
+  const prefs = useApp((st) => st.prefs);
+  const states = useApp((st) => st.subscriptionState);
+  const picked = useApp((st) => {
+    const { id, from } = subscriptionIn(st, channel, runtime);
+    return from === 'chat' ? id : undefined;
+  });
+  // What it follows with no pick: its project's own, else yours.
+  const ofProject = useApp((st) => projectSubscription(st.prefs.subscriptions, runtime, st.projects.find((p) => p.workspaces.some((w) => `ws:${w.id}` === channel))?.id));
+  const list = subscriptionViews({ prefs, subscriptionState: states }, runtime);
+  const projects = list.find((sub) => sub.id === ofProject);
+  const followed = projects ?? list.find((sub) => sub.isDefault);
+  if (list.length < 2 || !followed || !hasSubscriptions(runtime)) return null;
+  const now = Date.now();
+  const pill = (sub: SubscriptionView, follows: boolean) => {
+    const on = follows ? !picked : sub.id === picked;
+    return (
+      <button
+        key={follows ? 'followed' : sub.id}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        className={cx(s.sub, on && s.subOn)}
+        title={sub.state.signedIn === false ? 'Not signed in: Settings › Agent › Subscriptions' : cantRun(sub, now) ? 'At its usage limit' : undefined}
+        onClick={() => void api.subscriptions.pick(channel, runtime, follows ? null : sub.id)}
+      >
+        {follows ? (projects ? 'Project: ' : 'Default: ') : ''}
+        <span translate="no">{sub.name}</span>
+        {cantRun(sub, now) ? <span className={s.subOff} aria-hidden /> : null}
+      </button>
+    );
+  };
+  return (
+    <div className={s.thinking}>
+      <div className={s.thinkingHead}>
+        <span className={s.thinkingLabel}>Subscription</span>
+        <span className={s.thinkingDetail}>{picked ? 'Picked for this chat' : projects ? 'This project’s default' : 'Your default for this agent'}</span>
+      </div>
+      <div className={s.subs} role="radiogroup" aria-label="Subscription">
+        {pill(followed, true)}
+        {list.map((sub) => pill(sub, false))}
+      </div>
+    </div>
   );
 }
 
