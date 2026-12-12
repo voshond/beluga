@@ -326,6 +326,7 @@ interface GhPr {
   autoMergeRequest?: unknown;
   headRefOid?: string;
   mergedAt?: string;
+  mergeCommit?: { oid?: string } | null;
   isCrossRepository?: boolean;
   maintainerCanModify?: boolean;
   headRepository?: { name?: string } | null;
@@ -361,6 +362,7 @@ function toPr(raw: GhPr): PullRequest | undefined {
     ...(open && raw.autoMergeRequest ? { autoMerge: true } : {}),
     ...(typeof raw.headRefOid === 'string' && raw.headRefOid ? { head: raw.headRefOid } : {}),
     ...(Number.isFinite(mergedAt) ? { mergedAt } : {}),
+    ...(state === 'MERGED' && typeof raw.mergeCommit?.oid === 'string' && /^[0-9a-f]{7,64}$/i.test(raw.mergeCommit.oid) ? { mergeCommit: raw.mergeCommit.oid } : {}),
     ...(fork ? { fork } : {}),
     ...(open ? mergeStateOf(raw) : {}),
   };
@@ -411,7 +413,7 @@ export function parsePrList(json: string): Map<string, PullRequest> | undefined 
   return out;
 }
 
-const PR_FIELDS = 'number,url,state,title,isDraft,statusCheckRollup,reviewDecision,mergeable,mergeStateStatus,autoMergeRequest,headRefOid,mergedAt';
+const PR_FIELDS = 'number,url,state,title,isDraft,statusCheckRollup,reviewDecision,mergeable,mergeStateStatus,autoMergeRequest,headRefOid,mergedAt,mergeCommit';
 /** What says where a fork's pull request lives (PullRequest.fork). */
 const FORK_FIELDS = 'isCrossRepository,maintainerCanModify,headRepository,headRepositoryOwner,headRefName';
 /** How many PRs one `gh pr list` asks for. */
