@@ -121,7 +121,7 @@ describe('OpenUI never phones home', () => {
 
   it('sets it in every script that installs packages', () => {
     const scripts = (dir: string): string[] => readdirSync(path.join(ROOT, dir), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? scripts(`${dir}/${e.name}`) : /\.(sh|mjs)$/.test(e.name) ? [`${dir}/${e.name}`] : []));
-    const runs = (file: string): boolean => installs.test(read(file).replace(/echo "[^"]*"/g, ''));
+    const runs = (file: string): boolean => installs.test(read(file).replace(/echo "[^"]*"/g, '').replace(/^\s*\/\/.*$/gm, ''));
     const found = scripts('scripts').filter(runs);
     expect(found.length).toBeGreaterThan(0);
     for (const file of found) expect(read(file), file).toMatch(/OPENUI_TELEMETRY_DISABLED=1/);
