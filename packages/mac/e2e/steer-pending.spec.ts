@@ -40,14 +40,13 @@ test('a steered message is sent, not read, until Claude reads it; Send now stops
   await composer(page).press('Alt+Enter');
   const message = page.locator('[data-index]', { hasText: 'look at the webhook retries first' }).first();
   const waiting = message.locator('[data-steer-waiting="next_step"]');
-  await expect(waiting).toContainText('Sent · Claude reads it after its current step');
-  // No note card of its own. Unread, it waits below the working turn (BLG-47): the last row, the one working line just above it.
+  await expect(waiting).toHaveAttribute('aria-label', 'Waiting: Claude reads this after its current step');
+  // No note card of its own; it waits as the chat's last row, below the one working line.
   await expect(page.getByText('Your agent reads this after its current step')).toHaveCount(0);
   await expect(page.locator('[data-working]')).toHaveCount(1);
-  await expect.poll(async () => {
-    const rows = await rowsInOrder(page);
-    return Boolean(rows.at(-1)?.text.includes('look at the webhook retries first') && rows.at(-2)?.working);
-  }).toBe(true);
+  let rows = await rowsInOrder(page);
+  expect(rows.at(-1)?.text).toContain('look at the webhook retries first');
+  expect(rows.findIndex((r) => r.working)).toBe(rows.length - 2);
   // The box says how to send it now.
   await expect(page.locator('[class*="legend"]')).toContainText('⌥⇧↩ send now');
   await page.waitForTimeout(400);
@@ -102,7 +101,7 @@ test('a second steer joins the first without stopping the step; Cancel takes one
 
   // Cancel the second: it leaves the chat, its words are back in the box; the first still waits.
   await composer(page).fill('');
-  await second.getByRole('button', { name: 'Cancel' }).click();
+  await second.getByRole('button', { name: 'Take back' }).click();
   await expect(page.locator('[data-index]', { hasText: 'and skip the e2e part' })).toHaveCount(0, { timeout: 5_000 });
   await expect(composer(page)).toHaveValue('and skip the e2e part');
   await expect(first.locator('[data-steer-waiting="next_step"]')).toBeVisible();

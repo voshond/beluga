@@ -67,9 +67,10 @@ export function planStatus(view: Pick<PlanView, 'plan' | 'next'>): { readonly la
   if (plan.status === 'done' && !plan.draft && next.kind === 'ship' && next.repos) {
     const closed = next.repos.some((r) => !r.shipped && r.pr?.state === 'CLOSED');
     const merged = next.repos.filter((r) => r.shipped).length;
-    return closed ? { label: 'PR closed', tone: 'warn' } : merged ? { label: `${merged}/${next.repos.length} merged`, tone: 'accent' } : next.repos.some((r) => r.pr) ? { label: 'PRs open', tone: 'accent' } : { label: 'Ready to ship', tone: 'accent' };
+    // An open PR waits on GitHub (checks, review), not on you here: no dot. Nothing opened yet: Ship is yours.
+    return closed ? { label: 'PR closed', tone: 'warn' } : merged ? { label: `${merged}/${next.repos.length} merged`, tone: 'accent' } : next.repos.some((r) => r.pr) ? { label: 'PRs open', tone: 'info' } : { label: 'Ready to ship', tone: 'accent' };
   }
-  if (plan.status === 'done' && !plan.draft) return next.kind === 'ship' ? { label: plan.pr?.state === 'CLOSED' ? 'PR closed' : plan.pr ? 'PR open' : 'Ready to ship', tone: plan.pr?.state === 'CLOSED' ? 'warn' : 'accent' } : { label: 'Done', tone: 'ok' };
+  if (plan.status === 'done' && !plan.draft) return next.kind === 'ship' ? { label: plan.pr?.state === 'CLOSED' ? 'PR closed' : plan.pr ? 'PR open' : 'Ready to ship', tone: plan.pr?.state === 'CLOSED' ? 'warn' : plan.pr ? 'info' : 'accent' } : { label: 'Done', tone: 'ok' };
   if (plan.draft) return { label: 'Changes proposed', tone: 'accent' };
   if (plan.paused) return { label: 'Paused', tone: 'muted' };
   switch (next.kind) {

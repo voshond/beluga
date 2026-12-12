@@ -37,6 +37,7 @@ import { ContextMeter } from './ContextMeter.js';
 import { HonchoSign } from './HonchoSign.js';
 import { McpChip } from './McpChip.js';
 import { boxChats, plainWords } from './chat-box.js';
+import { taskByKey, taskKeysAsMentions } from '@beluga/shared/task-refs.js';
 import { RunsOnLabel, RunsOnPicker } from './RunsOn.js';
 import { sendToComputer, useStartDeps } from '../machines/start-there.js';
 import { EDIT_ANSWER_EVENT } from './QuestionGroup.js';
@@ -243,7 +244,14 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   // Comments on the changes waiting above the box (CommentCards): enough to send on their own.
   const commentsWaiting = useWaitingComments(draftKey).length > 0;
   // A chat's link pasted here becomes a chip. In a friend's worktree, one of yours can take a copy along (see send).
+  // A task's key (a task card's copy button, BLG-1256) becomes its "@KEY" chip.
   const chipLinks = (text: string): string | undefined => {
+    const tasks = taskKeysAsMentions(text, (k) => (mentionWorld.tasks ? taskByKey(k, mentionWorld.tasks)?.key : undefined));
+    if (tasks) {
+      const el = ref.current;
+      const before = el ? el.value.slice(0, el.selectionStart) : '';
+      return `${before && !/\s$/.test(before) ? ' ' : ''}${tasks} `;
+    }
     const words = chatLinksToMentions(text, (r) => chatChipOf(resolveChat(client.store.getState(), r)).label);
     return words && boxChats(words);
   };
@@ -372,13 +380,15 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   // A schedule for this chat (BLG-400, BLG-1023): '/schedule ' turns the box into one (schedule-mode.tsx).
   // Not in a Your Mac chat Beluga made for itself (a sentinel run's).
   const canScheduleHere = useApp((st) => canSchedule(channel, Boolean(shared), st.assistant.chats));
-  const sched = useScheduleMode({ channel, can: canScheduleHere, words: () => ui.get().buffer, clear: () => ui.patch({ buffer: '', cursor: 0 }) });
-  // Who builds a plan made here: only while planning, and only with someone else to pick (BLG-1023).
-  const builds = (channel.startsWith('ws:') || channel === 'draft') && mode !== 'act' && !sched.on && buildWith.show;
   const [asideIn, setAsideIn] = useState<string | undefined>(undefined);
   const aside = canBtw && asideIn === channel;
+  // A message that starts with a time: a card offers to schedule it (BLG-1267). Only an ordinary one in a chat.
+  const offerTime = !aside && !pending && !draftProject && state.view.kind !== 'draft' && !buffer.trimStart().startsWith('/');
+  const sched = useScheduleMode({ channel, can: canScheduleHere, offer: offerTime, words: () => ui.get().buffer, clear: () => ui.patch({ buffer: '', cursor: 0 }) });
+  // Who builds a plan made here: only while planning, and only with someone else to pick (BLG-1023).
+  const builds = (channel.startsWith('ws:') || channel === 'draft') && mode !== 'act' && !sched.on && buildWith.show;
   const btwOpen = useApp((st) => Boolean(st.btw?.[channel]));
-  const canCreate = Boolean(buffer.trim() && !buffer.trim().startsWith('/')) || Boolean(worktree.name.trim());
+  const canCreate = Boolean(buffer.trim() && !buffer.trim().startsWith('/')) || Boolean(worktree.name.trim()) || Boolean(worktree.task);
 
   // "@" typed in the middle of the words too: what's typed up to the caret.
   const caret = useCaret(buffer, ref);
@@ -526,6 +536,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   setRef.current = set;
   /** The first message of a new worktree starts it (on the chosen branch, with the chosen name). */
   const createWorktree = (projectId: string, text: string): void => {
+    if (worktree.task) return startOnTask(projectId, worktree.task, text);
     const name = worktree.name.trim();
     // Seen as its terminal (Settings › Terminal): the terminal opens on this message (BLG-553).
     const terminal = Boolean(text.trim()) && sendsToTerminal(client.store.getState(), getPrefs(), 'draft', worktreeAgent?.runtime);
@@ -565,6 +576,24 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
       ahead?.drop();
       keepWords(text);
       toast(client, `Couldn't create the worktree: ${errorText(err)}`, 'error');
+    });
+  };
+  /**
+   * A board task picked in the Name field: the board starts it (a worktree named after it, linked
+   * to it, In Progress) and its agent gets the brief, with the words in the box after it.
+   */
+  const startOnTask = (projectId: string, task: string, text: string): void => {
+    const st = client.store.getState();
+    const planning = armed ? { mode: 'tasks' as const } : st.planMode.draft === true ? { mode: 'plan' as const } : {};
+    const base = baseOf(worktree, projectId);
+    worktreeChoices.delete(scopedKey(machine, projectId));
+    setWorktreeState({ name: '' });
+    disarm();
+    drafts.delete(boxKey);
+    void api.board.start(task, { claude: true, ...(base ? { base } : {}), ...(worktree.agent ? { agent: worktree.agent } : {}), ...planning, ...(text.trim() ? { note: text } : {}) }).catch((err: unknown) => {
+      keepWords(text);
+      setWorktree({ ...worktree, task });
+      toast(client, `Couldn't start ${task}: ${errorText(err)}`, 'error');
     });
   };
   /** Held for a computer that can't take it now: the words go back in the box, nothing was sent. */
@@ -702,7 +731,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
       putFilesBack();
       notes?.putBack();
     };
-    if (!text && !(draftProject && worktree.name.trim())) {
+    if (!text && !(draftProject && (worktree.name.trim() || worktree.task))) {
       if (draftProject) toast(client, 'Describe the task, or give the worktree a name', 'info');
       return;
     }
@@ -810,7 +839,8 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
       return;
     }
     if (e.key === 'Escape') {
-      if (sched.on) sched.leave();
+      if (sched.offering) sched.keepWords();
+      else if (sched.on) sched.leave();
       else if (aside) setAsideIn(undefined);
       else if (pending) ui.patch({ pending: undefined, buffer: '' });
       else if (to) ui.patch({ to: undefined });
@@ -866,6 +896,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
       {canBtw ? <BtwCard channel={channel} /> : null}
       <QueueTray queue={queue} selfName={state.self?.name ?? ''} onEdit={(prompt) => void editQueued(prompt)} />
       {keys.card}
+      {keys.asking ? null : sched.card}
       <div
         ref={boxRef}
         style={effects ? (fireVars(prefs.maxFire) as React.CSSProperties) : undefined}
@@ -945,7 +976,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
         <DictationStrip box={ref} />
         <div className={s.inputWrap}>
           {keys.marks}
-          <MentionHighlighter text={buffer} world={mentionWorld} input={ref} className={s.input ?? ""} keys={keys.names} entering={keys.entering} commands={commandNames} />
+          <MentionHighlighter text={buffer} world={mentionWorld} input={ref} className={s.input ?? ""} keys={keys.names} entering={keys.entering} commands={commandNames} time={sched.span} />
           <textarea
             ref={ref}
             className={`${s.input} ${s.overHighlight} selectable`}
@@ -982,6 +1013,9 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
                 <Icon name="chevronDown" size={9} />
               </button>
             </ActionsDropdown>
+          ) : sched.on ? (
+            // Scheduling: one chip says when it sends; its menu changes that, or sends now instead.
+            sched.chip
           ) : !shared ? (
             <ActionsDropdown
               align="start"
@@ -996,23 +1030,13 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
                 ...(channel.startsWith('ws:') ? [{ ...autopilot.item, separate: !builds }] : []),
               ]}
             >
-              {sched.on ? (
-                <button type="button" className={cx(s.chip, s.chipOn)} title="Scheduled: sent into this chat later, or again and again" aria-label="Mode: Schedule">
-                  <Icon name="clock" size={12} />
-                  <span className={s.chipLabel}>Schedule</span>
-                  <Icon name="chevronDown" size={9} />
-                </button>
-              ) : (
-                <button type="button" className={cx(s.chip, mode !== 'act' && s.chipOn)} title={mode === 'tasks' ? MODE_INFO[mode].hint : `${MODE_INFO[mode].hint} (${shortcutKeys('composer-mode') ?? 'Settings › Keyboard'} switches acting and planning first)`} aria-label={`Mode: ${MODE_INFO[mode].label}`}>
-                  <Icon name={mode === 'tasks' ? 'graph' : 'wand'} size={12} />
-                  <span className={s.chipLabel}>{MODE_INFO[mode].label}</span>
-                  <Icon name="chevronDown" size={9} />
-                </button>
-              )}
+              <button type="button" className={cx(s.chip, mode !== 'act' && s.chipOn)} title={mode === 'tasks' ? MODE_INFO[mode].hint : `${MODE_INFO[mode].hint} (${shortcutKeys('composer-mode') ?? 'Settings › Keyboard'} switches acting and planning first)`} aria-label={`Mode: ${MODE_INFO[mode].label}`}>
+                <Icon name={mode === 'tasks' ? 'graph' : 'wand'} size={12} />
+                <span className={s.chipLabel}>{MODE_INFO[mode].label}</span>
+                <Icon name="chevronDown" size={9} />
+              </button>
             </ActionsDropdown>
           ) : null}
-          {/* Scheduling: when it sends, beside the mode. */}
-          {sched.on ? sched.chip : null}
           {/* Planning, built by another agent: who, beside the mode (× to have the agent here build it). */}
           {builds && buildWith.builder ? <BuildWithChip builder={buildWith.builder} clear={buildWith.clear} /> : null}
           {!shared ? <AutopilotChip channel={channel} /> : null}
@@ -1045,7 +1069,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
           ) : null}
           {!readOnly ? <MicButton box={ref} /> : null}
           {draftProject ? (
-            <Tip label={worktree.name.trim() && !buffer.trim() ? `Create ${worktree.name.trim()} without a task` : `Make the branch and folder, then ${worktreeAgent ? agentName(worktreeAgent) : agent} starts on the task`} keys={sendKeys}>
+            <Tip label={worktree.task ? `Start ${worktree.task} in a new worktree: ${worktreeAgent ? agentName(worktreeAgent) : agent} gets its brief${buffer.trim() ? ' and your words' : ''}` : worktree.name.trim() && !buffer.trim() ? `Create ${worktree.name.trim()} without a task` : `Make the branch and folder, then ${worktreeAgent ? agentName(worktreeAgent) : agent} starts on the task`} keys={sendKeys}>
               <button type="button" className={cx(d.create, canCreate && d.createReady)} onClick={() => send(false)} aria-disabled={!canCreate}>
                 <Icon name="branch" size={12} />
                 Create Worktree
@@ -1053,7 +1077,7 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
               </button>
             </Tip>
           ) : sched.on ? (
-            sched.button(Boolean(buffer.trim()), () => send(false), sendKeys)
+            sched.button(() => send(false), sendKeys)
           ) : aside ? (
             <Tip label="Ask on the side: the answer shows above the box, the conversation never sees it" keys={sendKeys}>
               <button type="button" className={cx(s.send, buffer.trim() && s.sendReady)} onClick={() => send(false)} aria-label="Ask on the side" disabled={!buffer.trim()}>

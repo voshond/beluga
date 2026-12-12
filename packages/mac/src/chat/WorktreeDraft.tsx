@@ -1,7 +1,6 @@
 import type { AgentRef } from '@beluga/protocol.js';
 import type { Effort } from '@beluga/shared/settings-schema.js';
 import { useEffect, useState } from 'react';
-import { Icon } from '../components/Icon.js';
 import type { BranchList } from '@beluga/workspaces/types.js';
 import { Select, type SelectOption } from '../components/Select.js';
 import { branchOptions } from './branch-options.js';
@@ -11,6 +10,8 @@ import s from './draft.module.css';
 import { baseChoice, liveBaseChoice, pruneBaseChoice, rememberBase } from './base-choice.js';
 import { landChoice, rememberLand } from './land-choice.js';
 import { CopyField } from './CopyField.js';
+import { TaskNameField } from './TaskNameField.js';
+import { useProjectIcon } from '../lib/projects.js';
 import type { CopyKind } from '@beluga/shared/worktree-copy.js';
 
 /** What a new worktree starts from and is called (empty name: Beluga names it from the task). */
@@ -27,6 +28,8 @@ export interface WorktreeChoice {
   readonly land?: boolean;
   /** An instant or a full copy, picked for this one (BLG-1051). Unset: as the project's setting says. */
   readonly copy?: CopyKind;
+  /** A task on the board (its key), picked in the Name field: the worktree starts on it, named after it. */
+  readonly task?: string;
 }
 
 /** Whether this new worktree goes straight to main: picked in its box, else your last pick in the project. */
@@ -50,11 +53,13 @@ export function thenOptions(into: string): Array<SelectOption<Then>> {
 
 /**
  * The top of the message box for a new worktree: which project, the branch it starts from
- * (a pop-up, searchable when there are many) and an optional name. The task below is Claude's first message.
+ * (a pop-up, searchable when there are many) and an optional name or board task. The words below are Claude's first message.
  */
 export function WorktreeDraft({ projectId, choice, onChange }: { projectId: string; choice: WorktreeChoice; onChange: (c: WorktreeChoice) => void }) {
   const api = useApi();
   const project = useApp((st) => st.projects.find((p) => p.id === projectId));
+  // The project's own app icon or logo; none: no icon at all.
+  const icon = useProjectIcon(projectId);
   const [branches, setBranches] = useState<BranchList>();
   useEffect(() => {
     let alive = true;
@@ -76,7 +81,7 @@ export function WorktreeDraft({ projectId, choice, onChange }: { projectId: stri
   return (
     <div className={s.draft} role="group" aria-label="New worktree">
       <span className={s.project}>
-        <Icon name="branch" size={12} />
+        {icon ? <img className={s.projectIcon} src={icon} alt="" width={16} height={16} draggable={false} /> : null}
         {project?.name ?? 'Project'}
       </span>
       <label className={s.field}>
@@ -88,25 +93,16 @@ export function WorktreeDraft({ projectId, choice, onChange }: { projectId: stri
             }} options={branchOptions(options, branches?.base, branches?.remotes)} searchPlaceholder="Find a branch" />
         </Tip>
       </label>
-      <label className={s.field}>
-        <span className={s.fieldLabel}>Name</span>
-        <input
-          className={`${s.name} selectable`}
-          aria-label="Worktree name"
-          placeholder="from the task"
-          value={choice.name}
-          maxLength={60}
-          spellCheck={false}
-          onChange={(e) => onChange({ ...choice, name: e.target.value })}
-          onKeyDown={(e) => {
-            // Return in the name goes to the task (or creates it when there's no task).
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              document.dispatchEvent(new CustomEvent('beluga:focus-composer'));
-            }
-          }}
-        />
-      </label>
+      <TaskNameField
+        projectId={projectId}
+        name={choice.name}
+        task={choice.task}
+        onName={(name) => onChange({ ...choice, name })}
+        onTask={(task) => {
+          const { task: _was, ...rest } = choice;
+          onChange(task ? { ...rest, task, name: '' } : rest);
+        }}
+      />
       <ThenField projectId={projectId} base={base} land={choice.land} onChange={(land) => onChange({ ...choice, land })} />
       <CopyField projectId={projectId} copy={choice.copy} onChange={(copy) => onChange({ ...choice, copy })} />
     </div>

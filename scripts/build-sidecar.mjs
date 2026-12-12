@@ -41,6 +41,9 @@ mkdirSync(out, { recursive: true });
 cpSync(path.join(root, 'dist'), path.join(out, 'dist'), { recursive: true });
 copyFileSync(path.join(root, 'package.json'), path.join(out, 'package.json'));
 copyFileSync(path.join(root, 'package-lock.json'), path.join(out, 'package-lock.json'));
+// The root package.json's postinstall (node scripts/patch-hyperdht.mjs) runs in this install too.
+mkdirSync(path.join(out, 'scripts'), { recursive: true });
+copyFileSync(path.join(root, 'scripts/patch-hyperdht.mjs'), path.join(out, 'scripts/patch-hyperdht.mjs'));
 // The UI for a browser, beside the engine (dist/../web, where src/daemon/web-static.ts looks): the
 // app's web port serves it. Source maps stay out (most of the build's size, never needed to run).
 // --no-web: scripts/build-server.mjs ships its own copy.
