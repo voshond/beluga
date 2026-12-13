@@ -95,3 +95,17 @@ const compare = (a: Omit<RecallMatch, 'more'>, b: Omit<RecallMatch, 'more'>, ord
   if (order === 'oldest') return a.ts - b.ts;
   return b.matched.length - a.matched.length || b.inTitle - a.inTitle || b.ts - a.ts;
 };
+
+/** A one-line excerpt around the match: "…the auth middleware rejects…" */
+export function snippet(hit: { readonly text: string; readonly at: number }, width: number): { before: string; match: string; after: string } {
+  const flat = hit.text.replace(/\s+/g, ' ');
+  // Positions shift when whitespace collapses; find the match again in the flat text.
+  const original = hit.text.slice(hit.at).split(/\s+/)[0] ?? '';
+  const at = Math.max(0, flat.toLowerCase().indexOf(original.toLowerCase()));
+  const lead = Math.max(0, Math.floor(width / 3));
+  const start = Math.max(0, at - lead);
+  const shown = flat.slice(start, start + Math.max(10, width));
+  const rel = at - start;
+  const end = Math.min(shown.length, rel + original.length);
+  return { before: (start > 0 ? '…' : '') + shown.slice(0, rel), match: shown.slice(rel, end), after: shown.slice(end) + (start + shown.length < flat.length ? '…' : '') };
+}

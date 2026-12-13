@@ -41,6 +41,7 @@ import { type ChatTriage, triageKey } from './triage/model.js';
 import type { CompanionSlice } from '../companion/protocol.js';
 import type { AskedMark } from '../shared/question-group.js';
 import type { ReactionEvent } from '../shared/reactions.js';
+import { INBOX_NEW_CHATS_DEFAULT, type InboxNewChats } from '../shared/inbox-order.js';
 import { WRITING_STYLE_DEFAULT } from '../shared/writing-style.js';
 import { type ChatReactAction, reactOnLog } from './chat-reactions.js';
 import { type LearnedMark, MAX_LEARNED } from '../shared/learned.js';
@@ -464,8 +465,12 @@ export interface Prefs {
   readonly prTitleRule?: string;
   /** How a new worktree is named from its first message, for projects without a rule of their own. */
   readonly worktreeNameRule?: string;
-  /** Your naming rules per project (by project name), over the two above and the project's beluga.json. */
+  /** A small model titles a new chat from its first message (core/workspace-controller.ts); off: the title is that message's start. */
+  readonly generateChatTitles: boolean;
+  /** Your naming rules per project (by project name), over the rules above and the project's beluga.json. */
   readonly projectNaming?: Readonly<Record<string, NamingRules>>;
+  /** Checks after a merge whose failure doesn't fail the deploy, per project (by project name; core/ci/deploy.ts checkKey). */
+  readonly uncountedChecks?: Readonly<Record<string, readonly string[]>>;
   readonly contextMeter: boolean;
   /** Compact a conversation on its own when its context passes `autoCompactAt` percent. */
   readonly autoCompact: boolean;
@@ -495,6 +500,10 @@ export interface Prefs {
   readonly threadLimits: ThreadLimits;
   /** Sort chats into Inbox, Working, Later and Settled (core/triage). Off: nothing settles, and triage.json only keeps Remind Me Later. */
   readonly chatCategories: boolean;
+  /** A proposal (core/assistant): every chat with no project can use this computer's tools, and Your Mac's chats move into Chats. */
+  readonly yourMacInChats: boolean;
+  /** Where a chat that newly comes to the Inbox goes, with the categories on (shared/inbox-order.ts). */
+  readonly inboxNewChats: InboxNewChats;
   /** A merged PR settles its chat. */
   readonly settleOnMerge: boolean;
   /** Days without activity before a chat settles; 0: never. */
@@ -985,6 +994,7 @@ export const DEFAULT_PREFS: Prefs = {
   startMode: 'act',
   autoSetup: true,
   branchPrefix: BRANCH_PREFIX_DEFAULT,
+  generateChatTitles: false,
   contextMeter: true,
   autoCompact: false,
   autoCompactAt: AUTO_COMPACT_DEFAULT,
@@ -1002,6 +1012,8 @@ export const DEFAULT_PREFS: Prefs = {
   threadOffer: 'ask',
   threadLimits: THREAD_LIMITS_DEFAULT,
   chatCategories: false,
+  yourMacInChats: false,
+  inboxNewChats: INBOX_NEW_CHATS_DEFAULT,
   settleOnMerge: true,
   settleIdleDays: SETTLE_IDLE_DAYS_DEFAULT,
   archiveSettledDays: ARCHIVE_SETTLED_DAYS_DEFAULT,
@@ -1040,7 +1052,7 @@ export const DEFAULT_PREFS: Prefs = {
 
 /** The preference fields out of saved settings. */
 export function prefsFrom(settings: Partial<Settings>): Prefs {
-  const picked = Object.fromEntries(Object.keys(DEFAULT_PREFS).concat(['model', 'effort', 'defaultAgent', 'projectAgents', 'buildWith', 'prTitleRule', 'worktreeNameRule', 'projectNaming', 'shell', 'projectsHome']).filter((k) => settings[k as keyof Settings] !== undefined).map((k) => [k, settings[k as keyof Settings]]));
+  const picked = Object.fromEntries(Object.keys(DEFAULT_PREFS).concat(['model', 'effort', 'defaultAgent', 'projectAgents', 'buildWith', 'prTitleRule', 'worktreeNameRule', 'projectNaming', 'uncountedChecks', 'shell', 'projectsHome']).filter((k) => settings[k as keyof Settings] !== undefined).map((k) => [k, settings[k as keyof Settings]]));
   return { ...DEFAULT_PREFS, ...picked };
 }
 

@@ -1,3 +1,4 @@
+import { ASSISTANT_TITLE, COMPUTER_WORD } from '@beluga/shared/assistant.js';
 import { baseName } from '@beluga/shared/os-path.js';
 import { DONE_BUTTON_CHOICES, SHIP_BUTTON_CHOICES, isDoneButton, isShipButton } from '../lib/ship-button.js';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -329,6 +330,9 @@ function Appearance() {
             ]}
           />
         </Row>
+        <Row label={`${ASSISTANT_TITLE} in Chats`} detail={`A proposal: every chat with no project can take screenshots, look at this ${COMPUTER_WORD} and start work, and ${ASSISTANT_TITLE}’s chats move into Chats. Off shows them as before.`}>
+          <Switch label={`${ASSISTANT_TITLE} in Chats`} on={daemonPrefs.yourMacInChats} onChange={(on) => void api.session.setPrefs({ yourMacInChats: on })} />
+        </Row>
         <Row label="Sidebar categories" detail="Sort chats into Inbox, Working, Later and Settled, in place of Unread and Chats.">
           <Switch label="Sidebar categories" on={daemonPrefs.chatCategories} onChange={turnCategories} />
         </Row>
@@ -337,6 +341,17 @@ function Appearance() {
         </Row>
         {daemonPrefs.chatCategories ? (
           <>
+            <Row label="New chats in the Inbox" detail="At the bottom, the chat waiting longest is first. What needs you stays on top.">
+              <Select
+                label="New chats in the Inbox"
+                value={daemonPrefs.inboxNewChats}
+                onChange={(v) => void api.session.setPrefs({ inboxNewChats: v })}
+                options={[
+                  { value: 'top', label: 'Top' },
+                  { value: 'bottom', label: 'Bottom' },
+                ]}
+              />
+            </Row>
             <Row label="Settle when a pull request merges" detail="The chat moves to Settled when its pull request merges.">
               <Switch label="Settle when a pull request merges" on={daemonPrefs.settleOnMerge} onChange={(v) => void api.session.setPrefs({ settleOnMerge: v })} />
             </Row>
@@ -700,6 +715,9 @@ function Workspaces() {
         <BranchPrefixRow />
         <ProjectsHomeRow />
         <WorktreeNameRow />
+        <Row label="Generate chat titles" detail="A small, fast model of your default agent titles each new chat from your first message. A first message of one or two words stays the title. Off: the title is the start of your message.">
+          <Switch label="Generate chat titles" on={p.generateChatTitles} onChange={(v) => void api.session.setPrefs({ generateChatTitles: v })} />
+        </Row>
         <PrTitleRow />
         <FetchEveryRow />
         <ShipButtonRow />

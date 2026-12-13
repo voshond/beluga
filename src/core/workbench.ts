@@ -39,7 +39,7 @@ import { buildNameAppend, buildSetupAppend } from '../agent/prompt.js';
 import { claudeCodeCommand } from '../agent/claude-code.js';
 import { CONTINUE_PROMPT } from '../shared/run-failure.js';
 import type { NoticeEvent } from './notify.js';
-import { type SearchSource, searchConversations } from './search.js';
+import { type SearchSource, rankChats } from './search.js';
 import { type LogItem, type MergedMark, type Prefs, type Store, mergedText, shippedText } from './store.js';
 import type { Effort } from '../shared/settings-schema.js';
 import { lastLogAt } from './triage/facts.js';
@@ -2534,7 +2534,8 @@ export class Workbench {
   /** Search every conversation: open ones, saved ones and archived ones. */
   search(query: string): void {
     const sources = this.searchSources();
-    const hits = searchConversations(query, sources);
+    // The state keeps what the screens draw, not every match.
+    const hits = rankChats(query, sources, this.now()).map(({ score: _score, matches: _matches, ...hit }) => hit);
     this.deps.store.dispatch({ type: 'search', search: { query, hits, searched: sources.length } });
   }
 
@@ -2560,16 +2561,18 @@ export class Workbench {
       if (initiativeChatOf(channel) && !initiative) continue;
       const items = state.log.filter((l) => l.channel === channel);
       const place = ws ? placeOf(ws) : shared ? shared.name : channel === 'room' ? 'Group chat' : isAssistant(channel) ? macChatPlace(channel, items) : initiative ? initiativeChatPlace(initiative, channel, items) : channel;
-      sources.push({ channel, place, items, archived: ws?.archived });
+      const title = ws ? ws.name : shared ? shared.name : isAssistant(channel) ? assistantChatTitle(channel, items) : undefined;
+      sources.push({ channel, place, items, archived: ws?.archived, ...(title ? { title } : {}) });
     }
     for (const ws of this.manager.list.flatMap((p) => p.workspaces)) {
       const channel = `ws:${ws.id}`;
       if (loaded.has(channel)) continue;
       const items = this.manager.loadHistory<LogItem>(ws.id);
-      if (items.length) sources.push({ channel, place: placeOf(ws), items, archived: ws.archived });
+      // A worktree with no history yet is still found by its name.
+      sources.push({ channel, place: placeOf(ws), items, archived: ws.archived, title: ws.name });
     }
     for (const { channel, place, items } of this.deps.savedChats?.(loaded) ?? []) {
-      if (items.length) sources.push({ channel, place: place ?? macChatPlace(channel, items), items });
+      if (items.length) sources.push({ channel, place: place ?? macChatPlace(channel, items), items, title: assistantChatTitle(channel, items) });
     }
     return sources;
   }

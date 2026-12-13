@@ -9,6 +9,7 @@ import { createInitiativeQuestionTools, createInitiativeTools } from './initiati
 import { createMemoryTools } from './memory-tools.js';
 import { createPhoneTools } from './phone-tools.js';
 import { createPlanTools } from './plan-tools.js';
+import { createPreviewTools } from './preview-tools.js';
 import { createSentinelTools } from './sentinel-tools.js';
 import { createSkillTools } from './skill-tools.js';
 import { createTaskTools } from './task-tools.js';
@@ -65,5 +66,7 @@ export function runToolSuites(input: AgentRunInput, bridge: RoomBridge, shelf: V
     ...(input.initiativeQuestions && !askOnly ? { beluga_initiatives: createInitiativeQuestionTools(input.initiativeQuestions) } : {}),
     ...(input.initiativeReport && !askOnly ? { beluga_initiatives: createInitiativeTools(input.initiativeReport) } : {}),
     beluga_view: createViewTools(shelf, cwd),
+    // Live previews on (Settings › Experimental): a preview checked before it's shown.
+    ...(input.previewTools ? { beluga_preview: createPreviewTools(input.previewTools) } : {}),
   };
 }

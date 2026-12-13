@@ -441,7 +441,7 @@ test('New Plan with no project known (⌘K) asks which project, and the title fo
   await page.goto('/');
   await expect(sidebar(page)).toBeVisible();
   await page.keyboard.press('Meta+K');
-  await page.getByPlaceholder('Go to, do, or start anything…').fill('New Plan');
+  await page.getByPlaceholder('Find a chat, or go to, do or start anything…').fill('New Plan');
   await page.getByRole('option', { name: /^New Plan/ }).first().click();
   const sheet = page.getByRole('dialog', { name: /^Plan in / });
   const picker = sheet.getByRole('combobox', { name: 'Project' });

@@ -220,6 +220,8 @@ export interface AgentRunInput {
   readonly dashboardTools?: DashboardTools;
   /** Your own runs: the notes of calls you were in (core/calls, BLG-715), to look up, never pasted in. */
   readonly callNotesTools?: CallNotesTools;
+  /** Live previews on: check a preview before showing it (agent/preview-tools.ts). */
+  readonly previewTools?: PreviewTools;
   /** Your own runs: your MCP servers, and signing in to one from the chat (core/mcp-sign-in.ts). */
   readonly mcpTools?: McpTools;
   /** Your own runs: find and read other chats (core/chat-links); never a friend's or a guest's. */
@@ -895,10 +897,17 @@ export interface ChatTools {
   send(ref: string, text: string, opts: { readonly mode?: 'queue' | 'steer'; readonly reply?: 'none' | 'wanted'; readonly requestId?: string }): Promise<string>;
   /** The final answer of the run that read a message this chat sent, or its state at the timeout. */
   wait(messageId: string, timeoutSec?: number): Promise<string>;
+  /** Settle this run's own chat when the run ends. Its answer says so, or it throws why it can't. */
+  settle(): string;
   /** The chats this run may read, newest activity first. */
   list(opts: { readonly query?: string; readonly state?: 'idle' | 'working' | 'archived'; readonly limit?: number }): string;
   /** A page of one chat, oldest first. `after` is the `next` position of the page before; `around` centres the page on a position (a search hit). */
   read(ref: string, opts: { readonly view?: 'messages' | 'activity'; readonly after?: string; readonly around?: string; readonly limit?: number }): string;
   /** Past messages from the chats this run may read, the best one per chat (core/chat-links/recall.ts): each hit with its chat, when, and the lines around it. */
-  search(query: string, opts: { readonly limit?: number; readonly order?: 'relevance' | 'newest' | 'oldest'; readonly after?: string; readonly before?: string }): string;
+  search(query: string, opts: { readonly state?: 'idle' | 'working' | 'archived'; readonly limit?: number; readonly order?: 'relevance' | 'newest' | 'oldest'; readonly after?: string; readonly before?: string }): string;
+}
+
+/** A preview checked before it's shown (preview/check.ts): whether it draws, in words, and where its picture is. */
+export interface PreviewTools {
+  check(block: string): Promise<{ readonly ok: boolean; readonly text: string }>;
 }
