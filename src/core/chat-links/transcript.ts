@@ -4,11 +4,11 @@ import { STEERED_IN } from '../../shared/claude-notices.js';
 import { redactSecrets } from '../../shared/steps.js';
 import { chatLink, chatLinkOf, formatChatRef, parseChatRef } from '../../shared/chat-ref.js';
 import { fenced } from '../gateway/result.js';
-import { type SearchSource, snippet } from '../search.js';
+import type { SearchSource } from '../search.js';
 import { isSecretPath } from '../shares.js';
 import type { DomainState, LogItem } from '../store.js';
 import { type ChatRefusal, chatAccessOf } from './access.js';
-import { type RecallMatch, recall, timeBound } from './recall.js';
+import { type RecallMatch, recall, snippet, timeBound } from './recall.js';
 import { addressableChats, resolveChat } from './resolve.js';
 
 /**
@@ -30,6 +30,8 @@ export interface ChatToolsDeps {
   readonly sources?: () => readonly SearchSource[];
   /** Sending from this run (service.ts): the run's own chat decides who sends. Unset: this run can't send. */
   readonly messages?: Pick<ChatTools, 'send' | 'wait'>;
+  /** Settles the run's own chat when the run ends (core/triage); throws why it can't. */
+  readonly settle?: () => void;
 }
 
 type ChatItem = {
@@ -93,6 +95,11 @@ export function chatToolsOf(deps: ChatToolsDeps): ChatTools {
     ...(deps.messages ? {} : { readsOnly: true }),
     send: (ref, text, opts) => deps.messages?.send(ref, text, opts) ?? Promise.reject(new Error(NO_SENDS_HERE)),
     wait: (id, timeoutSec) => deps.messages?.wait(id, timeoutSec) ?? Promise.reject(new Error(NO_SENDS_HERE)),
+    settle: () => {
+      if (!deps.settle) throw new Error('This chat cannot settle here. The user can settle it in the Beluga app.');
+      deps.settle();
+      return 'The chat settles when this turn ends with success. It is not settled yet. A new message in the chat cancels this.';
+    },
     list: (opts) => listChats(deps, opts),
     read: (ref, opts) => readChat(deps, ref, opts),
     search: (query, opts) => searchChats(deps, query, opts),
@@ -178,6 +185,7 @@ function searchChats(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTo
   const readable = new Map(
     addressableChats(state)
       .filter((c) => c.channel !== deps.own && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
+      .filter((c) => !opts.state || resolveChat(state, c).state === opts.state)
       .map((c) => [c.channel, c]),
   );
   const items = new Map<string, ChatItem[]>();
@@ -300,6 +308,7 @@ function itemsOf(log: readonly LogItem[], channel: string, view: 'messages' | 'a
   return log.filter((l) => l.channel === channel).flatMap((l) => itemsFrom(l, view, clean));
 }
 
+/** `max`: the most characters an item keeps (search reads them whole). */
 function itemsFrom(l: LogItem, view: 'messages' | 'activity', clean: (text: string) => string, max = MAX_ITEM_CHARS): ChatItem[] {
   const item = (pos: string, ts: number, author: string, provenance: ChatItem['provenance'], kind: ChatItem['kind'], raw: string): ChatItem => itemOf(pos, ts, author, provenance, kind, clean(raw), max);
   if (l.type === 'chat') return [item(l.id, l.ts, l.name, l.byAgent ? 'agent' : 'person', 'message', l.text)];

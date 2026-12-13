@@ -68,12 +68,12 @@ describe('the board', () => {
   it('gives fixed points per unit of work, and places people by them', () => {
     const rows = boardRows(view, 'week', NOW);
     const by = Object.fromEntries(rows.map((r) => [r.person.name, r]));
-    // 1 point per 250 characters, 10 per PR, 1 per 20 agent minutes.
-    // bob: 9.6 + 40 + 1.5; kay: 4 + 20 + 3; mia: 2 + 0 + 6.
-    expect(by.bob!.points).toBeCloseTo(51.1);
-    expect(by.kay!.points).toBeCloseTo(27);
+    // 1 point per 250 characters, 5 per PR, 1 per 20 agent minutes.
+    // bob: 9.6 + 20 + 1.5; kay: 4 + 10 + 3; mia: 2 + 0 + 6.
+    expect(by.bob!.points).toBeCloseTo(31.1);
+    expect(by.kay!.points).toBeCloseTo(17);
     expect(by.mia!.points).toBeCloseTo(8);
-    expect(by.bob!.parts).toEqual({ chars: 9.6, prs: 40, agentMs: 1.5, tokens: 0 });
+    expect(by.bob!.parts).toEqual({ chars: 9.6, prs: 20, agentMs: 1.5, tokens: 0 });
     expect(rows.map((r) => r.person.name)).toEqual(['bob', 'kay', 'mia', 'ata']);
     expect(rows.map((r) => r.place)).toEqual([1, 2, 3, 4]);
     expect(by.ata!.waiting).toBe(true);
@@ -88,7 +88,7 @@ describe('the board', () => {
   });
 
   it('has no limit: more work is always more points', () => {
-    expect(pointsOf({ chars: 1_000_000, prs: 100, agentMs: 86_400_000 })).toEqual({ chars: 4000, prs: 1000, agentMs: 72 });
+    expect(pointsOf({ chars: 1_000_000, prs: 100, agentMs: 86_400_000 })).toEqual({ chars: 4000, prs: 500, agentMs: 72 });
     expect(pointsOf({ chars: 0, prs: 0, agentMs: 0 })).toEqual({ chars: 0, prs: 0, agentMs: 0 });
   });
 
@@ -134,10 +134,10 @@ describe('the board', () => {
     expect(dayTokenPoints(5_000_000)).toBeCloseTo(9.3, 1);
     expect(dayTokenPoints(100_000_000)).toBeCloseTo(24, 0);
     expect(dayTokenPoints(2_000_000_000)).toBeCloseTo(39.6, 1);
-    // 400× the tokens is about 4× the points; a working day's other numbers (10k characters, 6 agent hours, 3 PRs) give 88.
+    // 400× the tokens is about 4× the points; a working day's other numbers (10k characters, 6 agent hours, 3 PRs) give 73.
     expect(dayTokenPoints(2_000_000_000) / dayTokenPoints(5_000_000)).toBeLessThan(4.5);
     const work = pointsOf({ chars: 10_000, prs: 3, agentMs: 6 * 3_600_000 });
-    expect(work.chars + work.prs + work.agentMs).toBe(88);
+    expect(work.chars + work.prs + work.agentMs).toBe(73);
     // Counted a day at a time: a week of billions is a week of ~40.
     const week = Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((ago) => [day(ago), 2_000_000_000]));
     expect(tokenPointsOf(week, 'week', NOW)).toBeCloseTo(7 * dayTokenPoints(2_000_000_000));

@@ -249,7 +249,7 @@ describe('search_chats everywhere else', () => {
   });
 
   it('reads as words', () => {
-    expect(humanizeTool('mcp__beluga_chats__search_chats', { query: 'tunnel' }).done).toBe('Searched past chats for “tunnel”');
+    expect(humanizeTool('mcp__beluga_chats__search_chats', { query: 'tunnel' }).done).toBe('Searched chats for “tunnel”');
   });
 
   it('the run’s instructions say when to use it, only for runs that have it', () => {

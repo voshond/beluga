@@ -57,6 +57,38 @@ import { agentForAsk } from './gateway/serve.js';
 import { fromMachine } from './client-context.js';
 import { buildPreviewAppend } from '../agent/preview-prompt.js';
 import { buildAgentUiAppend } from '../agent/agent-ui-prompt.js';
+import type { PreviewTools } from '../agent/types.js';
+import type { DrawRequest } from '../preview/check.js';
+import { findWorkspace } from '../shared/preview/where.js';
+
+/**
+ * A run's preview check, in `root` (this conversation's folder), or in the worktree a block names
+ * (`in: …`: a thread's, or one Your Mac started; `where` finds it among this Mac's projects). The
+ * previews and the check load the first time it's used.
+ */
+function previewToolsFor(root: string, pictures: string | undefined, draw: ((frame: DrawRequest) => Promise<unknown>) | undefined, where: (name: string) => string | undefined): PreviewTools {
+  return {
+    check: async (block) => {
+      const [{ checkPreview }, { previews }, { ensureScratch }, { problem }] = await Promise.all([import('../preview/check.js'), import('../preview/manager.js'), import('../workspaces/scratch.js'), import('../shared/preview/opened.js')]);
+      // A folder's pictures: its run's scratch folder, else the folder's own (a main folder's chat,
+      // a named worktree), as the chat's own preview pictures use (ipc/preview-handlers.ts).
+      const scratchOf = (dir: string): Promise<string | undefined> => ensureScratch(dir).then((s) => (s ? path.join(s, 'previews') : undefined));
+      const dir = pictures ?? (await scratchOf(root));
+      return checkPreview(block, {
+        open: (spec, within) => {
+          const at = within ? where(within) : root;
+          return at ? previews().open(at, spec) : Promise.resolve(problem('missing', `There’s no worktree called ${within}`, 'Name it by its thread’s id or its worktree’s name.'));
+        },
+        picturesIn: async (within) => {
+          const at = where(within);
+          return at ? scratchOf(at) : undefined;
+        },
+        ...(draw ? { draw } : {}),
+        ...(dir ? { pictures: dir } : {}),
+      });
+    },
+  };
+}
 import { buildWritingStyleAppend } from '../shared/writing-style.js';
 import { experimentOn } from '../shared/experiments.js';
 import { type RoutedRun, type TaskRoute, routableRuntime, routedRun } from './board/routing.js';
@@ -146,16 +178,22 @@ export interface AgentHostDeps {
   readonly plans?: (channel: string, from: string, said?: string, chain?: () => import('../agent/types.js').ChatChain) => { readonly tools?: import('../agent/types.js').PlanTools; readonly brief?: string; readonly checker?: boolean; readonly opener?: boolean } | undefined;
   /** Child threads (core/threads): their tools, bound to this chat. Your own runs only, with the flag on (see runAgent). */
   readonly threads?: (channel: string) => import('../agent/types.js').ThreadTools | undefined;
+  /** Settle a chat when the run that asks ends (core/triage); throws why it can't. */
+  readonly settleAfterRun?: (channel: string, by: { readonly run: string; readonly turn: string }) => void;
   /** What you picked on the thread offer (core/thread-offer.ts): a thread turns Agent threads on, Move is remembered. */
   readonly threadChoice?: (way: 'thread' | 'move') => void;
   /** MCP Apps (Settings › Experimental): what apps in this conversation told the model since its last turn, taken by this one. */
   readonly appContext?: (channel: string) => ReadonlyArray<{ readonly app: string; readonly text: string }>;
   /** "Your Mac" (core/assistant), your own runs in its conversation: where it runs, its tools, what Claude is told. */
   readonly assistant?: (channel: string, from: string) => { readonly place: AgentPlace; readonly tools: MacTools; readonly brief: string } | undefined;
+  /** A chat with no project, with `yourMacInChats` on: Your Mac's tools and brief, in its own place (core/assistant). */
+  readonly plainChatMac?: (channel: string, from: string) => { readonly tools: MacTools; readonly brief: string } | undefined;
   /** Your own agent asked in a friend's worktree (your "@claude" there): where it runs here, and what it's told about theirs. */
   readonly guestRun?: (channel: string, from: string) => { readonly place: AgentPlace; readonly brief: string } | undefined;
   /** Open a web page on your screen: an MCP sign-in your own run starts (core/mcp-sign-in.ts). */
   readonly openPage?: (url: string) => Promise<void>;
+  /** Draw a live preview off screen in the Mac window: your own runs check a preview before they show it (preview/check.ts). */
+  readonly drawPreview?: (frame: import('../preview/check.js').DrawRequest) => Promise<unknown>;
   /** The notes of calls you were in (core/calls, BLG-715), as tools for your own runs. */
   readonly callNotes?: () => import('../agent/types.js').CallNotesTools | undefined;
   /** Beluga's web port serves the network: how other computers reach this one (src/net/lan.ts). */
@@ -279,6 +317,8 @@ interface Lane {
   held?: boolean;
   /** The chain of the current run, or of the last one (see RunChain). */
   chain?: RunChain;
+  /** The request the open run answers now: its own, or a later message's with a turn of its own in it. */
+  turn?: { id: string };
   /** The slot wait its first message's card shows now ("requestId running/limit"), so it's said once (see pump). */
   slotNoted?: string;
   /** Where what you send the current run goes (see withSentFiles): your own run with a scratch folder only. */
@@ -1359,6 +1399,7 @@ export class AgentHost {
         const next = this.links.chainOf(body);
         Object.assign(lane.chain, body.origin ? { ...next, hop: Math.max(lane.chain.hop, next.hop) } : next);
       }
+      if (lane.turn) lane.turn.id = body.requestId;
       emit('started');
     }
     return sent;
@@ -1391,6 +1432,7 @@ export class AgentHost {
       onStart: () => {
         read = true;
         settled();
+        if (lane.turn) lane.turn.id = body.requestId;
         emit('started');
       },
       // Read: the message's card says so (it was "sent, not read yet" till now: see steerIn).
@@ -1652,6 +1694,8 @@ export class AgentHost {
     lane.runFrom = from;
     const chain = this.links.chainOf(body);
     lane.chain = chain;
+    const turn = { id: body.requestId };
+    lane.turn = turn;
     const external = this.agentOf(from, body);
     lane.runAgent = external;
     const requesterName = this.requesterOf(from, body);
@@ -1661,6 +1705,8 @@ export class AgentHost {
     // A friend's request in your project gets a fresh conversation in its main folder: questions only.
     // "Your Mac": its own folder and session, and its tools (your runs only: nobody else can write there).
     const mac = root ? undefined : this.deps.assistant?.(body.channel, from);
+    // A chat with no project gets Your Mac's tools too (the `yourMacInChats` proposal), and keeps its own place.
+    const macHere = root || mac ? undefined : this.deps.plainChatMac?.(body.channel, from);
     // The Sentinel chat: its own folder and session (your runs only).
     const sentinelChat = root || mac ? undefined : this.deps.sentinelChat?.(body.channel, from);
     const initiative = root || mac || sentinelChat ? undefined : this.deps.initiativeChat?.(body.channel, from, { woken: Boolean(body.origin?.sentinel) });
@@ -1717,7 +1763,13 @@ export class AgentHost {
       // What the run remembers, proposes and looks up shows on its card (BLG-102): your own runs only.
       const learn = from === this.selfId && !external ? this.learnFor(body.requestId) : undefined;
       // Live previews (Settings › Experimental): your own runs in a project's folder learn to show what they build.
-      const previewBrief = from === this.selfId && place && experimentOn(this.store.getState().prefs.experiments, 'previews') ? buildPreviewAppend() : undefined;
+      // In a project's conversations (a worktree, its main folder, its chats), a chat of your own
+      // (which works in worktrees through its threads) and Your Mac: the chat draws previews there, a
+      // chat's and Your Mac's of the worktree a block names. Not the Sentinel chat, nor a friend's worktree.
+      const inProject = Boolean(place && !sentinelChat && !guest && !root);
+      const previewBrief = from === this.selfId && inProject && experimentOn(this.store.getState().prefs.experiments, 'previews') ? buildPreviewAppend() : undefined;
+      // And check one before they show it: built here, drawn off screen in the Mac window (preview/check.ts, loaded when used).
+      const previewTools = previewBrief && place ? previewToolsFor(place.cwd, scratch ? path.join(place.cwd, scratch, 'previews') : undefined, this.deps.drawPreview, (name) => findWorkspace(this.store.getState().projects, name)?.path) : undefined;
       const agentUiBrief = from === this.selfId && experimentOn(this.store.getState().prefs.experiments, 'openui') ? buildAgentUiAppend() : undefined;
       const servedTo = from === this.selfId && !remote ? this.deps.servedTo?.() : undefined;
       // A plan's home conversation (a main folder's chat, often): the plan's tools.
@@ -1741,7 +1793,8 @@ export class AgentHost {
       // Other chats (core/chat-links): only runs you asked for find and read them, never a friend's, a guest's or an external agent's.
       // A Look sentinel's run and one syncing main send to none: a message makes a chat act, with nobody there.
       const sends = !place?.syncMain && !(sentinel?.inRun && sentinel.access === 'look');
-      const chats = withRecall(this.links.toolsFor({ from, external: Boolean(external), channel: body.channel, chain: () => chain, signal: controller.signal, sends }), learn);
+      const { settleAfterRun } = this.deps;
+      const chats = withRecall(this.links.toolsFor({ from, external: Boolean(external), channel: body.channel, chain: () => chain, signal: controller.signal, sends, ...(settleAfterRun ? { settle: () => settleAfterRun(body.channel, { run: body.requestId, turn: turn.id }) } : {}) }), learn);
       const checking = Boolean(place?.askOnly && plans?.checker && !sentinel?.inRun);
       const noBoard = place?.syncMain;
       // A friend's run gets its repo's board too, as their trust allows (BLG-701; see boardAccess).
@@ -1799,7 +1852,7 @@ export class AgentHost {
         ...(plans?.tools ? { planTools: plans.tools } : {}),
         ...(plans?.brief ? { planBrief: plans.brief } : {}),
         ...(threads ? { threadTools: threads } : {}),
-        ...(mac ? { macTools: mac.tools, macBrief: mac.brief } : {}),
+        ...(mac ? { macTools: mac.tools, macBrief: mac.brief } : macHere ? { macTools: macHere.tools, macBrief: macHere.brief } : {}),
         ...(guest ? { sharedBrief: guest.brief } : {}),
         ...(initiative ? { initiativeBrief: initiative.brief, ...(!external && initiative.questions ? { initiativeQuestions: initiative.questions } : {}) } : {}),
         ...(phone ? { phoneTools: phone.tools, phoneBrief: phone.brief } : {}),
@@ -1809,6 +1862,7 @@ export class AgentHost {
         ...(previewBrief ? { previewBrief } : {}),
         ...(agentUiBrief ? { agentUiBrief } : {}),
         ...(servedTo ? { servedTo } : {}),
+        ...(previewTools ? { previewTools } : {}),
         ...this.writingOf(),
         ...(sentinel ? { sentinelTools: sentinel.tools, sentinelBrief: sentinel.brief, ...(sentinel.dashboard ? { dashboardTools: sentinel.dashboard } : {}) } : {}),
         ...(toolboxTools ? { toolboxTools } : {}),

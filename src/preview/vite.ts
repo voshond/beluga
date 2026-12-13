@@ -1,169 +1,262 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { Loader, Plugin } from 'esbuild';
+import type { Plugin } from 'esbuild';
+import { OUTSIDE } from './problems.js';
+import { previewMayRead } from './project.js';
 
 /**
- * Vite's own additions to `import.meta`, which a Vite project's code uses and esbuild doesn't know:
- * `import.meta.glob` (expanded here into the imports it stands for) and `import.meta.env` (Vite's
- * built-in values; a project's VITE_ variables are left out, as they live in .env files).
+ * What Vite gives a component that plain esbuild doesn't: `import.meta.env` (the build's mode, no
+ * secrets: VITE_ values from .env files are never read; a public name is a placeholder),
+ * `import.meta.glob` (the files it names,
+ * found in the worktree), imports with `?url`, `?raw` and `?inline`, and `new URL('./x.png',
+ * import.meta.url)`. Each draws as the app's own build would.
  */
 
-export const VITE_ENV = { MODE: 'development', DEV: true, PROD: false, SSR: false, BASE_URL: '/' } as const;
+/** import.meta.env as a production build has it (values from .env files are left out on purpose). */
+export const VITE_DEFINE: Readonly<Record<string, string>> = {
+  'import.meta.env': JSON.stringify({ MODE: 'production', DEV: false, PROD: true, SSR: false, BASE_URL: '/' }),
+  'import.meta.hot': 'undefined',
+};
 
-const SOURCE = /\.(tsx?|jsx?|mjs|mts)$/;
-const GLOB_CALL = /import\.meta\.glob\s*(<[^>(]*>)?\s*\(/g;
-const MAX_FILES = 2000;
+/** The most an asset brought in with ?url may weigh (it travels inside the bundle). */
+const MAX_INLINE = 4 * 1024 * 1024;
+const SOURCE = /\.(m?[jt]sx?)$/;
 
-const LOADERS: Readonly<Record<string, Loader>> = { '.ts': 'ts', '.mts': 'ts', '.tsx': 'tsx', '.jsx': 'jsx', '.js': 'jsx', '.mjs': 'js' };
+/** One string or an array of them, as written: `'./a/*.ts'` or `['./a/*.ts', '!./a/skip.ts']`. */
+function patternsOf(arg: string): string[] | undefined {
+  const text = arg.trim();
+  const one = /^(['"`])([^'"`]+)\1$/.exec(text);
+  if (one) return [one[2]!];
+  if (!text.startsWith('[')) return undefined;
+  const all = [...text.matchAll(/(['"`])([^'"`]+)\1/g)].map((m) => m[2]!);
+  return all.length ? all : undefined;
+}
 
-const escape = (s: string): string => s.replace(/[.+^$()|[\]\\]/g, '\\$&');
+/** The options Vite's glob takes that change what it gives (eager, import, query). */
+function optionsOf(arg: string | undefined): { eager: boolean; pick?: string; query: string } {
+  const text = arg ?? '';
+  const eager = /\beager\s*:\s*true\b/.test(text);
+  const pick = /\bimport\s*:\s*(['"])([\w$]+)\1/.exec(text)?.[2];
+  const q = /\bquery\s*:\s*(['"])([^'"]*)\1/.exec(text)?.[2];
+  const as = /\bas\s*:\s*(['"])(\w+)\1/.exec(text)?.[2];
+  const query = q ? (q.startsWith('?') ? q : `?${q}`) : as ? `?${as}` : '';
+  return { eager, ...(pick ? { pick } : {}), query };
+}
 
+/** The arguments of a call whose "(" is at `open`, split at the top level; and where it ends. */
+function callArgs(src: string, open: number): { args: string[]; end: number } | undefined {
+  const args: string[] = [];
+  let depth = 0;
+  let start = open + 1;
+  for (let i = open; i < src.length; i++) {
+    const c = src[i]!;
+    if (c === '"' || c === "'" || c === '`') {
+      for (i++; i < src.length && src[i] !== c; i++) if (src[i] === '\\') i++;
+    } else if (c === '(' || c === '[' || c === '{') depth++;
+    else if (c === ')' || c === ']' || c === '}') {
+      depth--;
+      if (depth === 0) {
+        const last = src.slice(start, i).trim();
+        if (last) args.push(last);
+        return { args, end: i };
+      }
+    } else if (c === ',' && depth === 1) {
+      args.push(src.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return undefined;
+}
+
+/** A glob as a regular expression over `/`-separated relative paths: `**`, `*`, `?` and `{a,b}`. */
 export function globRegex(pattern: string): RegExp {
-  let out = '';
+  let re = '';
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern[i]!;
     if (c === '*' && pattern[i + 1] === '*') {
       const slash = pattern[i + 2] === '/';
-      out += slash ? '(?:.*/)?' : '.*';
+      re += slash ? '(?:[^/]+/)*' : '.*';
       i += slash ? 2 : 1;
-    } else if (c === '*') out += '[^/]*';
-    else if (c === '?') out += '[^/]';
+    } else if (c === '*') re += '[^/]*';
+    else if (c === '?') re += '[^/]';
     else if (c === '{') {
-      const end = pattern.indexOf('}', i);
-      if (end < 0) {
-        out += '\\{';
-        continue;
+      const close = pattern.indexOf('}', i);
+      if (close < 0) re += '\\{';
+      else {
+        re += `(?:${pattern.slice(i + 1, close).split(',').map((p) => p.replace(/[.+^$()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')).join('|')})`;
+        i = close;
       }
-      out += `(?:${pattern
-        .slice(i + 1, end)
-        .split(',')
-        .map((part) => globRegex(part).source.slice(1, -1))
-        .join('|')})`;
-      i = end;
-    } else out += escape(c);
+    } else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
   }
-  return new RegExp(`^${out}$`);
+  return new RegExp(`^${re}$`);
 }
 
-const staticDir = (pattern: string): string => {
-  const parts = pattern.split('/');
-  const fixed: string[] = [];
-  for (const part of parts.slice(0, -1)) {
-    if (/[*?{[]/.test(part)) break;
-    fixed.push(part);
-  }
-  return fixed.join('/');
-};
+/** How many files a glob may walk past (a pattern like `/**` in a big app stays bounded). */
+const MAX_WALK = 20_000;
 
-const walk = (dir: string, found: string[]): void => {
-  if (found.length >= MAX_FILES) return;
-  let entries;
-  try {
-    entries = readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return;
+/** Files a glob finds from `dir`, inside `root` only, as Vite names them (relative to the file, sorted). */
+function find(root: string, dir: string, patterns: readonly string[]): string[] {
+  const found = new Set<string>();
+  const skip = patterns.filter((p) => p.startsWith('!')).map((p) => globRegex(path.posix.normalize(p.slice(1))));
+  for (const pattern of patterns.filter((p) => !p.startsWith('!'))) {
+    // An absolute pattern (/src/x/*) is from the app's root, not the file's.
+    const base = pattern.startsWith('/') ? root : dir;
+    const rel = path.posix.normalize(pattern.replace(/^\//, ''));
+    // Walk from the part with no wildcards (./fonts/*.woff2 walks ./fonts only).
+    const fixed = rel.split('/').slice(0, -1);
+    const stop = fixed.findIndex((p) => /[*?{]/.test(p));
+    const from = path.resolve(base, ...(stop < 0 ? fixed : fixed.slice(0, stop)));
+    const match = globRegex(rel);
+    let walked = 0;
+    const walk = (at: string): void => {
+      let names: string[];
+      try {
+        names = readdirSync(at);
+      } catch {
+        return;
+      }
+      for (const name of names) {
+        if (name === 'node_modules' || name === '.git' || ++walked > MAX_WALK) continue;
+        const abs = path.join(at, name);
+        let isDir = false;
+        try {
+          isDir = statSync(abs).isDirectory();
+        } catch {
+          continue;
+        }
+        if (isDir) {
+          // Deeper only as far as the pattern goes (any depth under a **).
+          if (rel.includes('**') || path.relative(base, abs).split(path.sep).length < rel.split('/').length - 1) walk(abs);
+          continue;
+        }
+        // By its real place (a link in the worktree may point anywhere).
+        let realAbs: string;
+        try {
+          realAbs = realpathSync(abs);
+        } catch {
+          continue;
+        }
+        const inside = path.relative(root, realAbs);
+        if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
+        const mine = path.relative(base, abs).split(path.sep).join('/');
+        const ofFile = path.posix.normalize(path.relative(dir, abs).split(path.sep).join('/'));
+        if (match.test(mine) && !skip.some((s) => s.test(ofFile) || s.test(mine))) found.add(abs);
+      }
+    };
+    walk(from);
   }
-  for (const e of entries) {
-    if (e.name.startsWith('.') || e.name === 'node_modules') continue;
-    const full = path.join(dir, e.name);
-    if (e.isDirectory()) walk(full, found);
-    else if (e.isFile()) found.push(full);
-    if (found.length >= MAX_FILES) return;
-  }
-};
-
-type GlobOptions = { readonly eager: boolean; readonly named?: string };
-
-export function expandGlob(root: string, importer: string, patterns: readonly string[]): string[] {
-  const dir = path.dirname(importer);
-  const keyOf = (file: string, absolute: boolean): string => {
-    if (absolute) return `/${path.relative(root, file).split(path.sep).join('/')}`;
-    const rel = path.relative(dir, file).split(path.sep).join('/');
-    return rel.startsWith('.') ? rel : `./${rel}`;
-  };
-  const keys = new Set<string>();
-  for (const raw of patterns.filter((p) => !p.startsWith('!'))) {
-    const absolute = raw.startsWith('/');
-    const base = absolute ? root : dir;
-    const pattern = absolute ? raw.slice(1) : raw;
-    const from = path.resolve(base, staticDir(pattern));
-    const inside = path.relative(root, from);
-    if (inside.startsWith('..') || path.isAbsolute(inside)) continue;
-    const files: string[] = [];
-    walk(from, files);
-    const wanted = globRegex(path.posix.normalize(path.relative(base, path.resolve(base, pattern)).split(path.sep).join('/')));
-    for (const file of files) if (wanted.test(path.relative(base, file).split(path.sep).join('/'))) keys.add(keyOf(file, absolute));
-  }
-  const excluded = patterns.filter((p) => p.startsWith('!')).map((p) => globRegex(p.slice(1)));
-  return [...keys].filter((k) => !excluded.some((re) => re.test(k))).sort();
+  return [...found].sort().map((abs) => {
+    const r = path.relative(dir, abs).split(path.sep).join('/');
+    return r.startsWith('.') ? r : `./${r}`;
+  });
 }
 
-const callEnd = (src: string, open: number): number => {
-  let depth = 0;
-  for (let i = open; i < src.length; i++) {
-    const c = src[i]!;
-    if (c === '"' || c === "'" || c === '`') {
-      const close = src.indexOf(c, i + 1);
-      if (close < 0) return -1;
-      i = close;
-    } else if (c === '(' || c === '[' || c === '{') depth++;
-    else if (c === ')' || c === ']' || c === '}') {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
-};
-
-const optionsOf = (text: string): GlobOptions => {
-  const named = /\bimport\s*:\s*['"]([A-Za-z_$][\w$]*)['"]/.exec(text)?.[1];
-  return { eager: /\beager\s*:\s*true\b/.test(text), ...(named ? { named } : {}) };
-};
-
-export function rewriteGlobs(src: string, root: string, importer: string): string | undefined {
+/** `import.meta.glob(…)` in `src` (a file in `dir`) written out as the imports Vite would make. */
+export function expandGlobs(src: string, dir: string, root: string): string | undefined {
   if (!src.includes('import.meta.glob')) return undefined;
-  const imports: string[] = [];
+  const head: string[] = [];
   let out = '';
-  let last = 0;
+  let at = 0;
   let n = 0;
-  for (const m of src.matchAll(GLOB_CALL)) {
-    const open = m.index + m[0].length - 1;
-    const end = callEnd(src, open);
-    if (end < 0) continue;
-    const args = src.slice(open + 1, end);
-    const firstArg = /^\s*(\[[^\]]*\]|(['"`])[^'"`]*\2)/.exec(args)?.[1] ?? '';
-    const patterns = [...firstArg.matchAll(/(['"`])([^'"`]*)\1/g)].map((p) => p[2]!);
-    const options = optionsOf(args.slice(firstArg.length));
-    const entries = expandGlob(root, importer, patterns).map((key, k) => {
-      const spec = JSON.stringify(key);
-      if (!options.eager) return `${spec}: () => import(${spec})${options.named ? `.then((m) => m[${JSON.stringify(options.named)}])` : ''}`;
-      const local = `__belugaGlob${n}_${k}`;
-      imports.push(options.named === 'default' ? `import ${local} from ${spec};` : options.named ? `import { ${options.named} as ${local} } from ${spec};` : `import * as ${local} from ${spec};`);
-      return `${spec}: ${local}`;
+  const re = /import\.meta\.glob(?:<[^>()]*>)?\s*\(/g;
+  for (let m = re.exec(src); m; m = re.exec(src)) {
+    const call = callArgs(src, m.index + m[0].length - 1);
+    const patterns = call && patternsOf(call.args[0] ?? '');
+    if (!call || !patterns) continue;
+    const o = optionsOf(call.args[1]);
+    const files = find(root, dir, patterns);
+    const entries = files.map((f) => {
+      const spec = JSON.stringify(f + o.query);
+      const id = `__glob${n++}`;
+      if (!o.eager) return `${JSON.stringify(f)}: () => import(${spec})${o.pick ? `.then((m) => m[${JSON.stringify(o.pick)}])` : ''}`;
+      head.push(o.pick ? `import { ${o.pick === 'default' ? 'default' : o.pick} as ${id} } from ${spec};` : `import * as ${id} from ${spec};`);
+      return `${JSON.stringify(f)}: ${id}`;
     });
-    out += `${src.slice(last, m.index)}({${entries.join(', ')}})`;
-    last = end + 1;
-    n++;
+    out += `${src.slice(at, m.index)}({ ${entries.join(', ')} })`;
+    at = call.end + 1;
+    re.lastIndex = at;
   }
-  if (!n) return undefined;
-  return `${imports.join('\n')}\n${out}${src.slice(last)}`;
+  if (!out) return undefined;
+  return `${head.join('\n')}\n${out}${src.slice(at)}`;
 }
 
+/** `new URL('./x.png', import.meta.url)` as an import of the file (a data URL), as Vite does. */
+export function expandAssetUrls(src: string): string | undefined {
+  if (!src.includes('import.meta.url')) return undefined;
+  const head: string[] = [];
+  let n = 0;
+  const out = src.replace(/new\s+URL\(\s*(['"])(\.{1,2}\/[^'"\n]+)\1\s*,\s*import\.meta\.url\s*\)/g, (_all, _q, spec: string) => {
+    const id = `__asset${n++}`;
+    head.push(`import ${id} from ${JSON.stringify(`${spec}?url`)};`);
+    return `new URL(${id}, location.href)`;
+  });
+  return n ? `${head.join('\n')}\n${out}` : undefined;
+}
+
+/**
+ * Env names the project's own code reads: every process.env name (a server's too: its clients are
+ * stand-ins, server-mock.ts), and import.meta.env's public ones. Never NODE_ENV, which the build sets.
+ */
+const PUBLIC_ENV = /\b(?:process\.env\.(?!NODE_ENV\b)([A-Z_][A-Z0-9_]*)|import\.meta\.env\.((?:VITE|PUBLIC)_\w+))\b/g;
+
+/** A stand-in for a public env value, by its name: an address, a key, or a word. Never read from .env. */
+export function envPlaceholder(name: string): string {
+  if (/URL|URI|ENDPOINT|HOST|ORIGIN|DOMAIN/.test(name)) return 'http://localhost/preview';
+  if (/KEY|TOKEN|SECRET|ANON|DSN|ID$/.test(name)) return 'preview-key';
+  if (/ENABLED|DEBUG|FLAG/.test(name)) return 'false';
+  return 'preview';
+}
+
+/**
+ * Env values (`process.env.NEXT_PUBLIC_SUPABASE_URL`, `process.env.DATABASE_URL`,
+ * `import.meta.env.VITE_API_URL`) as placeholders by name: a client made from them is made (it
+ * reaches nothing: the preview connects nowhere). No value is ever read from .env.
+ */
+export function expandPublicEnv(src: string): string | undefined {
+  if (!/process\.env\.|import\.meta\.env\.(VITE|PUBLIC)_/.test(src)) return undefined;
+  const out = src.replace(PUBLIC_ENV, (_all, a: string | undefined, b: string | undefined) => JSON.stringify(envPlaceholder(a ?? b ?? '')));
+  return out === src ? undefined : out;
+}
+
+const LOADER: Readonly<Record<string, 'tsx' | 'ts' | 'jsx' | 'js'>> = { '.tsx': 'tsx', '.ts': 'ts', '.jsx': 'jsx', '.js': 'jsx', '.mjs': 'js', '.mts': 'ts' };
+
+/** `root`: the worktree (globs find files there only). */
 export function vitePlugin(root: string): Plugin {
+  // The worktree's real place: the files a glob finds are compared with it (a /tmp worktree is /private/tmp).
+  let real = root;
+  try {
+    real = realpathSync(root);
+  } catch {
+    /* gone: nothing is found */
+  }
   return {
     name: 'beluga-vite',
     setup(build) {
+      // ?url: the file as a data URL. ?raw: its text. ?inline (a stylesheet): its CSS as text.
+      build.onResolve({ filter: /\?(url|raw|inline)$/ }, async (args) => {
+        const [spec, query] = [args.path.replace(/\?(url|raw|inline)$/, ''), /\?(\w+)$/.exec(args.path)![1]!];
+        const found = await build.resolve(spec, { kind: args.kind, resolveDir: args.resolveDir, importer: args.importer });
+        if (found.errors.length) return { errors: found.errors };
+        return { path: found.path, namespace: 'beluga-vite', pluginData: { query } };
+      });
+      build.onLoad({ filter: /.*/, namespace: 'beluga-vite' }, (args) => {
+        // The build's fence, as for any file: the worktree's or a package's, never a secret.
+        if (!previewMayRead(real, args.path)) return { errors: [{ text: `${OUTSIDE}: ${args.path}` }] };
+        const query = (args.pluginData as { query: string }).query;
+        const size = statSync(args.path).size;
+        if (query === 'url') return size > MAX_INLINE ? { contents: '', loader: 'text' } : { contents: readFileSync(args.path), loader: 'dataurl', watchFiles: [args.path] };
+        return { contents: readFileSync(args.path, 'utf8'), loader: 'text', watchFiles: [args.path] };
+      });
+      // Source files using import.meta.glob or new URL(…, import.meta.url): written out first.
       build.onLoad({ filter: SOURCE }, (args) => {
         if (args.namespace !== 'file' || args.path.includes(`${path.sep}node_modules${path.sep}`)) return undefined;
-        let src: string;
-        try {
-          src = readFileSync(args.path, 'utf8');
-        } catch {
-          return undefined;
-        }
-        const contents = rewriteGlobs(src, root, args.path);
-        if (contents === undefined) return undefined;
-        return { contents, loader: LOADERS[path.extname(args.path)] ?? 'tsx', resolveDir: path.dirname(args.path) };
+        const src = readFileSync(args.path, 'utf8');
+        if (!src.includes('import.meta.') && !src.includes('process.env.')) return undefined;
+        const globbed = expandGlobs(src, path.dirname(args.path), real) ?? src;
+        const urls = expandAssetUrls(globbed) ?? globbed;
+        const done = expandPublicEnv(urls) ?? urls;
+        if (done === src) return undefined;
+        return { contents: done, loader: LOADER[path.extname(args.path)] ?? 'tsx', resolveDir: path.dirname(args.path) };
       });
     },
   };

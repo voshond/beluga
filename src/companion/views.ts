@@ -34,10 +34,11 @@ import type { Workspace } from '../workspaces/types.js';
 import { type MilestoneView, type PlanView as PlanProgress, type TaskView, agentNowWords, liveFrom, planView } from '../core/plans/progress.js';
 import { taskTimes } from '../core/plans/times.js';
 import { planAgentsQuiet, taskAgentSeen } from '../core/plans/task-agent.js';
-import { triageFacts } from '../core/triage/facts.js';
-import { categoryOf, triageKey } from '../core/triage/model.js';
+import { lastLogAt, triageFacts } from '../core/triage/facts.js';
+import { categoryOf, inboxAt, triageKey } from '../core/triage/model.js';
 import { shortVersion } from '../net/mesh/features.js';
 import type { LiveClaude, MessageView, PersonView } from '../net/mesh/views.js';
+import { inInboxOrder } from '../shared/inbox-order.js';
 import { liveStepLine } from '../shared/live-step.js';
 import { type Reaction, quickReactions } from '../shared/reactions.js';
 import { chatReactions, reactableChannel } from '../core/chat-reactions.js';
@@ -94,7 +95,7 @@ import { familyOf, threadFamilyOf, threadRowOf } from './thread-family.js';
 
 export { chatTopic, convTopic, dashboardTopic, planTopic, sentinelTopic, taskTopic } from './needs-you.js';
 export { needsYou };
-import { activeAssistantChannel, ASSISTANT_CHANNEL, ASSISTANT_TITLE, assistantChatTitle, isAssistant, YOUR_COMPUTER } from '../shared/assistant.js';
+import { activeAssistantChannel, ASSISTANT_CHANNEL, ASSISTANT_TITLE, assistantChatTitle, isAssistant, macChatTarget, YOUR_COMPUTER } from '../shared/assistant.js';
 import { STEERED_IN, TAKEN_BACK, type SteeredMessage, asSent, placeSteered, steeredMessages, steerWaiting } from '../shared/claude-notices.js';
 import { slotWaitDetail } from '../shared/run-slots.js';
 import type { DocKey } from './files.js';
@@ -235,6 +236,8 @@ interface Conversation {
  * are more than one; the open one is Home's Ask your Mac.
  */
 function assistantConversations(state: DomainState): Conversation[] {
+  // Your chats are in Chats (`yourMacInChats`): Your Mac is only Ask your Mac, the chat it goes to.
+  if (state.prefs.yourMacInChats) return [];
   const chats = state.assistant.chats;
   if (!chats.length) return [{ channel: ASSISTANT_CHANNEL, title: ASSISTANT_TITLE, mine: true }];
   return chats.map((c) => ({ channel: c.channel, title: chats.length > 1 ? `${ASSISTANT_TITLE} · ${assistantChatTitle(c.channel, state.log)}` : ASSISTANT_TITLE, mine: true }));
@@ -242,6 +245,11 @@ function assistantConversations(state: DomainState): Conversation[] {
 
 /** The open chat of Your Mac: Home's Ask your Mac. */
 const openAssistant = (state: DomainState): Conversation => {
+  if (state.prefs.yourMacInChats) {
+    // The plain chat Ask your Mac goes on in (none yet: an empty one, made when you ask).
+    const channel = phoneChannel(state, ASSISTANT_CHANNEL);
+    return { channel, title: ASSISTANT_TITLE, mine: true };
+  }
   const channel = activeAssistantChannel(state.assistant);
   return assistantConversations(state).find((c) => c.channel === channel) ?? { channel, title: ASSISTANT_TITLE, mine: true };
 };
@@ -253,9 +261,14 @@ function macChatSummaries(state: DomainState, waiting: ReadonlySet<string>, ctx?
 
 /**
  * The conversation a channel the phone names is: an older phone knows only `mac:assistant`, so
- * once that first chat is deleted it means the chat open on the Mac. Anything else as it is.
+ * once that first chat is deleted it means the chat open on the Mac. With `yourMacInChats` on, a
+ * channel of Your Mac's is the plain chat it moved to, else the plain chat you used last (none: it
+ * stays, and asking there starts one). Anything else as it is.
  */
 export function phoneChannel(state: DomainState, channel: string): string {
+  // Your chats moved into Chats (`yourMacInChats`): the plain chat it became, else the one you used last.
+  const target = macChatTarget(state, channel, { newest: true });
+  if (target) return target === 'new' ? channel : target;
   if (channel !== ASSISTANT_CHANNEL || !state.assistant.chats.length || state.assistant.chats.some((c) => c.channel === channel)) return channel;
   return activeAssistantChannel(state.assistant);
 }
@@ -284,6 +297,9 @@ const itemsOf = (state: DomainState, channel: string): LogItem[] => state.log.fi
 
 /** Tasks you asked of friends shown as conversations, the newest. */
 const TASKS_SHOWN = 30;
+
+/** Conversations of one project that Work carries (WorkView's limit). */
+const WORK_CHATS = 200;
 
 /** The task a `task:<id>` channel is about. */
 const taskOf = (state: DomainState, channel: string): GwTask | undefined => (channel.startsWith('task:') ? state.gateway.tasks.find((t) => t.id === channel.slice(5)) : undefined);
@@ -737,7 +753,7 @@ export function workView(state: DomainState, ctx?: ViewContext): WorkView {
     if (!s) continue;
     const key = c.projectId ?? (c.channel === 'room' ? 'room' : `shared:${c.project ?? ''}`);
     const entry = byProject.get(key) ?? { id: clip(key, 200), name: clip(c.project ?? c.title, 200), conversations: [], ...(c.projectId ? iconOf(ctx, c.projectId) : {}) };
-    entry.conversations.push({ ...s, ...threadRowOf(state, c.channel), ...triageFields(state, c.channel) });
+    entry.conversations.push({ ...s, ...threadRowOf(state, c.channel), ...triageFields(state, c.channel, s) });
     byProject.set(key, entry);
   }
   // Every project of yours, even one with nothing in it yet (one just added on a server): the Ask
@@ -746,13 +762,15 @@ export function workView(state: DomainState, ctx?: ViewContext): WorkView {
     if (!p.root || byProject.has(p.id)) continue;
     byProject.set(p.id, { id: clip(p.id, 200), name: clip(p.name, 200), conversations: [], ...iconOf(ctx, p.id) });
   }
+  const inboxNewChats = inboxNewChatsOf(state);
   const lastOf = (p: { conversations: ConvSummary[] }): number => Math.max(0, ...p.conversations.map((c) => c.lastAt ?? 0));
   return {
     projects: [...byProject.values()]
-      .map((p) => ({ ...p, ...projectAgentView(state, p.id), conversations: p.conversations.sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0)).slice(0, 200) }))
+      .map((p) => ({ ...p, ...projectAgentView(state, p.id), conversations: carried(p.conversations, inboxNewChats) }))
       .sort((a, b) => lastOf(b) - lastOf(a))
       .slice(0, 200),
     ...(state.prefs.chatCategories ? { categories: true as const } : {}),
+    ...(inboxNewChats ? { inboxNewChats } : {}),
   };
 }
 
@@ -762,17 +780,29 @@ function projectAgentView(state: DomainState, id: string): { agent?: AgentRef } 
   return project ? { agent: agentRefView(projectAgent(state.prefs, defaultAgentOf(state.self), project.name)) } : {};
 }
 
+/** The conversations of one project that Work carries, newest first. Over the limit, the ones the phone's Inbox lists first stay, however old. */
+function carried(conversations: readonly ConvSummary[], newChats: WorkView['inboxNewChats']): ConvSummary[] {
+  const newest = [...conversations].sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
+  const kept = new Set(inInboxOrder(newest, newChats).slice(0, WORK_CHATS));
+  return newest.filter((c) => kept.has(c));
+}
+
+/** What Work says of the Inbox's order: only that the chat that waited longest is first. */
+const inboxNewChatsOf = (state: DomainState): WorkView['inboxNewChats'] => (state.prefs.chatCategories && state.prefs.inboxNewChats === 'bottom' ? 'bottom' : undefined);
+
 /** A chat's category for Work: nothing while `chatCategories` is off, or for what has no category. */
-function triageFields(state: DomainState, channel: string): Pick<ConvSummary, 'category' | 'snoozedUntil' | 'settledWhy' | 'back'> {
+function triageFields(state: DomainState, channel: string, s: ConvSummary): Pick<ConvSummary, 'category' | 'snoozedUntil' | 'settledWhy' | 'back' | 'inboxAt'> {
   const key = state.prefs.chatCategories ? triageKey(state, channel) : undefined;
-  if (!key) return {};
-  const record = state.triage[key];
-  const category = categoryOf(record, triageFacts(state, key));
+  const record = key ? state.triage[key] : undefined;
+  const category = key ? categoryOf(record, triageFacts(state, key)) : undefined;
+  // What has no category comes to the Inbox with news, a question or a run, as on the Mac.
+  const waits = category ? category === 'active' : Boolean(s.unread || s.needsYou || s.status === 'working');
   return {
-    category,
+    ...(category ? { category } : {}),
     ...(category === 'snoozed' && record?.snoozed ? { snoozedUntil: record.snoozed.until } : {}),
     ...(category === 'settled' && record?.settled ? { settledWhy: record.settled.why } : {}),
     ...(record?.backAt !== undefined ? { back: true as const } : {}),
+    ...(waits && inboxNewChatsOf(state) ? { inboxAt: inboxAt(record, lastLogAt(state.log, channel) ?? 0) } : {}),
   };
 }
 
@@ -806,7 +836,9 @@ function sentinelChatConversation(state: DomainState, channel: string): Conversa
 
 export function convView(state: DomainState, ctx: ViewContext, topic: Topic): ConvView {
   const channel = phoneChannel(state, channelOf(topic) ?? '');
-  const conv = conversations(state).find((c) => c.channel === channel) ?? sentinelChatConversation(state, channel);
+  // Ask your Mac with your chats in Chats and none yet (`yourMacInChats`): you write, and a chat starts.
+  const askYourMac: Conversation | undefined = state.prefs.yourMacInChats && isAssistant(channel) ? { channel, title: ASSISTANT_TITLE, mine: true } : undefined;
+  const conv = conversations(state).find((c) => c.channel === channel) ?? sentinelChatConversation(state, channel) ?? askYourMac;
   const { turns, more } = convTurns(state, ctx, channel);
   const real = convTopic(channel);
   // The plan it's the home of: its decisions (approve, pass a milestone) are asked here too, as on the Mac.

@@ -152,6 +152,12 @@ export function capabilities(setZoom: (dir: 'in' | 'out' | 'reset') => { ok: boo
       if (native('raise')) await appInvoke('focus_window');
       else window.focus();
     },
+    // A live preview your agent checks before it shows it, drawn off screen here (components/preview/draw-check.ts, loaded when asked).
+    // Only the app on this Mac: a browser elsewhere (beluga web) can't reach this Mac's preview server.
+    drawPreview: async (frame: unknown) => {
+      if (document.documentElement.dataset.web === 'true') throw new Error('Previews draw in the Beluga app on this Mac');
+      return (await import('../components/preview/draw-check.js')).drawPreview(frame);
+    },
   };
 }
 

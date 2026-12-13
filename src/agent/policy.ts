@@ -60,8 +60,8 @@ const ALWAYS_OK = new Set([
   // dashboard_remove isn't here: deleting a dashboard asks you.
   ...['sentinel_measure', 'dashboard_list', 'dashboard_create', 'dashboard_update', 'dashboard_add_tile', 'dashboard_update_tile', 'dashboard_move_tile', 'dashboard_remove_tile', 'metric_list', 'metric_read'].map((n) => `mcp__beluga_dashboard__${n}`),
   // Other chats (core/chat-links): only your own runs have them. core/chat-links/access.ts decides each read and send,
-  // and guard.ts limits sends. A message approves nothing in the chat that reads it.
-  ...['list_chats', 'read_chat', 'search_chats', 'send_to_chat', 'wait_for_chat'].map((n) => `mcp__beluga_chats__${n}`),
+  // and guard.ts limits sends. A message approves nothing in the chat that reads it. settle_chat only sorts the run's own chat, and you can un-settle it.
+  ...['list_chats', 'read_chat', 'search_chats', 'send_to_chat', 'wait_for_chat', 'settle_chat'].map((n) => `mcp__beluga_chats__${n}`),
   // A plan's tools: only its home conversation has them (core/plans); changes to an approved plan wait for you.
   // A milestone's Claude gets plan_ask (a question for you, BLG-6) and plan_handback (work outside its tasks, BLG-7): both only ask.
   ...['plan_get', 'plan_write', 'plan_update', 'plan_gate', 'plan_review', 'plan_start_task', 'plan_message_task', 'plan_stop_task', 'plan_pause', 'plan_ask', 'plan_handback', 'plan_open', 'plan_close'].map((n) => `mcp__beluga_plan__${n}`),
@@ -92,6 +92,8 @@ const ALWAYS_OK = new Set([
   ...['phone_status', 'phone_screenshot', 'phone_screen', 'phone_apps', 'phone_info', 'phone_pull', 'phone_notifications', 'phone_macro_list'].map((n) => `mcp__beluga_phone__${n}`),
   // Your MCP servers: only your own runs have these. A sign-in only opens its page in your browser: you finish it there.
   ...['mcp_servers', 'mcp_sign_in'].map((n) => `mcp__beluga_mcp__${n}`),
+  // A preview checked before it's shown: it builds and draws what the agent would show anyway, inside the previews' fence.
+  'mcp__beluga_preview__check_preview',
 ]);
 
 /** The board tools that only look. */
