@@ -1081,7 +1081,7 @@ export class WorkspaceController {
     const project = this.deps.manager.list.find((p) => p.root !== '' && (p.id === projectId || p.root === projectId));
     const id = opts.id ?? this.deps.manager.newWorktreeId();
     if (project) {
-      this.ahead.making.set(id, pendingWorktree({ id, project, name: slugify(name) || 'worktree', ...(opts.base ? { base: opts.base } : {}), ...(opts.copy ? { copying: opts.copy } : {}), ...(opts.thread ? { thread: opts.thread } : {}) }));
+      this.ahead.making.set(id, pendingWorktree({ id, project, name: slugify(name) || 'worktree', ...(opts.base ? { base: opts.base } : {}), ...(opts.copy ? { copying: opts.copy } : {}), ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.agent ? { agent: opts.agent } : {}) }));
       this.publish();
       if (!opts.quiet) this.deps.intend({ type: 'navigate', view: { kind: 'workspace', id, tab: 'chat' } });
     }

@@ -1,15 +1,13 @@
-import { Icon } from '../components/Icon.js';
 import { Segmented } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
 import { useApp } from '../lib/beluga.js';
 import type { View } from '@beluga/core/store.js';
-import { Row } from '../layout/sidebar-parts.js';
 import { projectOfView } from '../tasks/use-tasks.js';
 import w from './work.module.css';
 
 /**
- * Work: Tasks, Issues, Pull Requests and Actions behind one sidebar row (BLG-197), so the sidebar stays short.
- * The row opens the one you used last; a switch over each list moves between them. Plans have a row of their own.
+ * Work: Tasks, Issues, Pull Requests and Actions behind one place of the sidebar (BLG-197).
+ * It opens the one you used last; a switch over each list moves between them. Plans are a place of their own.
  */
 
 export type WorkPage = 'tasks' | 'issues' | 'pulls' | 'actions';
@@ -46,12 +44,13 @@ function useOpenWork(): (page: WorkPage) => void {
   };
 }
 
-export function WorkNav() {
+/** Work as a place of the sidebar (layout/PlacesBar.tsx), or nothing while tasks are off. */
+export function useWorkPlace(): { readonly hint: string; readonly selected: boolean; readonly open: () => void } | undefined {
   const open = useOpenWork();
   const board = useApp((s) => s.board.enabled);
   const page = useApp((s) => workPageOf(s.view));
-  if (!board) return null;
-  return <Row icon={<Icon name="task" size={14} />} label="Work" detail="Tasks, issues, pull requests and actions" selected={page !== undefined} onClick={() => open(lastPage())} />;
+  if (!board) return undefined;
+  return { hint: 'Tasks, issues, pull requests and actions', selected: page !== undefined, open: () => open(lastPage()) };
 }
 
 /** The switch over Tasks, Issues, Pull Requests and Actions: the lists of Work. */

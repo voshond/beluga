@@ -22,6 +22,9 @@ export interface PlanOwner {
  */
 export const isLivePlan = (plan: Plan): boolean => !plan.closedAt && (plan.status !== 'done' || (Boolean(plan.branch) && !plan.shipped && plan.pr?.state !== 'MERGED'));
 
+/** The project whose rows a plan is one of, by id: the one it is filed under (a plan with none is filed under none of them). */
+export const planShelf = (plan: Pick<Plan, 'projectId'>): string => plan.projectId;
+
 /** Every worktree that belongs to a running plan (workspace id → its plan's id). */
 export function planWorktrees(plans: PlansState, board: BoardState): ReadonlyMap<string, string> {
   const out = new Map<string, string>();

@@ -456,9 +456,9 @@ test('New Plan with no project known (⌘K) asks which project, and the title fo
 test('a new plan: Claude drafts it in its own conversation, nothing is on the board until it’s approved', async ({ page }) => {
   await openPlans(page);
   await page.getByRole('button', { name: 'New Plan', exact: true }).click();
-  // Opened from a project: it's in the title, and there's no picker.
+  // Opened from a project: it's in the title, and picked first.
   const sheet = page.getByRole('dialog', { name: /^Plan in / });
-  await expect(sheet.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+  await expect(sheet.getByRole('combobox', { name: 'Project' })).toHaveText(/bob-api/);
   // How it runs: three cards you read without hovering; Check-ins to start with.
   const runs = sheet.getByRole('radiogroup', { name: 'How it runs' });
   await expect(runs.getByRole('radio')).toHaveCount(3);

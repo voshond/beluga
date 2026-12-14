@@ -4,6 +4,7 @@ import { isLivePlan, planOfPlace } from '@beluga/core/plans/owner.js';
 import { Icon } from '../components/Icon.js';
 import { ActionsContext, type ActionItem } from '../components/SpecMenu.js';
 import { Badge } from '../components/ui.js';
+import { t } from '../i18n/index.js';
 import { useActions } from '../lib/actions.js';
 import { useApp, useBeluga } from '../lib/beluga.js';
 import { chatLinkItems } from '../lib/chat-links.js';
@@ -12,7 +13,7 @@ import { RepoStack } from '../plans/marks.js';
 import { ProgressRing } from '../plans/PlansNav.js';
 import { nextWords, planStatus, titleOf } from '../plans/plans-model.js';
 import { usePlanActions, usePlanView } from '../plans/use-plans.js';
-import { planPlace as lastPlace } from '../plans/use-plan-place.js';
+import { rememberPlanPlace, reopenPlan } from '../plans/use-plan-place.js';
 import { planRowSignal } from './attention-model.js';
 import { usePrefs } from '../lib/prefs.js';
 import { taskChatsItem } from './plan-task-chats.js';
@@ -31,12 +32,13 @@ import m from './signal.module.css';
  * It stays marked while you're in its conversation or in one of its tasks. A plan across repos shows
  * its repos' icons stacked in place of the flag (BLG-33), wherever its row sits.
  * `extras`: what a list of conversations (the categories, Unread) adds to it; it stays this row.
+ * `tall`: in two lines without them, as in Chats.
  */
-export function PlanRow({ plan, indent, extras }: { plan: Plan; indent: number; extras?: RowExtras }) {
+export function PlanRow({ plan, indent, extras, tall }: { plan: Plan; indent: number; extras?: RowExtras; tall?: boolean }) {
   const view = usePlanView(plan)!;
   const { open, openList, openWorktree } = usePlanActions();
-  // The way you last chose to see it (Open the Whole Plan or Open the Whole Conversation): its page, or its whole conversation.
-  const reopen = (): void => (lastPlace(plan.id) === 'chat' && plan.home.startsWith('ws:') ? openWorktree(plan.home.slice(3)) : open(plan.id));
+  // The way you last saw it in the chats: its page, or its whole conversation (its right panel as it was).
+  const reopen = (): void => reopenPlan(plan, { open, openWorktree });
   const uiPrefs = usePrefs();
   // Its project's colour, so the project's rows line up as one rail.
   const color = useProjectColor(plan.projectId);
@@ -58,7 +60,7 @@ export function PlanRow({ plan, indent, extras }: { plan: Plan; indent: number; 
   const { client } = useBeluga();
   // Built when the menu opens, as a workspace row's: a pick with a new onSelect each time never settles (#185).
   const items = (): ActionItem[] => [
-    { label: 'Open Plan', icon: 'chevronRight', onSelect: () => open(plan.id) },
+    { label: 'Open Plan', icon: 'chevronRight', onSelect: () => (rememberPlanPlace(plan.id, 'plan'), open(plan.id)) },
     ...chatLinkItems(client.store.getState(), client, plan.home),
     ...triageItems(client.store.getState(), `plan:${plan.id}`, actions.run, client),
     ...(plan.status === 'active' ? [taskChatsItem(plan.id, uiPrefs)] : []),
@@ -79,6 +81,7 @@ export function PlanRow({ plan, indent, extras }: { plan: Plan; indent: number; 
         icon={isMultiRepo(plan) ? <RepoStack repos={planRepos(plan)} size={16} /> : <Icon name="flag" size={14} />}
         label={<ExtrasName name={title} extras={extras} className={nameClass(signal)} />}
         detail={extras ? `${extras.where} › ${tip}` : tip}
+        second={extras || tall ? { where: extras?.where, line: t(needs ? why : view.total ? `${view.done} of ${view.total} tasks done` : status.label) } : undefined}
         onClick={() => (extras ? extras.open() : reopen())}
         trailing={
           <>

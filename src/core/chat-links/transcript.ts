@@ -182,9 +182,11 @@ function searchChats(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTo
   const now = Date.now();
   const after = opts.after === undefined ? undefined : timeBound(opts.after, now);
   const before = opts.before === undefined ? undefined : timeBound(opts.before, now);
+  // Ask chats (BLG-63) only repeat what other chats said: a search finds where the work was done.
+  const asks = new Set(state.assistant.chats.filter((c) => c.ask).map((c) => c.channel));
   const readable = new Map(
     addressableChats(state)
-      .filter((c) => c.channel !== deps.own && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
+      .filter((c) => !(c.owner === state.selfId && (c.channel === deps.own || asks.has(c.channel))) && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
       .filter((c) => !opts.state || resolveChat(state, c).state === opts.state)
       .map((c) => [c.channel, c]),
   );

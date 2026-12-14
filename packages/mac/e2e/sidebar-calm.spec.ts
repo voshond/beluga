@@ -1,6 +1,6 @@
 import { expect, test, type Page } from './fixtures.js';
 
-/** A calm sidebar: its places at the top; Search, Usage and the terminal elsewhere, one click or key away. */
+/** A calm sidebar: conversations, and its places in a bar at the bottom; Search, Usage and the terminal elsewhere, one click or key away. */
 
 const sidebar = (page: Page) => page.getByRole('navigation', { name: 'Sidebar' });
 
@@ -9,20 +9,24 @@ test.beforeEach(async ({ page }) => {
   await expect(sidebar(page)).toBeVisible();
 });
 
-test('the top of the sidebar is Your Mac, Overview, Work (tasks, issues and actions), Plans, Sentinel and Files', async ({ page }) => {
-  // The places themselves: a running plan's row sits under Plans (KLD-18) and isn't one of them, nor are the
-  // sentinels listed under Sentinel (their rows, runs and fold toggles).
-  const notPlaces = ':not([data-plan-row]):not([data-sentinel-side]):not([data-sentinel-side] *):not([data-sentinel-run]):not([aria-label^="Show all "]):not([aria-label^="Show only the sentinels"])';
-  const top = sidebar(page).locator('section').first().getByRole('button').and(page.locator(notPlaces));
-  await expect(top.nth(0)).toHaveAccessibleName(/^Your Mac/);
-  await expect(top.nth(1)).toHaveAccessibleName(/^Overview/);
-  await expect(top.nth(2)).toHaveAccessibleName(/^Work/);
-  await expect(top.nth(3)).toHaveAccessibleName(/^Plans/);
-  await expect(top.nth(4)).toHaveAccessibleName(/^Sentinel/);
-  // The room's chat is no place up here (BLG-871): its group chat is under Channels.
-  await expect(sidebar(page).locator('section').first().getByRole('button', { name: /^(Chat|Group chat)/ })).toHaveCount(0);
-  await expect(sidebar(page).locator('section').first().getByRole('button', { name: /^Files/ })).toBeVisible();
-  for (const gone of ['Search', 'Usage', 'Terminal']) await expect(sidebar(page).locator('section').first().getByRole('button', { name: gone, exact: true })).toHaveCount(0);
+test('Your Mac is pinned at the top, and Overview, Work, Plans, Sentinel and Files are a bar in the bottom card', async ({ page }) => {
+  // Running plans keep a row under Your Mac (KLD-18, BLG-197); the places have none.
+  const top = sidebar(page).locator('section').first();
+  await expect(top.getByRole('button').first()).toHaveAccessibleName(/^Your Mac/);
+  for (const gone of ['Overview', 'Work', 'Plans', 'Sentinel', 'Files', 'Search', 'Usage', 'Terminal']) await expect(top.getByRole('button', { name: gone, exact: true })).toHaveCount(0);
+  const places = sidebar(page).getByRole('group', { name: 'Places' });
+  await expect(places.getByRole('button')).toHaveCount(5);
+  // Each one opens its page and is marked while you're there, from the keyboard too.
+  for (const [name, title] of [['Files', 'Files'], ['Sentinel', 'Sentinel'], ['Overview', 'Overview']] as const) {
+    const place = places.getByRole('button', { name: new RegExp(`^${name}`) });
+    await place.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('header').first()).toContainText(title);
+    await expect(place).toHaveAttribute('aria-current', 'page');
+  }
+  await places.getByRole('button', { name: 'Work', exact: true }).click();
+  await expect(page.getByRole('tablist', { name: 'Work' })).toBeVisible();
+  await expect(places.locator('[aria-current="page"]')).toHaveCount(1);
 });
 
 test('Search from the toolbar, Usage from the bar at the sidebar’s foot, places by ⌘ key', async ({ page }) => {

@@ -794,6 +794,12 @@ export function milestoneRepos(plan: Pick<Plan, 'projectId' | 'repos'>, mileston
 export const planPrFor = (plan: Pick<Plan, 'projectId' | 'pr' | 'prs'>, projectId: string): PlanPr | undefined =>
   plan.prs?.[projectId] ?? (projectId === plan.projectId ? plan.pr : undefined);
 
+/** Every pull request a plan has, by the project it is in (the primary's too). */
+export const planPrs = (plan: Pick<Plan, 'projectId' | 'pr' | 'prs'>): ReadonlyArray<{ readonly project: string; readonly pr: PlanPr }> => {
+  const byProject = { ...(plan.pr ? { [plan.projectId]: plan.pr } : {}), ...plan.prs };
+  return Object.entries(byProject).map(([project, pr]) => ({ project, pr }));
+};
+
 export const shippedIn = (plan: Pick<Plan, 'projectId' | 'repos' | 'shipped' | 'shippedIn'>, projectId: string): PlanShipped | undefined =>
   plan.shipped ?? plan.shippedIn?.[projectId];
 

@@ -7,6 +7,7 @@ import type { LearnedMark } from '../shared/learned.js';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentBackend, AgentPlace, AgentRunInput, BoardTools, FollowUp, LiveStatus, MacTools, RunProcess, Steer, TerminalLaunch, TerminalSink } from '../agent/types.js';
+import { readChatsOnly } from '../agent/ask-run.js';
 import { ALWAYS_ASK_YOU, WRITE_TOOLS, credentialFileOf, insideFolder, mentionsOnlyDotenv, secretNameIn, writesCode } from '../agent/policy.js';
 import { credentialCommandAsk, credentialFileAsk, dotenvAsk } from './secret-ask.js';
 import { withAppContext } from '../mcp-apps/domain/app-requests.js';
@@ -21,7 +22,8 @@ import { OutsideGrants, editFolderOf, outsideEditTitle } from './outside-edits.j
 import { offersThread, threadOfferPick, threadOfferQuestion } from './thread-offer.js';
 import { type ShareService, realOf } from './shares.js';
 import type { DotenvAccess } from './env-vars.js';
-import { type Approval, type Store, peerName, viaName, viaRequester } from './store.js';
+import { confirmPhrase, typedConfirmOk } from '../shared/transfer-policy.js';
+import { type Approval, type Store, type TransferAsk, peerName, viaName, viaRequester } from './store.js';
 import { type ExternalLookup, externalRequester, isExternalRequester, requesterTrust, type RequesterTrust, trustOf, type TrustLevel } from './trust.js';
 import type { NameTask, WorkspaceController } from './workspace-controller.js';
 import type { WorkspaceSharing } from './workspace-sharing.js';
@@ -185,7 +187,7 @@ export interface AgentHostDeps {
   /** MCP Apps (Settings › Experimental): what apps in this conversation told the model since its last turn, taken by this one. */
   readonly appContext?: (channel: string) => ReadonlyArray<{ readonly app: string; readonly text: string }>;
   /** "Your Mac" (core/assistant), your own runs in its conversation: where it runs, its tools, what Claude is told. */
-  readonly assistant?: (channel: string, from: string) => { readonly place: AgentPlace; readonly tools: MacTools; readonly brief: string } | undefined;
+  readonly assistant?: (channel: string, from: string) => { readonly place: AgentPlace; readonly tools: MacTools; readonly brief: string; readonly ask?: true } | undefined;
   /** A chat with no project, with `yourMacInChats` on: Your Mac's tools and brief, in its own place (core/assistant). */
   readonly plainChatMac?: (channel: string, from: string) => { readonly tools: MacTools; readonly brief: string } | undefined;
   /** Your own agent asked in a friend's worktree (your "@claude" there): where it runs here, and what it's told about theirs. */
@@ -789,10 +791,16 @@ export class AgentHost {
     this.enqueue(from, body, this.selfId);
   }
 
-  answerApproval(answer: ApprovalAnswer, id?: string): boolean {
+  answerApproval(answer: ApprovalAnswer, id?: string, typed?: string): boolean {
     const target = id ?? this.store.getState().approvals[0]?.id;
     const resolve = target ? this.approvals.get(target) : undefined;
     if (!target || !resolve) return false;
+    // A big file over 2 GB (BLG-1294): yes only with its size typed in, never from a one-tap shortcut.
+    const big = this.store.getState().approvals.find((a) => a.id === target)?.transfer;
+    if (big && big.tier !== 'ask' && answer !== 'no' && !typedConfirmOk(typed ?? '', big.size)) {
+      this.toast(`Type ${confirmPhrase(big.size)} to transmit a file this big`, 'warn');
+      return false;
+    }
     this.approvals.delete(target);
     this.store.dispatch({ type: 'approval_remove', id: target });
     resolve(answer);
@@ -1653,7 +1661,16 @@ export class AgentHost {
     return this.pose(kind, title, detail, peer, channel, meta).then((answer) => (answer === 'project' || (meta.once && answer === 'always') ? 'yes' : answer));
   }
 
-  private pose(kind: Approval['kind'], title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; project?: string; once?: boolean; why?: string; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void } = {}): Promise<ApprovalAnswer> {
+  /**
+   * A big file wants to come to you (BLG-1294): its own card, whose button names the size. Over
+   * 2 GB there is no Always (one that comes anyway counts once), and the Mac asks you to type the size.
+   */
+  askTransfer(info: TransferAsk, title: string, detail: string, peer?: string, channel = 'room', signal?: AbortSignal): Promise<'yes' | 'no' | 'always'> {
+    const big = info.tier !== 'ask';
+    return this.pose('transfer', title, detail, peer, channel, { transfer: info, ...(big ? { once: true } : {}), ...(signal ? { signal } : {}) }).then((a) => (a === 'project' || (big && a === 'always') ? 'yes' : a));
+  }
+
+  private pose(kind: Approval['kind'], title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; project?: string; once?: boolean; why?: string; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; transfer?: TransferAsk } = {}): Promise<ApprovalAnswer> {
     if (this.approvals.size >= MAX_PENDING_APPROVALS) return Promise.resolve('no');
     if (peer && peer !== this.selfId && (this.approvalsBy.get(peer) ?? 0) >= MAX_APPROVALS_PER_PERSON) return Promise.resolve('no');
     if (peer) this.approvalsBy.set(peer, (this.approvalsBy.get(peer) ?? 0) + 1);
@@ -1676,7 +1693,7 @@ export class AgentHost {
         if (peer) this.approvalsBy.set(peer, Math.max(0, (this.approvalsBy.get(peer) ?? 1) - 1));
         resolve(answer);
       });
-      this.store.dispatch({ type: 'approval_add', approval: { id, kind, title, detail, askedAt: Date.now(), timeoutMs: this.approvalTimeoutMs, ...(peer && peer !== this.selfId ? { peer } : {}), ...(meta.task ? { task: meta.task } : {}), ...(meta.project ? { project: meta.project } : {}), ...(meta.once ? { once: true } : {}), ...(meta.why ? { why: meta.why } : {}), ...(meta.asker ? { asker: meta.asker } : {}), ...(channel !== 'room' ? { channel } : {}) } });
+      this.store.dispatch({ type: 'approval_add', approval: { id, kind, title, detail, askedAt: Date.now(), timeoutMs: this.approvalTimeoutMs, ...(peer && peer !== this.selfId ? { peer } : {}), ...(meta.task ? { task: meta.task } : {}), ...(meta.project ? { project: meta.project } : {}), ...(meta.once ? { once: true } : {}), ...(meta.why ? { why: meta.why } : {}), ...(meta.asker ? { asker: meta.asker } : {}), ...(meta.transfer ? { transfer: meta.transfer } : {}), ...(channel !== 'room' ? { channel } : {}) } });
     });
   }
 
@@ -1792,7 +1809,8 @@ export class AgentHost {
       const skillTools = from === this.selfId && !external && !place?.syncMain ? this.deps.skills?.((named ?? this.deps.agentRef?.(body.channel) ?? CLAUDE_AGENT).label, learn) : undefined;
       // Other chats (core/chat-links): only runs you asked for find and read them, never a friend's, a guest's or an external agent's.
       // A Look sentinel's run and one syncing main send to none: a message makes a chat act, with nobody there.
-      const sends = !place?.syncMain && !(sentinel?.inRun && sentinel.access === 'look');
+      // An Ask chat (BLG-63) only reads: it gets no way to send at all.
+      const sends = !place?.syncMain && !(sentinel?.inRun && sentinel.access === 'look') && !mac?.ask;
       const { settleAfterRun } = this.deps;
       const chats = withRecall(this.links.toolsFor({ from, external: Boolean(external), channel: body.channel, chain: () => chain, signal: controller.signal, sends, ...(settleAfterRun ? { settle: () => settleAfterRun(body.channel, { run: body.requestId, turn: turn.id }) } : {}) }), learn);
       const checking = Boolean(place?.askOnly && plans?.checker && !sentinel?.inRun);
@@ -1843,7 +1861,9 @@ export class AgentHost {
       const runPlace = planHome && place?.askOnly && !place.syncMain ? withoutAskOnly(place) : place;
       // Honcho's picture of you (BLG-101): your own runs only, never a friend's worktree or an external agent's. Waits a couple of seconds at most.
       const honcho = from === this.selfId && !external && !guest ? await this.honchoFor(body.channel, runPlace?.cwd, body.prompt) : {};
-      const final = await Promise.race([gone, exited, outsideYourHand(() => agent.run({
+      // An Ask chat (BLG-63) only reads chats: readChatsOnly keeps that of the run, and nothing else.
+      const scoped = mac?.ask ? readChatsOnly : (run: AgentRunInput): AgentRunInput => run;
+      const final = await Promise.race([gone, exited, outsideYourHand(() => agent.run(scoped({
         ...(scratch ? { scratchDir: scratch } : {}),
         ...this.links.linkOf(body.channel),
         ...(board?.tools ? { board: board.tools, ...(checking ? { boardCheckOnly: true } : {}) } : {}),
@@ -1953,7 +1973,7 @@ export class AgentHost {
         ...(yours ? chatVarsOf(this.store.getState().envKeys.worktrees, body.channel) : {}),
         ...(yours && (this.deps.envFor || phone?.env) ? { env: { ...this.deps.envFor?.(body.channel, place?.cwd), ...(phone?.env ?? {}), ...tag } } : worktree || remote ? { env: tag } : {}),
         ...this.compactor.threshold(),
-      }))]);
+      })))]);
       if (controller.signal.aborted) throw new Error('aborted');
       this.emitAgent(body.requestId, from, 'done', final || '(done)', body.channel);
     } catch (err) {
