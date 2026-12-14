@@ -82,6 +82,8 @@ export interface AssistantChat {
   readonly auto?: true;
   /** Its own agent (picked in the composer, or by a sentinel step); unset: your default. */
   readonly agent?: AgentRef;
+  /** An Ask chat (BLG-63): a question about past work, answered read-only from your chats. */
+  readonly ask?: true;
 }
 
 /** Your own chats, the tabs: Beluga's own are shown only while open (Open Chat on a sentinel's run). */

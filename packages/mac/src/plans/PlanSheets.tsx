@@ -24,9 +24,9 @@ const AUTONOMY_ICON: Record<Autonomy, IconName> = { step: 'hand', gated: 'flag',
  * A new plan: what it's for (Claude plans from it, reading the code), how far it runs on its own
  * (Autopilot can go all the way: Full Autopilot, BLG-981), and who plans, builds and checks it, as
  * one sentence (BLG-982; your default agent for all three unless you pick others). Opened from a
- * project it's that project's (no picker). Plan Across More Projects… ticks other projects of this
- * Mac's (primary first); a group's Plan Across Group… opens it with the group's projects ticked (BLG-19).
- * No project (BLG-37): Beluga makes the plan a folder of its own.
+ * project, that project is picked first; the picker always shows, so No project is a pick away. Plan Across More
+ * Projects… ticks other projects of this Mac's (primary first); a group's Plan Across Group… opens it with the
+ * group's projects ticked (BLG-19). No project (BLG-37): Beluga makes the plan a folder of its own.
  */
 export function NewPlanSheet(props: { projectId?: string; projectIds?: readonly string[]; close: () => void }) {
   // Opened while Beluga is still finding your projects: wait for them, so the form starts from the ones you have.
@@ -43,7 +43,6 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
   const { api, act } = usePlanActions();
   const [goal, setGoal] = useState('');
   const ids = projects.map((p) => p.id);
-  const known = [...(projectIds ?? []), ...(projectId ? [projectId] : [])].some((id) => ids.includes(id));
   const [repos, setRepos] = useState(() => firstRepos(ids, projectIds ?? (projectId ? [projectId] : []), prefs.project));
   const [across, setAcross] = useState(repos.length > 1);
   // No project (BLG-37): the plan gets a new folder of its own. With no projects yet, that's where it starts.
@@ -82,12 +81,10 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
         </label>
         <GoalBox value={goal} onChange={setGoal} />
         <div className={p.newPlanHint}>What it’s for and what done looks like. {chordLabel('Cmd+Enter')} starts planning.</div>
-        {known && !across ? null : (
-          <div className={p.newPlanRow}>
-            <span className={p.newPlanLabel}>{across ? 'Primary project' : 'Project'}</span>
-            <Popup label="Project" value={project} options={projectChoices(projects)} onChange={(id) => (id === NO_PROJECT ? (setRepos([]), setAcross(false)) : setRepos(withPrimary(repos, id)))} />
-          </div>
-        )}
+        <div className={p.newPlanRow}>
+          <span className={p.newPlanLabel}>{across ? 'Primary project' : 'Project'}</span>
+          <Popup label="Project" value={project} options={projectChoices(projects)} onChange={(id) => (id === NO_PROJECT ? (setRepos([]), setAcross(false)) : setRepos(withPrimary(repos, id)))} />
+        </div>
         {project === NO_PROJECT ? <div className={p.newPlanHint}>{NO_PROJECT_HINT}</div> : null}
         {project !== NO_PROJECT && projects.length > 1 ? (
           <>
