@@ -83,7 +83,7 @@ export function threadFamilyView(state: ThreadFamilySource, ws: Workspace, agent
  * The info bar's list of a chat's sub-agents with threads off: no threads, no parent, only its
  * sub-agents (done ones too: the sidebar drops them once they finish). Undefined: it has none.
  */
-export function subAgentsView(state: Pick<ThreadFamilySource, 'self'>, ws: Pick<Workspace, 'agent'>, agents: readonly SubAgent[]): ThreadFamilyView | undefined {
+export function subAgentsView(state: Pick<ThreadFamilySource, 'prefs' | 'self' | 'projects'>, ws: Pick<Workspace, 'agent' | 'projectId'>, agents: readonly SubAgent[]): ThreadFamilyView | undefined {
   if (!agents.length) return undefined;
   const rows = orderRows(agents.map((sub) => agentFamilyRow(state, ws, sub)));
   return { rows, running: rows.filter((r) => isThreadWorking(r.state)).length, stoppable: [] };
