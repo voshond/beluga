@@ -212,6 +212,8 @@ export const NO_CHECKS_GRACE_MS = 90_000;
 export const PUSHED_HEAD_WAIT_MS = 15 * 60_000;
 /** A push keeps its PR on the fast cadence this long (CI starts, a PR gets opened). */
 const PR_PUSHED_FOR_MS = 3 * 60_000;
+/** Create PR with your agent: its worktree is looked at often this long, until the PR shows up. */
+export const PR_ASKED_FOR_MS = 10 * 60_000;
 /** Coming back to the window refreshes PRs not looked at in this long. */
 const PR_FOCUS_FRESH_MS = 5_000;
 /** gh calls at once. */
@@ -312,7 +314,9 @@ export function mergedLineDue(pr: PullRequest | undefined, before: PullRequest |
  * How long until a worktree's PR is worth asking gh about again; undefined: not by itself
  * (merged or closed). `pushedAt`: when its branch was last pushed.
  */
-export function prCadence(pr: PullRequest | undefined, pushedAt: number | undefined, now: number): number | undefined {
+export function prCadence(pr: PullRequest | undefined, pushedAt: number | undefined, now: number, askedAt?: number): number | undefined {
+  // Your agent was asked for a PR and none is seen yet: look often, so Create PR turns into the PR's next step soon after it opens.
+  if (!pr && askedAt !== undefined && now - askedAt < PR_ASKED_FOR_MS) return PR_CHECKING_MS;
   // GitHub still working out whether it conflicts: look again soon, so Checking turns into Ready or Conflicts quickly.
   if (pr?.state === 'OPEN' && pr.mergeState === 'checking') return PR_CHECKING_MS;
   if (pushedAt !== undefined && now - pushedAt < PR_PUSHED_FOR_MS) return PR_FAST_MS;
@@ -399,6 +403,8 @@ export class Workbench {
   private prsSeeded = false;
   /** Worktrees you asked Claude to open a PR for: their PR appearing is worth a notification. */
   private readonly prAsked = new Set<string>();
+  /** When your agent was asked for a PR (prCadence looks often until it shows up). */
+  private readonly prAskedAt = new Map<string, number>();
   /** Worktrees whose PR Create PR is opening right now (pressed twice opens one). */
   private readonly creatingPr = new Set<string>();
   /** When each worktree's PR was last asked about. */
@@ -587,9 +593,12 @@ export class Workbench {
     // Read now, not from the last refresh: instructions saved a moment ago (the PR sheet) apply to this one.
     const scripts = project ? this.manager.scripts(project.id) : {};
     const guide = project?.root && scripts.reviewGuide ? reviewGuideFile(project.root) : undefined;
-    const titleRule = this.titleRuleOf(ws);
+    const titleRule = namingFor(this.deps.store.getState().prefs, project).prTitle?.value;
     const prompt = buildPrPrompt({ branch: ws.branch, base: ws.base ?? project?.base ?? 'origin/main', project: project?.name ?? '', projectPrompt: scripts.prPrompt, yourPrompt: scripts.yourPrPrompt, extra, ...(titleRule ? { titleRule } : {}), ...(ws.ticket ? { ticket: ws.ticket } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(scripts.prTemplate ? { template: scripts.prTemplate } : {}) });
-    if (!this.deps.store.getState().prs[ws.id]) this.prAsked.add(ws.id);
+    if (!this.deps.store.getState().prs[ws.id]) {
+      this.prAsked.add(ws.id);
+      this.prAskedAt.set(ws.id, this.now());
+    }
     if (!opts.auto) this.deps.controller.open(ws.id);
     const ask = (): void => this.deps.askClaude(prompt, `ws:${ws.id}`);
     // Its last PR went to a fork's original: this one goes to the fork, as the menu says (before the run reads where gh points).
@@ -599,18 +608,12 @@ export class Workbench {
     this.deps.toast(opts.auto ? `${ws.name} is ready for review: ${this.agent()} is opening a draft pull request${checking}…` : `${this.agent()} is preparing the pull request${checking}…`);
   }
 
-  /** The pull request title rule in force for a worktree (its project's, else Settings'; BLG-1033). */
-  private titleRuleOf(ws: { readonly projectId: string }): string | undefined {
-    return namingFor(this.deps.store.getState().prefs, this.manager.list.find((p) => p.id === ws.projectId)).prTitle?.value;
-  }
-
   /**
    * Create PR, straight away and without Claude: commits anything left (as the branch's name),
    * pushes, and opens a pull request titled from the commits (`gh pr create`).
-   * A project with a pull request title rule (BLG-1291) gets its agent instead: a title from the
-   * commits or the branch can't follow a rule written in words. `instant` keeps it without Claude.
+   * Never the agent, even with a title rule: Create PR with Your Agent is the way that follows it (BLG-1297).
    */
-  async quickPr(id: string, opts: { readonly draft?: boolean; readonly https?: boolean; readonly original?: boolean; readonly own?: boolean; readonly instant?: boolean } = {}): Promise<GitHubOutcome> {
+  async quickPr(id: string, opts: { readonly draft?: boolean; readonly https?: boolean; readonly original?: boolean; readonly own?: boolean } = {}): Promise<GitHubOutcome> {
     const fail = (message: string): { ok: false; message: string } => {
       this.deps.toast(message, 'error');
       return { ok: false, message };
@@ -624,11 +627,11 @@ export class Workbench {
       if (state !== 'ok') return this.troubleOr(ws, new Error(state === 'missing' ? 'The GitHub CLI (gh) isn’t installed' : 'The GitHub CLI isn’t logged in: gh auth login'), 'GitHub didn’t open the pull request');
       this.deps.store.dispatch({ type: 'gh', ok: true });
     }
-    // A project with a review guide or a pull request title rule: your agent checks the work against the guide and titles it by the rule, then opens the pull request.
+    // A project with a review guide: your agent checks the work against it, then opens the pull request. A title rule alone never sends it to the agent (BLG-1297): Create PR with Your Agent is the way that follows it.
     const guided = this.reviewGuideOf(ws.projectId);
-    if (!opts.instant && !opts.original && !opts.own && (guided || (!this.onCnb(ws) && this.titleRuleOf(ws)))) {
+    if (guided && !opts.original && !opts.own) {
       this.createPr(id, opts.draft ? 'Open it as a draft (gh pr create --draft).' : '');
-      return { ok: true, message: guided ? `${this.agent()} is checking it against the review guide, then opens the pull request` : `${this.agent()} is opening the pull request, titled by the project’s rule` };
+      return { ok: true, message: `${this.agent()} is checking it against the review guide, then opens the pull request` };
     }
     // Create PR on the original (BLG-727): into the repository the project's origin was forked from.
     const fork = opts.original ? this.manager.list.find((p) => p.id === ws.projectId)?.fork : undefined;
@@ -1505,7 +1508,7 @@ export class Workbench {
         const pushed = this.pushed(ws) || (reason === 'push' && ws.id === id);
         if (pushed) this.pushedAt.set(ws.id, now);
         // Merge When Ready waits on it: looked at often, so it merges soon after its checks pass.
-        const every = ws.mergeWhenReady && prs[ws.id]?.state === 'OPEN' ? PR_FAST_MS : prCadence(prs[ws.id], this.pushedAt.get(ws.id), now);
+        const every = ws.mergeWhenReady && prs[ws.id]?.state === 'OPEN' ? PR_FAST_MS : prCadence(prs[ws.id], this.pushedAt.get(ws.id), now, this.prAskedAt.get(ws.id));
         if (every === undefined) return false;
         // Low Power mode (BLG-621): looked at less often, unless you came back to the window or pushed.
         return pushed || now - (this.prChecked.get(ws.id) ?? 0) >= (reason === 'focus' ? PR_FOCUS_FRESH_MS : pace(every, this.deps.store.getState().powerSaving));
@@ -1616,6 +1619,7 @@ export class Workbench {
     }
     if (!pr || quiet) return;
     const asked = this.prAsked.delete(ws.id);
+    this.prAskedAt.delete(ws.id);
     // Merged or closed is said once, even if gh's answers flicker.
     const ended = `${ws.id}#${pr.number}:${pr.state}`;
     const told = pr.state !== 'OPEN' && this.prEnded.has(ended);

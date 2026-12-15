@@ -152,6 +152,11 @@ export interface WorkspaceRecord {
    */
   readonly mergeWhenReady?: MergeWait;
   /**
+   * After its PR merged: archive or delete it once the deploy on merge commit `sha` passes (core/ci/after-deploy.ts).
+   * A failed deploy keeps it, and says so in its chat.
+   */
+  readonly afterDeploy?: AfterDeploy;
+  /**
    * Straight to main: each time its agent's turn ends, its work lands on its base in the main folder
    * (rebased onto it, then fast-forwarded; no pull request, nothing pushed). See workspaces/land.ts.
    */
@@ -192,6 +197,15 @@ export interface MergeWait {
   readonly head?: string;
 }
 
+/** What to do with a merged worktree once its deploy passes (Archive or Delete ▸ When the Deploy Succeeds). */
+export interface AfterDeploy {
+  readonly then: 'archive' | 'delete';
+  /** The merge commit the deploy runs on. */
+  readonly sha: string;
+  /** When you asked: a deploy that never shows up stops the wait after a while. */
+  readonly since: number;
+}
+
 /** What deleting a worktree would throw away that archiving keeps (BLG-617): commits only its branch has. */
 export interface DeletePlan {
   readonly branch: string;
@@ -201,6 +215,8 @@ export interface DeletePlan {
   readonly unpushed: number;
   /** The newest of them (subjects, at most 5). */
   readonly subjects: readonly string[];
+  /** The remote could not be reached to check (BLG-1315): they may be pushed or merged, Beluga can't tell. */
+  readonly unchecked?: true;
 }
 
 /** The work that goes for good with a worktree, read now: an archived one's is in its archive. */
@@ -209,6 +225,8 @@ export interface DeleteLoss {
   readonly files: number;
   /** Commits that are on no other branch, not in its base and on no remote. */
   readonly unpushed: number;
+  /** Those commits could not be checked against the remote (BLG-1315). */
+  readonly unchecked?: true;
 }
 
 /** A workspace as shown in the UI: record + live git status. */
