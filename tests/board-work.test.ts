@@ -9,6 +9,7 @@ import type { Project, Workspace } from '../src/workspaces/types.js';
 import { createBoardToolDefs, BOARD_TOOL_NAMES } from '../src/agent/board-tools.js';
 import { decideTool } from '../src/agent/policy.js';
 import type { AskedFrom } from '../src/shared/chat-work.js';
+import type { AgentRef } from '../src/protocol.js';
 import type { TaskRunMark } from '../src/shared/task-run-notice.js';
 
 /** The board at work: worktrees open tasks, pull requests move them, Claude keeps them true. */
@@ -37,10 +38,10 @@ function setup(opts: { readonly autoTasks?: boolean; readonly describeProject?: 
       listeners.push(l);
       return () => undefined;
     },
-    newWorktree: async (projectId: string, name: string, o: { base?: string; failed?: (why: string) => void } = {}) => {
+    newWorktree: async (projectId: string, name: string, o: { base?: string; agent?: AgentRef; failed?: (why: string) => void } = {}) => {
       // As the real one: a base that isn't there toasts why, tells `failed`, and makes nothing.
       if (o.base === 'gone') return void o.failed?.("There's no branch called gone");
-      const w = ws(`w${++n}`, projectId, name);
+      const w = { ...ws(`w${++n}`, projectId, name), ...(o.agent ? { agent: o.agent } : {}) };
       open(w);
       return w;
     },
@@ -444,6 +445,21 @@ describe('Claude and the board', () => {
     expect(asked.at(-1)![1]).toBe(`ws:${wsId}`);
     // A chat not in any project can start one too; a task already started points at its worktree.
     await expect(work.forRun('room', 'p-me')!.tools!.start('LND-1')).rejects.toThrow(/already being worked on in lnd-1-hero-copy/);
+  });
+
+  it('task_start runs the task on the agent that started it, unless the task picks its own', async () => {
+    const { store, board, work, open } = setup();
+    const agentOf = (key: string): AgentRef | undefined => store.getState().projects.flatMap((p) => p.workspaces).find((w) => w.id === board.need(key).worktrees.at(-1))?.agent;
+    open(ws('wa', 'api', 'add-auth'));
+    const codex: AgentRef = { runtime: 'codex', label: 'Codex' };
+    const run = work.forRun('ws:wa', 'p-me', { agent: codex })!;
+    board.create({ projectId: 'api', title: 'Retries', status: 'todo' }, work.me());
+    await run.tools!.start('BOB-1');
+    expect(agentOf('BOB-1')).toEqual(codex);
+    const claude: AgentRef = { runtime: 'claude', label: 'Claude' };
+    board.create({ projectId: 'api', title: 'Timeouts', status: 'todo', agent: claude }, work.me());
+    await run.tools!.start('BOB-2');
+    expect(agentOf('BOB-2')).toEqual(claude);
   });
 
   it('a friend’s run starts a task on its repo’s board; the worktree remembers their chat and who asked (BLG-1172)', async () => {

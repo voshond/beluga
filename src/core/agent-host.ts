@@ -156,7 +156,7 @@ export interface AgentHostDeps {
   /** Guests invited into one project only (not the whole room). */
   readonly isGuest?: (peerId: string) => boolean;
   /** The task board for a run in this conversation (your own runs): its tools and the task's brief. */
-  readonly board?: (channel: string, from: string, opts: { readonly plan: boolean; readonly friend?: import('./board/work.js').BoardFriend }) => import('./board/work.js').RunBoard | undefined;
+  readonly board?: (channel: string, from: string, opts: { readonly plan: boolean; readonly friend?: import('./board/work.js').BoardFriend; readonly agent?: AgentRef }) => import('./board/work.js').RunBoard | undefined;
   /** The Sentinel chat (core/sentinel/chat.ts, your own runs): where its Claude runs, its own folder and session. */
   readonly sentinelChat?: (channel: string, from: string) => AgentPlace | undefined;
   /** An initiative's chats (core/initiatives, your own runs): its folder as the place, and its brief. */
@@ -1868,10 +1868,12 @@ export class AgentHost {
       const noBoard = place?.syncMain;
       // A friend's run gets its repo's board too, as their trust allows (BLG-701; see boardAccess).
       const friendBoard = from === this.selfId ? undefined : this.boardAccess(from);
-      const runBoard = noBoard || (from !== this.selfId && !friendBoard) ? undefined : this.deps.board?.(body.channel, from, { plan: planFirst && from === this.selfId, ...(friendBoard ? { friend: { id: from, name: requesterName } } : {}) });
+      // The agent this run is: a room ask that named another of yours runs on that one.
+      const runRef = other && named ? named : (this.deps.agentRef?.(body.channel) ?? CLAUDE_AGENT);
+      const runBoard = noBoard || (from !== this.selfId && !friendBoard) ? undefined : this.deps.board?.(body.channel, from, { plan: planFirst && from === this.selfId, ...(friendBoard ? { friend: { id: from, name: requesterName } } : { agent: runRef }) });
       // A sentinel run makes tasks but never starts one: it acts on what it watched, with nobody there.
       const board = runBoard?.tools && sentinel?.inRun ? { ...runBoard, tools: { ...runBoard.tools, start: () => Promise.reject(new Error('A sentinel run doesn’t start tasks: it leaves them in Ready for the user to Start')) } } : runBoard;
-      const routed = yours && !external && !body.plan ? this.routedFor(board?.route, other && named ? named : (this.deps.agentRef?.(body.channel) ?? CLAUDE_AGENT), place, named) : undefined;
+      const routed = yours && !external && !body.plan ? this.routedFor(board?.route, runRef, place, named) : undefined;
       lane.routedModel = routed?.model;
       // Child threads: your own runs in your own chats, with the flag on. A dialogue's turn comes through runDialogueTurn and never gets them.
       // Not an external agent's run: a thread would run as you, without its grant, label or Stop.
