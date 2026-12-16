@@ -592,13 +592,13 @@ export class BoardWork {
    * own runs, and a friend's you let use the board: `friend`). Planning (plan mode), Claude defines
    * the task the plan is for; it goes on the board when you approve the plan (`planApproved`), never before.
    */
-  forRun(channel: string, from: string, opts: { readonly plan?: boolean; readonly friend?: BoardFriend } = {}): RunBoard | undefined {
+  forRun(channel: string, from: string, opts: { readonly plan?: boolean; readonly friend?: BoardFriend; /** The agent this run is (Codex, Claude…): a task it starts runs on it unless the task picks its own. */ readonly agent?: AgentRef } = {}): RunBoard | undefined {
     if (from !== this.deps.selfId()) return opts.friend?.id === from ? this.forFriend(channel, opts.friend) : undefined;
     const own = opts.plan ? undefined : this.runBrief(channel);
     const issue = own ? own.current : channel.startsWith(WS) ? issueForWorkspace(this.board.state(), channel.slice(WS.length)) : undefined;
     // Plan mode lasts until you approve the plan: the same run then does the work, out of it.
     let approved = false;
-    const tools = this.toolsFor(channel, issue, () => Boolean(opts.plan) && !approved);
+    const tools = this.toolsFor(channel, issue, () => Boolean(opts.plan) && !approved, undefined, undefined, opts.agent);
     const parallel = this.parallelNote(channel, issue);
     const projectId = this.runProject(channel, issue);
     const boardId = issue ? boardOf(issue) : projectId;
@@ -900,7 +900,7 @@ export class BoardWork {
     return { kind: 'claude', owner: this.deps.selfId(), ownerName: this.deps.selfName(), agent: this.agentIn(undefined), external: agent };
   }
 
-  private toolsFor(channel: string, initial: Issue | undefined, planning: () => boolean, home?: FriendHome, external?: { readonly by: Actor; readonly name: string; readonly visible: (issue: Issue) => boolean }): BoardTools {
+  private toolsFor(channel: string, initial: Issue | undefined, planning: () => boolean, home?: FriendHome, external?: { readonly by: Actor; readonly name: string; readonly visible: (issue: Issue) => boolean }, runAgent?: AgentRef): BoardTools {
     const board = this.board;
     // The task this conversation is doing: the one it started with, the one task_define opens during
     // the run, or the one its worktree has now (a plan approved mid-run, a task linked meanwhile), so
@@ -1065,7 +1065,9 @@ export class BoardWork {
         if (home && this.deps.store.getState().prefs.friendWorktrees === 'off') onlyHome('starting work here is turned off (Friends may start work here): ask the owner to Start it');
         if (external) throw new Error('Starting a task is for the owner’s own agent: ask them to Start it');
         const issue = pick(key);
-        const wsId = await this.start(issue.id, { claude: true, by: by() });
+        // The task's own agent, else the one starting it: a Codex run starts Codex, not your default.
+        const agent = issue.agent ?? runAgent;
+        const wsId = await this.start(issue.id, { claude: true, by: by(), ...(agent ? { agent } : {}) });
         const started = this.workspaces().find((w) => w.id === wsId);
         const repos = reposOf(state(), boardOf(issue));
         const inRepo = repos.length > 1 || issue.projectId !== wsProject() ? ` in ${named(issue.projectId)}` : '';
