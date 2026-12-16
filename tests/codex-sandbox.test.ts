@@ -255,6 +255,27 @@ describe.skipIf(!codex || !['darwin', 'linux'].includes(process.platform))("Code
     expect(out).not.toContain('identity-readable');
   });
 
+  // A Codex run in a MagicMap worktree: "bwrap: Can't mkdir parents for …/.venv/…/certifi/cacert.pem: Read-only file system".
+  it.skipIf(process.platform !== 'linux')('your own read-only run in a worktree below Beluga home starts with a key file deep in it', () => {
+    const home = path.join(dir, 'own-home');
+    const belugaHome = path.join(home, '.beluga');
+    const wt = path.join(belugaHome, 'workspaces', 'repo', 'task');
+    const certs = path.join(wt, '.venv', 'lib', 'certifi');
+    mkdirSync(certs, { recursive: true });
+    mkdirSync(path.join(belugaHome, 'workspaces', 'repo', 'other'));
+    writeFileSync(path.join(wt, 'notes.txt'), 'worktree-notes');
+    writeFileSync(path.join(certs, 'cacert.pem'), 'synthetic-pem');
+    writeFileSync(path.join(belugaHome, 'identity.json'), 'synthetic-identity');
+    const c = codexConfinement('own', 'folder', { cwd: wt, folders: [], writable: [], home, belugaHome });
+    const fs = (c.config[`permissions.${PROFILE}`] as { filesystem: Record<string, string> }).filesystem;
+    expect(fs[belugaHome]).toBeUndefined();
+    expect(fs).toMatchObject({ [path.join(belugaHome, 'identity.json')]: 'deny', [path.join(belugaHome, 'workspaces', 'repo', 'other')]: 'deny', [wt]: 'read' });
+    const out = inCodexSandbox(codex!, c.config, wt, `cat notes.txt; for file in .venv/lib/certifi/cacert.pem '${belugaHome}/identity.json'; do if cat "$file" >/dev/null 2>&1; then echo private-readable; else echo private-denied; fi; done`);
+    expect(out).toContain('worktree-notes');
+    expect(out.match(/private-denied/g)).toHaveLength(2);
+    expect(out).not.toContain('private-readable');
+  });
+
   it('a shared config folder does not expose credentials inside it or other private home files', () => {
     const home = path.join(dir, 'private-home');
     const shared = path.join(home, '.config');
