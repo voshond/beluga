@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { belugaHomeDir } from '../../../core/shares.js';
@@ -197,20 +197,46 @@ function denyAt(filesystem: Record<string, string>, p: string): void {
   }
 }
 
+const inside = (file: string, root: string): boolean => {
+  const rel = path.relative(root, file);
+  return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`);
+};
+
+/**
+ * What masks `dir` but the granted folders in it: each entry beside the way down to them.
+ * Links are skipped (bubblewrap can't mount over one, and the masks cover what they lead to in
+ * `dir`). Undefined: `dir` can't be listed, so it stays masked whole.
+ */
+function masksAround(dir: string, granted: readonly string[]): string[] | undefined {
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return undefined;
+  }
+  return names.flatMap((name) => {
+    const entry = path.join(dir, name);
+    if (granted.includes(entry)) return [];
+    if (lstatSync(entry, { throwIfNoEntry: false })?.isSymbolicLink() ?? true) return [];
+    return granted.some((g) => inside(g, entry)) ? (masksAround(entry, granted) ?? [entry]) : [entry];
+  });
+}
+
 /**
  * Linux masks denied paths with mounts. Masking a file inside an already denied directory can
  * fail while creating its mount point. Inherit that denial instead, unless a nearer rule has
  * reopened a shared folder. Other platforms keep their existing profiles.
+ *
+ * A folder reopened inside a denied one (a worktree in Beluga's home) is mounted on the read-only
+ * mask, and a secret file masked inside it (a .venv's cacert.pem) then failed the whole run:
+ * "Can't mkdir parents for …: Read-only file system". So the denied folder is masked entry by
+ * entry around it instead. Those are the entries there when the run starts.
  */
 function linuxFilesystem(filesystem: Record<string, string>, minimal = false): Record<string, string> {
   if (process.platform !== 'linux') return filesystem;
   const kept = { ...filesystem };
   if (minimal) {
     kept[':minimal'] = 'read';
-    const inside = (file: string, root: string): boolean => {
-      const rel = path.relative(root, file);
-      return !path.isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${path.sep}`);
-    };
     const grants = Object.entries(filesystem).filter(([, access]) => access !== 'deny').map(([file]) => file);
     // Codex's :minimal system roots: a mask below one is still needed, even without an explicit grant.
     const readable = [...grants, '/bin', '/sbin', '/usr', '/etc', '/lib', '/lib64', '/nix/store', '/run/current-system/sw'];
@@ -219,6 +245,15 @@ function linuxFilesystem(filesystem: Record<string, string>, minimal = false): R
       // Keep it if a broader grant exposes that ancestor: removing it would reveal private siblings.
       if (access === 'deny' && grants.some((grant) => inside(grant, file)) && !readable.some((grant) => inside(file, grant))) delete kept[file];
     }
+  }
+  const granted = Object.keys(kept).filter((file) => kept[file] !== 'deny' && path.isAbsolute(file));
+  for (const [file, access] of Object.entries(kept)) {
+    if (access !== 'deny') continue;
+    const within = granted.filter((g) => g !== file && inside(g, file));
+    const masks = within.length ? masksAround(file, within) : undefined;
+    if (!masks) continue;
+    delete kept[file];
+    for (const mask of masks) kept[mask] ??= 'deny';
   }
   for (const [file, access] of Object.entries(kept)) {
     if (access !== 'deny') continue;
