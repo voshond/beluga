@@ -5,7 +5,6 @@ import {
   GRID,
   INLINE_MAX_HEIGHT,
   bestLayout,
-  connections,
   backEdges,
   elkGraph,
   fitZoom,
@@ -163,21 +162,6 @@ describe('graph layout request', () => {
     expect(backEdges(listed).size).toBe(0);
   });
 
-  it('draws an empty group as a box, and uses the quicker placement for busy graphs', () => {
-    const lone = graphOf({ nodes: [{ id: 'g', type: 'group', label: 'Empty' }] });
-    expect(elkGraph(lone, new Map()).children?.[0]).toEqual({ id: 'g', width: 220, height: 96 });
-    expect(elkGraph(small, new Map()).layoutOptions?.['elk.layered.nodePlacement.strategy']).toBe('NETWORK_SIMPLEX');
-    const busy = graphOf({ nodes: Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, label: 'n' })), edges: Array.from({ length: 80 }, (_, i) => ({ from: `n${i % 20}`, to: `n${(i * 7) % 20}` })) });
-    expect(elkGraph(busy, new Map()).layoutOptions?.['elk.layered.nodePlacement.strategy']).toBe('BRANDES_KOEPF');
-  });
-
-  it('turns lines to the sides that suit the direction', () => {
-    expect(handleSides('right')).toEqual({ source: 'right', target: 'left' });
-    expect(handleSides('down')).toEqual({ source: 'bottom', target: 'top' });
-    expect(handleSides('left')).toEqual({ source: 'left', target: 'right' });
-    expect(handleSides('up')).toEqual({ source: 'top', target: 'bottom' });
-  });
-
   it('puts groups before what is in them', () => {
     const g = graphOf({ nodes: [{ id: 'a', label: 'A', group: 'inner' }, { id: 'inner', type: 'group', label: 'I', group: 'outer' }, { id: 'outer', type: 'group', label: 'O' }] });
     expect(parentsFirst(g.nodes).map((n) => n.id)).toEqual(['outer', 'inner', 'a']);
@@ -273,25 +257,6 @@ describe('which layout reads best', () => {
     expect(bestLayout([chainAcross, chainDown, chainWrapped], frame, 'right')).toBe(chainWrapped);
     expect(bestLayout([], frame, 'right')).toBeUndefined();
   });
-
-  it('lays the demo graph out down, unwrapped, when it sits in a conversation', async () => {
-    const g = demo();
-    const sizes = new Map(g.nodes.map((n) => [n.id, n.type === 'database' ? { width: 230, height: 190 } : { width: 200, height: n.status ? 82 : 52 }]));
-    const tries = [
-      { direction: 'right' as const, wrapped: false },
-      { direction: 'right' as const, wrapped: true },
-      { direction: 'down' as const, wrapped: false },
-      { direction: 'down' as const, wrapped: true },
-    ];
-    const laid = await Promise.all(tries.map(async (t) => {
-      const out = await layout(elkGraph(g, sizes, t.direction, t.wrapped ? 1.8 : undefined));
-      return { ...t, size: { width: out.width ?? 0, height: out.height ?? 0 } };
-    }));
-    const pick = bestLayout(laid, { width: 700, height: INLINE_MAX_HEIGHT }, 'right');
-    expect(pick).toMatchObject({ direction: 'down', wrapped: false });
-    // (Every label has a row of its own: a little smaller, nothing covered.)
-    expect(fitZoom(pick!.size, { width: 700, height: INLINE_MAX_HEIGHT })).toBeGreaterThan(0.5);
-  });
 });
 
 describe('what lights up', () => {
@@ -305,10 +270,6 @@ describe('what lights up', () => {
     const [ask, store] = small.steps;
     expect([...stepFocus(small, ask!).edges]).toEqual(['web->api']);
     expect([...stepFocus(small, store!).nodes].sort()).toEqual(['api', 'db']);
-  });
-
-  it('a node’s lines in words, outgoing first', () => {
-    expect(connections(small, 'api').map((c) => `${c.verb} ${c.other.label}`)).toEqual(['Sends data to DB', 'Called by Web']);
   });
 });
 

@@ -50,7 +50,7 @@ export const PLANS_API = {
   // `agent`: who works its milestones and tasks (BLG-497); none: your default. `planner` / `checker`: who plans it
   // and who checks it when not that agent (BLG-982). `fullAuto`: Full Autopilot, a stand-in answers for you (BLG-981).
   // No `projectId` (or `chats`): no project; the plan gets a new folder of its own, added as a project (BLG-37).
-  'plans.create': { args: z.tuple([z.object({ projectId: z.string().min(1).max(200).optional(), projectIds: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional(), goal: z.string().min(1), autonomy: autonomy.optional(), testsAt: z.enum(TESTS_AT).optional(), agent: AgentPick.optional(), planner: AgentRef.optional(), checker: AgentRef.optional(), fullAuto: z.boolean().optional() })]) },
+  'plans.create': { args: z.tuple([z.object({ projectId: z.string().min(1).max(200).optional(), projectIds: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional(), goal: z.string().min(1), autonomy: autonomy.optional(), testsAt: z.enum(TESTS_AT).optional(), maxParallel: z.number().int().min(1).max(MAX_PARALLEL).optional(), agent: AgentPick.optional(), planner: AgentRef.optional(), checker: AgentRef.optional(), fullAuto: z.boolean().optional() })]) },
   // Plan in this conversation (the composer's Plan with Tasks) → the plan.
   'plans.here': { args: z.tuple([z.string().min(1).max(200), autonomy.optional()]) },
   // The draft goes on the board (a new plan, or changes to one). Refused while it has open questions (BLG-8), unless `anyway`.

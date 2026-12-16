@@ -26,6 +26,9 @@ for (const name of Object.keys(process.env)) {
 for (const name of ['CLAUDE_CONFIG_DIR', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_ENV_FILE', 'COPILOT_HOME', 'GH_CONFIG_DIR', 'XDG_DATA_HOME', 'XDG_CACHE_HOME']) {
   delete process.env[name];
 }
+// Whether an install runs the app (join.ts hasScreen, BLG-1336) never depends on the Mac the tests run on:
+// headless, unless a test says otherwise.
+process.env.BELUGA_SCREEN ??= '0';
 
 // Never read or write the developer's real ~/.beluga (or an old ~/.klaud) during tests.
 // Workspace discovery and other tools also use the OS home directly. Without this, a fresh

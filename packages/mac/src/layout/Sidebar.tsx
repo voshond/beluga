@@ -29,6 +29,7 @@ import { FriendsSection, GroupsSection } from '../network/NetworkSidebar.js';
 import { RequestsNav } from '../gateway/RequestsNav.js';
 import { PlanSideRows } from '../plans/PlansNav.js';
 import { PlacesBar } from './PlacesBar.js';
+import { ForOtherDevices } from '../machines/AskedBy.js';
 import { NoMatchRow, useFilterView } from './ChatFilter.js';
 import { InitiativesSection } from '../initiatives/InitiativesSection.js';
 import { AssistantNav } from './AssistantNav.js';
@@ -185,6 +186,8 @@ export function Sidebar() {
         )}
 
         <InitiativesSection />
+        {/* Work your other devices asked for, run here to watch (BLG-1342). */}
+        <ForOtherDevices />
 
         <Section id="projects" title="Projects" action={<ProjectsAddMenu />}>
           <Projects />

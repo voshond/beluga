@@ -314,6 +314,15 @@ names that work.
 and each chat that waits in the Inbox says since when (`ConvSummary.inboxAt`), so the phone sorts as the Mac does
 (`src/shared/inbox-order.ts`); a project with over 200 chats sends the ones that waited longest, not only the newest. An older
 Mac sends neither, and an older phone drops both: newest first.
+1.75 (BLG-1352; upstream's 1.69) brings one you on every device to the phone (`SINCE.oneYou`). Your Computers marks another
+Mac or PC of yours with the app (`PhoneComputer.peer`). Work another device asked for says who asked
+(`ConvSummary.askedBy`, `ConvView.askedBy`), stays read-only, and offers Take Over Here
+(`workspaces.takeOver`). Home shows your account on the Mac, and says when the Mac is signed out
+(`HomeView.account`: signed in or out, the account's name, how many are kept; never the account file, its
+passphrase or a path). Home also lists the messages that wait for an offline computer, each with Cancel
+(`HomeView.waiting`, `machines.outbox.cancel`). A copied Beluga asks in Needs You (kind `copy`), with
+Make It One of My Devices and Start Fresh. A held copy keeps its phone link off, so a phone sees this
+item only where that link runs. An older Mac sends none of these, and an older phone drops them.
 - `chats` and `chat:<conversation>`: friends' DMs and channels.
 - `people`: friends, presence, their usage and what they let your agent do.
 

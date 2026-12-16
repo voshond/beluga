@@ -19,6 +19,7 @@ import { steeredMessages } from '@beluga/shared/claude-notices.js';
 import { fallbackFor, runtimeHas } from '@beluga/shared/runtime-fallbacks.js';
 import { defaultAgentOf } from '@beluga/protocol.js';
 import { Icon } from '../components/Icon.js';
+import { AskedStrip, useAskedPage } from '../machines/AskedBy.js';
 import { Kbd, Tip, cx } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
 import { recipientLabel, recipientPrefix, toast, useApi, useApp, useBeluga, useUi, useMachine, useScopedKey } from '../lib/beluga.js';
@@ -195,7 +196,13 @@ function sameComposer<T extends { readonly compose: object }>(a: T, b: T): boole
   return sameFields(ra, rb) && sameDeep(ca, cb);
 }
 
+/** Work another device asked for is watch-only here: its strip takes the box's place (machines/AskedBy.tsx, BLG-1342). */
 export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
+  const asked = useAskedPage();
+  return asked ? <div className={s.wrap}><AskedStrip id={asked.id} by={asked.by} /></div> : <ComposerBox autoFocus={autoFocus} />;
+}
+
+function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
   const { ui, client } = useBeluga();
   const api = useApi();
   const actions = useActions();
@@ -845,6 +852,12 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
     const modKey = e.metaKey || e.ctrlKey;
     if (sug.onKeyDown(e)) return;
     if (att.onRefKey(e)) return;
+    // A message that starts with a time: Tab makes it a schedule, esc hides the offer (BLG-1376).
+    if (e.key === 'Tab' && !e.shiftKey && !modKey && !aside && !pending && sched.take()) {
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Escape' && !aside && !pending && sched.decline()) return;
     // Backspace in an empty side question: back to an ordinary message.
     if (aside && e.key === 'Backspace' && !buffer) {
       e.preventDefault();
@@ -969,6 +982,8 @@ export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
               </span>
             )}
           </div>
+        ) : !pending && !aside ? (
+          sched.offer
         ) : null}
         {draftProject ? <WorktreeDraft projectId={draftProject} choice={worktree} onChange={setWorktree} /> : null}
         {to ? (

@@ -1,3 +1,4 @@
+import { type PlanChoices, type PlanDefaults, planStartWith } from '../../shared/plan-defaults.js';
 import type { ChatChain, PlanAskInput, PlanTools } from '../../agent/types.js';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -28,6 +29,7 @@ import { type PlanGit, planGitOf } from './plan-git.js';
 import { type Plans, UNTITLED } from './plans.js';
 import { type MilestoneWhere, type NearRepo, type PlanRepoInfo, WRITE_CHAT_PLAN_PROMPT, chatPlanBrief, checkFailedPrompt, checkerBrief, describePlan, earlierPlansText, handbackPrompt, headBrief, milestoneNote, milestoneWhere, planningBrief, reviewerBrief, sizeWords, workerNote } from './prompt.js';
 import { THIS_COMPUTER } from '../../shared/assistant.js';
+import { currentAsker } from '../client-context.js';
 
 /**
  * Plans at work: making a plan (its own conversation, in the project's main folder where Claude
@@ -143,6 +145,8 @@ export interface PlanStart {
   readonly goal: string;
   readonly autonomy?: Autonomy;
   readonly testsAt?: TestsAt;
+  /** Milestones (or tasks) at work at once. */
+  readonly maxParallel?: number;
   readonly agent?: AgentPick;
   readonly planner?: AgentRef;
   readonly checker?: AgentRef;
@@ -272,12 +276,26 @@ export class PlansWork {
     // A plan across repos: its home reads the other repos' main folders too (read-only: it's a main-folder chat),
     // and a milestone reads the repos of earlier milestones it builds on.
     this.offReads = deps.controller?.setReadAlso?.((id) => [...new Set([...this.homeReads(id), ...this.upstreamReads(id), ...this.helperReads(id)])]);
+    // A done plan whose chat was deleted (not archived) has nowhere to be closed from: it closes (BLG-1383).
+    this.offWorktree = deps.controller?.onWorktree?.((e) => {
+      if (e.kind === 'removed') this.homeGone(`${WS}${e.id}`);
+    });
+  }
+
+  private readonly offWorktree: (() => void) | undefined;
+
+  private homeGone(home: string): void {
+    for (const plan of this.plans.list()) {
+      if (plan.home !== home || plan.status !== 'done' || plan.closedAt) continue;
+      this.plans.close(plan.id, { kind: 'beluga' });
+    }
   }
 
   private readonly offReads: (() => void) | undefined;
 
   stop(): void {
     this.offReads?.();
+    this.offWorktree?.();
     this.pilot.stop();
     this.reviewer.stop();
     this.plans.flush();
@@ -304,7 +322,9 @@ export class PlansWork {
     if (!chat) throw new Error('Couldn’t start the plan’s conversation');
     const home = `${WS}${chat.id}`;
     const { goal: _g, projectId: _id, projectIds: _p, ...rest } = input;
-    const plan = this.plans.create({ projectId, ...(repos.length > 1 ? { repos } : {}), home, goal, ...rest }, this.me());
+    // Asked over a device link: the plan is that device's, as its conversation is (BLG-1340).
+    const askedBy = currentAsker();
+    const plan = this.plans.create({ ...this.withDefaults({ projectId, ...(repos.length > 1 ? { repos } : {}), home, goal, ...rest }), ...(askedBy ? { askedBy } : {}) }, this.me());
     // Its conversation plans on the planner picked, else the agent picked for its work (a new conversation: nothing to hand off).
     // One this Mac can't run would fail the first turn, so your default plans it and the plan keeps the pick.
     const planner = roleAgent(plan, 'planner');
@@ -424,7 +444,7 @@ export class PlansWork {
     const chat = await this.deps.controller?.newChat(projectId, UNTITLED, undefined, { quiet: true });
     if (!chat) throw new Error('Couldn’t start the plan’s conversation');
     this.deps.controller?.manager.setStartedBy(chat.id, agent);
-    return this.plans.create({ projectId, home: `${WS}${chat.id}`, goal: goal.trim() }, this.deps.board.agentActor(agent));
+    return this.plans.create(this.withDefaults({ projectId, home: `${WS}${chat.id}`, goal: goal.trim() }), this.deps.board.agentActor(agent));
   }
 
   /** A plan's own conversation goes by the plan's name (in the sidebar too), unless you renamed it. */
@@ -463,7 +483,12 @@ export class PlansWork {
     const builder = builderFor(this.deps.store.getState(), channel);
     this.deps.store.dispatch({ type: 'build_with', channel });
     const planner = builder ? this.deps.board.myClaude(channel).agent : undefined;
-    return this.plans.create({ projectId: project.id, home: channel, ...(autonomy ? { autonomy } : {}), ...(builder ? { agent: builder } : {}), ...(planner ? { planner } : {}) }, this.me());
+    return this.plans.create(this.withDefaults({ projectId: project.id, home: channel, ...(autonomy ? { autonomy } : {}), ...(builder ? { agent: builder } : {}), ...(planner ? { planner } : {}) }), this.me());
+  }
+
+  /** A new plan's settings: what it was given, else how you plan (Settings › Plans, BLG-1366), so a plan made anywhere starts the same way. */
+  private withDefaults<T extends object>(input: T & PlanChoices): T & PlanDefaults {
+    return planStartWith(input, this.deps.store.getState().prefs.planDefaults);
   }
 
   /**
@@ -471,6 +496,11 @@ export class PlansWork {
    * Not while it has open questions (BLG-8): settle them first, or approve `anyway` (they stay on the plan, unsettled).
    */
   approve(id: string, by: Actor = this.me(), opts: { readonly anyway?: boolean } = {}): Plan {
+    // Its tasks go on the board in one burst: what watches the state looks once, at the end (BLG-1362).
+    return this.deps.store.batch(() => this.approveNow(id, by, opts));
+  }
+
+  private approveNow(id: string, by: Actor, opts: { readonly anyway?: boolean }): Plan {
     // Closed: refused before anything reaches the board.
     const plan = this.plans.open(id);
     const open = plan.draft?.openQuestions ?? [];
@@ -766,6 +796,9 @@ export class PlansWork {
     const plan = this.plans.get(id);
     if (plan?.epics) dropEpics(plan, this.deps.board.board, { kind: 'beluga' });
     this.plans.remove(id);
+    // Its checkers' and its reviewer's conversations go with it, and the worktrees they made by hand with them (BLG-1377).
+    const helpers = plan ? [...Object.values(plan.runs ?? {}).map((r) => r?.checker), plan.review?.chat] : [];
+    for (const chat of helpers) if (chat) void this.deps.controller?.retire(chat).catch(() => undefined);
   }
 
   /**

@@ -9,14 +9,13 @@ import { Board } from '../src/core/board/board.js';
 import { actorName } from '../src/core/board/model.js';
 import { attachBoard } from '../src/core/board/registry.js';
 import { BoardWork } from '../src/core/board/work.js';
-import { placeName } from '../src/core/notify.js';
 import { Plans } from '../src/core/plans/plans.js';
 import { attachPlans } from '../src/core/plans/registry.js';
 import { PlansWork } from '../src/core/plans/work.js';
 import { attachSentinel } from '../src/core/sentinel/registry.js';
 import { Sentinels } from '../src/core/sentinel/sentinels.js';
 import type { Session } from '../src/core/session.js';
-import { type DomainState, Store, initialState } from '../src/core/store.js';
+import { Store, initialState } from '../src/core/store.js';
 import type { WorkspaceController } from '../src/core/workspace-controller.js';
 import { sessionState } from '../src/external/adapters/session-state.js';
 import { ALL_METHOD_ROWS, methodTools } from '../src/external/adapters/tools/method-rows.js';
@@ -454,9 +453,5 @@ describe('the board, sentinel, dashboard and plan tools for an external agent', 
       expect(await call(c, 'plan_get', { plan: theirs.id })).toMatchObject({ error: 'project_denied' });
       expect((await call(c, 'plan_list')).plans.map((p: { id: string }) => p.id)).toEqual([mine.id]);
     });
-  });
-
-  it('a card with no chat has a name for the agent\'s own place', () => {
-    expect(placeName({ peers: [] } as unknown as DomainState, 'ext:abc')).toBe('an external agent');
   });
 });

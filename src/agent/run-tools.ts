@@ -12,6 +12,7 @@ import { createPlanTools } from './plan-tools.js';
 import { createPreviewTools } from './preview-tools.js';
 import { createSentinelTools } from './sentinel-tools.js';
 import { createSkillTools } from './skill-tools.js';
+import { createShareTools } from './share-tools.js';
 import { createTaskTools } from './task-tools.js';
 import { createThreadTools } from './thread-tools.js';
 import { createToolboxTools } from './toolbox-tools.js';
@@ -39,6 +40,8 @@ export function runToolSuites(input: AgentRunInput, bridge: RoomBridge, shelf: V
     ...(input.board ? { beluga_board: createBoardTools(input.board, { checkOnly: Boolean(input.boardCheckOnly) }) } : {}),
     // Your own runs get sentinels (core/sentinel): list, set up, run, pause; inside a run, stop it.
     ...(input.sentinelTools ? { beluga_sentinel: createSentinelTools(input.sentinelTools) } : {}),
+    // Your shared folders (core/share-tools.ts): another person's run asks you before each change.
+    ...(input.shareTools ? { beluga_shares: createShareTools(input.shareTools) } : {}),
     ...(input.dashboardTools ? { beluga_dashboard: createDashboardTools(input.dashboardTools) } : {}),
     // A plan's home conversation gets the plan's tools (core/plans).
     ...(input.planTools ? { beluga_plan: createPlanTools(input.planTools) } : {}),

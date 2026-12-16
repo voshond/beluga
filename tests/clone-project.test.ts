@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Session } from '../src/core/session.js';
 import { HANDLERS } from '../src/ipc/handlers.js';
 import { cloneProject } from '../src/workspaces/clone-project.js';
+import { isMainCheckout } from '../src/workspaces/discovery.js';
 
 const tmp = (): string => mkdtempSync(path.join(os.tmpdir(), 'beluga-clone-'));
 const git = (dir: string, ...args: string[]): void => { execFileSync('git', args, { cwd: dir, stdio: 'ignore' }); };

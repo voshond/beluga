@@ -9,6 +9,7 @@ import { buildMemoryAppend } from './memory-prompt.js';
 import { type ShellSetup, buildAskOnlyAppend, buildChatRecallAppend, buildChatSendAppend, buildChatVarsAppend, buildCommitAppend, buildKeepAppend, buildMachineAppend, buildServedAppend, buildScratchAppend, buildSetupAppend, buildShellAppend, buildShippedAppend, buildSystemAppend, buildThreadsAppend, loginShellSetup } from './prompt.js';
 import { buildSkillProposeAppend } from './skill-tools.js';
 import { buildLeanAppend, buildTurnAppend } from './lean-prompt.js';
+import { buildSharesAppend } from './share-tools.js';
 import { buildSyncMainAppend } from './sync-main.js';
 import { buildPrSettingsAppend } from '../workspaces/pr-settings.js';
 import { reviewGuideAppend } from '../workspaces/review-guide.js';
@@ -66,6 +67,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
   { id: 'agent-ui', label: 'Agent UI', when: 'Your own runs, with Agent UI on (Settings › Experimental)', source: 'src/agent/agent-ui-prompt.ts', text: (c) => (c.input.terminal ? '' : (c.input.agentUiBrief ?? '')), sample: () => buildAgentUiAppend() },
   { id: 'initiative', label: 'Initiative', when: 'An initiative’s chats', source: 'src/core/initiatives/prompt.ts', text: (c) => c.input.initiativeBrief ?? '' },
   { id: 'sentinel', label: 'Sentinel', when: 'Your own runs (a sentinel run gets its brief)', source: 'src/core/sentinel/prompt.ts', text: (c) => c.input.sentinelBrief ?? '' },
+  { id: 'shares', label: 'Shared folders', when: 'Your own runs, with shared folders set up', source: 'src/agent/share-tools.ts', text: (c) => (c.input.shareTools ? buildSharesAppend() : ''), sample: () => buildSharesAppend() },
   { id: 'skills', label: 'Skills you propose', when: 'Your own runs', source: 'src/agent/skill-tools.ts', text: (c) => (c.input.skillTools ? buildSkillProposeAppend() : ''), sample: () => buildSkillProposeAppend() },
   { id: 'dialogue', label: 'Dialogue turn', when: 'A turn of a chaired dialogue', source: 'src/core/dialogues/prompt.ts', text: (c) => c.input.dialogue?.brief ?? '' },
   {
