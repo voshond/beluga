@@ -17,6 +17,7 @@ import { MAX_RANGE } from '../shared/text-range.js';
 import { CarryPicks } from '../shared/fork-carry.js';
 import { type ArgsRuntime, MAX_AGENT_ARGS, MAX_AGENT_ARG_LENGTH, agentArgsProblem } from '../shared/agent-args.js';
 import { NETWORK_API } from './network-api.js';
+import { ACCOUNT_API } from './account-api.js';
 import { TRIAGE_API } from './triage-api.js';
 import { SUPPORT_API } from './support-api.js';
 import { CHROME_ACCESS_API } from './chrome-access-api.js';
@@ -62,6 +63,7 @@ import { MEMORY_API } from './memory-api.js';
 import { HANDOFF_MODES } from '../shared/agent-handoff.js';
 import { FETCH_EVERY_MAX, FETCH_EVERY_MIN } from '../shared/background-fetch.js';
 import { AUTOPILOT_WAIT_MAX } from '../shared/autopilot-wait.js';
+import { PlanDefaultsPatch } from '../shared/plan-defaults.js';
 import { INBOX_NEW_CHATS } from '../shared/inbox-order.js';
 import { WRITING_STYLES } from '../shared/writing-style.js';
 
@@ -115,6 +117,7 @@ export const PrefsPatch = z
     mouse: bool,
     tunnel: z.enum(['auto', 'p2p', 'cloudflared', 'ngrok', 'none']),
     keepAwake: z.enum(KEEP_AWAKE),
+    othersRunHere: bool,
     runOn: z.string().regex(RUN_ON),
     lowPower: z.enum(LOW_POWER),
     selfApproval: z.enum(['never', 'ask']),
@@ -167,6 +170,8 @@ export const PrefsPatch = z
     autoUpdateMain: bool,
     // Minutes Autopilot waits for your answer; 0: until you answer (BLG-998).
     autopilotWait: z.number().int().min(0).max(AUTOPILOT_WAIT_MAX),
+    // How you plan (BLG-1366), whole; null: back to the built-in defaults.
+    planDefaults: PlanDefaultsPatch.nullable().optional(),
     scratchFolder: bool,
     machineNote: z.string().max(MACHINE_NOTE_MAX),
     machineNoteOn: bool,
@@ -389,6 +394,8 @@ export const API = {
   'workspaces.startWorktree': args(id, str, opt(z.object({ base: opt(z.string().min(1).max(250)), name: opt(z.string().max(200)), plan: opt(bool), tasks: opt(bool), quiet: opt(bool), agent: opt(AgentRef), builder: opt(BuildWithPick), terminal: opt(bool), id: opt(WorktreeId), vars: opt(EnvRows), land: opt(bool), copy: opt(CopyKindArg), ...OwnPick }))),
   // What a new worktree can start from: → { base: the default, branches: default first, then newest }.
   'workspaces.branches': args(id),
+  /** Take Over Here (BLG-1340): work another device of yours asked for becomes this computer's own. */
+  'workspaces.takeOver': args(id),
   'workspaces.fork': args(id, z.string().max(200), opt(z.object({ copy: opt(CopyKindArg) }))),
   // Edit a message you sent (workspace, message id, its new words, how): 'here' rewinds this conversation to it (files too), 'fork' goes on in a new worktree or chat → the conversation it went on in.
   'workspaces.editPrompt': args(id, id, str, z.enum(['here', 'fork'])),
@@ -681,6 +688,9 @@ export const API = {
 
   // ---- the Beluga network: friends, direct messages, groups, your status (network-api.ts)
   ...NETWORK_API,
+
+  // ---- your account on this device: save, sign out, sign in, switch (account-api.ts)
+  ...ACCOUNT_API,
 
   // ---- supporting Beluga: the star and coffee asks merges bring (support-api.ts)
   ...SUPPORT_API,

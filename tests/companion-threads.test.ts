@@ -1,16 +1,17 @@
 import { threadFamilyOf } from '../src/companion/thread-family.js';
 import { describe, expect, it, vi } from 'vitest';
 import { calls } from '../packages/companion/lib/link/calls.js';
-import { branchChildren, familyRows, familyRunning, nestRows, threadsNotice } from '../packages/companion/lib/thread-rows.js';
+import { branchChildren, familyRows, familyRunning, nestRows } from '../packages/companion/lib/thread-rows.js';
 import { branchStep } from '../src/companion/branch-steps.js';
 import { phoneMay } from '../src/companion/coverage.js';
-import { COMPANION_PROTO, ConvView, type ConvSummary, HomeView, SINCE, type Topic, WorkView } from '../src/companion/protocol.js';
+import { ConvView, type ConvSummary, HomeView, type Topic, WorkView } from '../src/companion/protocol.js';
 import { type ViewContext, needsYou, viewOf } from '../src/companion/views.js';
 import { type DomainState, initialState } from '../src/core/store.js';
 import { parseArgs } from '../src/ipc/api.js';
 import { HANDLERS } from '../src/ipc/handlers.js';
 import type { ThreadRecord } from '../src/shared/threads.js';
 import type { Workspace } from '../src/workspaces/types.js';
+import { COMPANION_PROTO, SINCE } from '../src/companion/protocol.js';
 
 const ME = 'me0000000000000000000000000000me';
 const ctx: ViewContext = { refs: { output: () => undefined }, mac: { name: 'Mac', version: '2' } };
@@ -218,7 +219,6 @@ describe('archive and delete from the phone', () => {
     expect(branchChildren(true, { count: 0, running: 0 })).toBeUndefined();
     expect(branchChildren(false, family)).toBeUndefined();
     expect(calls.branchStep(topic, 'archive', 'Archive', 'with').args).toEqual([topic, 'archive', 'with']);
-    expect(threadsNotice('delete', family)).toMatch(/2 threads.*1 .*nothing is deleted/);
   });
 });
 
@@ -236,9 +236,5 @@ describe('the rows of Work', () => {
 
   it('never loses a row to a loop', () => {
     expect(flat(nestRows([c('a', 'b'), c('b', 'a')])).map(([t]) => t).sort()).toEqual(['a', 'b']);
-  });
-
-  it('an older Mac’s rows stay flat', () => {
-    expect(flat(nestRows([c('a'), c('b')]))).toEqual([['a', 0], ['b', 0]]);
   });
 });

@@ -87,6 +87,10 @@ export const calls = {
   honchoPicture: (): Call => make('honcho.picture', [], 'Honcho'),
   /** Give a conversation the Mac's terminal drives back to the chat (1.36, BLG-534). */
   takeOver: (topic: Topic): Call => make('agentTerm.takeOver', [channelOf(topic).replace(/^ws:/, '')], 'Take over'),
+  /** 1.75 (BLG-1352): work another device of yours asked for becomes this Mac's own (Take Over Here). */
+  takeOverHere: (topic: Topic): Call => make('workspaces.takeOver', [channelOf(topic).replace(/^ws:/, '')], 'Take Over Here'),
+  /** 1.75: a message waiting for an offline computer won't be sent. */
+  cancelWaiting: (id: string): Call => make('machines.outbox.cancel', [id], 'Cancel'),
   /** A request you asked of a friend's Claude (a `conv:task:<id>`): stop it, or (1.27) remove it from your lists. */
   /** 1.27: take a needs-you item off every list (here and the Mac's) without answering it. */
   dismissNeed: (id: string): Call => make('needs.dismiss', [id], 'Dismiss'),

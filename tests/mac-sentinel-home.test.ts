@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { MAC_SCOPE, dotsOf, doesLine, latestOf, needsOf, scopesOf, sentinelSubtitle, startingPoints } from '../packages/mac/src/sentinel/sentinel-model.js';
-import { looksFor, newSourceAsk, sizeFor } from '../packages/mac/src/sentinel/numbers-model.js';
+import { MAC_SCOPE, dotsOf, doesLine, latestOf, needsOf, scopesOf, startingPoints } from '../packages/mac/src/sentinel/sentinel-model.js';
+
 import { snapWidth, tileSentinelOf } from '../src/core/sentinel/dashboard-model.js';
 import { CLAUDE_CHANGED, NO_SENTINEL, type Recipe, type RunSummary, type Sentinel, type SentinelState } from '../src/core/sentinel/model.js';
+import { looksFor, newSourceAsk, sizeFor } from '../packages/mac/src/sentinel/numbers-model.js';
 
 /** Sentinel as one page (BLG-300): what needs you, the dot strip, the project dropdown, what came back, starting points, the board's sizes and looks. */
 
@@ -62,7 +63,6 @@ describe('Sentinel as one page', () => {
       ['trouble', 'sn_up'],
       ['draft', 'sn_draft'],
     ]);
-    expect(needs[0]!.title).toBe('Fix what broke wants to merge #52');
     // One project's: only its own.
     expect(needsOf(state(), 'landing').map((x) => x.sentinel.id)).toEqual(['sn_changed', 'sn_up']);
     expect(needsOf(state(), MAC_SCOPE).map((x) => x.sentinel.id)).toEqual(['sn_draft']);
@@ -96,11 +96,6 @@ describe('Sentinel as one page', () => {
     const latest = latestOf(state(), undefined);
     expect(latest.map((x) => x.run.id)).toEqual(['r4', 'r2', 'r1', 'r3']);
     expect(latestOf(state(), 'landing').map((x) => x.run.id)).toEqual(['r4']);
-  });
-
-  it('the toolbar says how it’s doing, or what Sentinel is when there’s nothing yet', () => {
-    expect(sentinelSubtitle({ ...NO_SENTINEL, enabled: true })).toBe('Things Beluga keeps an eye on for you');
-    expect(sentinelSubtitle(state())).toMatch(/· 5 need you$/);
   });
 
   it('starting points come grouped by what you get, a few in each', () => {

@@ -43,6 +43,7 @@ import { ChatLimitSettings } from './ChatLimitSettings.js';
 import { AutopilotWaitSettings } from './AutopilotWaitSettings.js';
 import { BackgroundModelsSettings } from './BackgroundModelsSettings.js';
 import { BuildWithSettings } from './BuildWithSettings.js';
+import { PlanDefaultsSettings } from './PlanDefaultsSettings.js';
 import { ArchiveSettledRow } from './ArchiveSettledRow.js';
 import { McpSettings } from './McpSettings.js';
 import { ExternalAgentsSettings } from './ExternalAgentsSettings.js';
@@ -69,6 +70,7 @@ import { NetworkSettings } from '../network/NetworkSettings.js';
 import { befriend, openFriendCard } from '../network/use-net.js';
 import { PhoneSettings } from '../phone/Phone.js';
 import { MachinesSettings } from './MachinesSettings.js';
+import { AccountSettings } from './AccountSettings.js';
 import { AccessSettings } from '../gateway/AccessSettings.js';
 import { UpdateAboutRow, UpdateSettingsGroup } from './UpdateSettings.js';
 import { GITHUB_URL } from '../lib/support.js';
@@ -352,6 +354,17 @@ function Appearance() {
                 ]}
               />
             </Row>
+            <Row label="Chat rows" detail="One line each, or two lines with what happened last.">
+              <Select
+                label="Chat rows"
+                value={prefs.categoryRows}
+                onChange={(v) => setPrefs({ categoryRows: v })}
+                options={[
+                  { value: 'one', label: 'One line' },
+                  { value: 'two', label: 'Two lines' },
+                ]}
+              />
+            </Row>
             <Row label="Settle when a pull request merges" detail="The chat moves to Settled when its pull request merges.">
               <Switch label="Settle when a pull request merges" on={daemonPrefs.settleOnMerge} onChange={(v) => void api.session.setPrefs({ settleOnMerge: v })} />
             </Row>
@@ -491,6 +504,7 @@ function AgentPane() {
       </Group>
       {runtime === 'claude' ? <BackgroundModelsSettings /> : null}
       <BuildWithSettings />
+      <PlanDefaultsSettings />
       <AutopilotWaitSettings />
       <AgentsGroup mine={runtime} />
       <SubscriptionsSettings />
@@ -874,6 +888,7 @@ function About() {
 
 const BODY: Record<SettingsPane, () => ReactNode> = {
   general: General,
+  account: AccountSettings,
   appearance: Appearance,
   claude: AgentPane,
   skills: SkillsPane,

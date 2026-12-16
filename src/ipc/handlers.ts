@@ -34,6 +34,7 @@ import { projectId } from '../workspaces/manager.js';
 import { SUGGEST_ALL, chooseProjectIcon, readProjectIcon, suggestProjects } from '../core/project-icons.js';
 import type { Args, Method } from './api.js';
 import { NETWORK_HANDLERS } from './network-handlers.js';
+import { ACCOUNT_HANDLERS } from './account-handlers.js';
 import { SUPPORT_HANDLERS } from './support-handlers.js';
 import { AGENT_SETUP_HANDLERS } from './agent-setup-handlers.js';
 import { CHROME_ACCESS_HANDLERS } from './chrome-access-handlers.js';
@@ -275,6 +276,7 @@ export const HANDLERS = {
     }
   },
   'workspaces.branches': (s, projectId) => ctl(s)?.branches(projectId),
+  'workspaces.takeOver': (s, id) => ctl(s)?.takeOver(id),
   'workspaces.fork': async (s, id, name, opts) => (await ctl(s)?.fork(id, name, opts?.copy ? { copy: opts.copy } : {}))?.id,
   'workspaces.editPrompt': (s, id, line, text, mode) => ctl(s)?.editPrompt(id, line, text, mode),
   'workspaces.continueInWorktree': async (s, id, opts) =>
@@ -638,6 +640,7 @@ export const HANDLERS = {
   'local.openFolder': (_s, dir) => openWithSystem(dir),
   'local.statFiles': (_s, paths) => paths.map(pathInfo),
   ...NETWORK_HANDLERS,
+  ...ACCOUNT_HANDLERS,
   ...SUPPORT_HANDLERS,
   ...AGENT_SETUP_HANDLERS,
   ...CHROME_ACCESS_HANDLERS,

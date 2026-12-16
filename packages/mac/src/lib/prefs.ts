@@ -71,6 +71,8 @@ export interface UiPrefs {
   readonly unreadSection: boolean;
   /** The sidebar's Friends and Channels sections, the room status and Invite in its footer, and your own status bar. Off: they're gone from the sidebar (the network keeps running). */
   readonly friendsSidebar: boolean;
+  /** Rows in Inbox, Working, Later and Settled: one line (the second in the tooltip), or two lines with what happened last (BLG-1361). */
+  readonly categoryRows: 'one' | 'two';
   /** The sidebar's chat filter (layout/chat-filter.ts): on this Mac only. */
   readonly chatFilter: ChatFilter;
   /** Enter sends and Shift+Enter makes a new line, or the other way round with ⌘Enter. */
@@ -217,6 +219,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   openProjects: [],
   unreadSection: true,
   friendsSidebar: true,
+  categoryRows: 'one',
   chatFilter: NO_FILTER,
   sendWith: 'enter',
   sendDuringTurn: 'queue',

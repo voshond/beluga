@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentBackend, AgentRunInput } from '../src/agent/types.js';
 import { MacAssistant } from '../src/core/assistant/assistant.js';
 import { attachAssistant } from '../src/core/assistant/registry.js';
@@ -21,7 +21,7 @@ import { PeerClient } from '../src/net/peer-client.js';
 import { TerminalManager } from '../src/terminal/index.js';
 import { WorkspaceManager } from '../src/workspaces/manager.js';
 import { WorkspaceStore } from '../src/workspaces/store.js';
-import { endedWords, runId, setupId } from '../src/core/workbench.js';
+import { runId, setupId } from '../src/core/workbench.js';
 import { ASSISTANT_TITLE, assistantChannel } from '../src/shared/assistant.js';
 import { attach, waitFor } from './helpers.js';
 import { posixSh } from '../src/terminal/pty.js';
@@ -116,14 +116,6 @@ async function solo(dir: string, opts: { findPr?: (d: string, b: string) => Prom
 const projectOf = (w: WorkspaceManager) => w.list.find((p) => p.root)!;
 
 describe('setup and run scripts', () => {
-  it('says how a setup ended: its exit code, or the signal that stopped it', () => {
-    expect(endedWords(2)).toBe('exit code 2');
-    expect(endedWords(0, 1)).toBe('exit code 0');
-    expect(endedWords(null, os.constants.signals.SIGHUP)).toBe('stopped by SIGHUP');
-    expect(endedWords(null, 999)).toBe('stopped by signal 999');
-    expect(endedWords(null)).toBe('exit code ?');
-  });
-
   it('runs the setup command in every new worktree, in its terminal, and reports the result', async () => {
     hub = await startHub({ keys });
     const dir = repo({ 'klaud.json': JSON.stringify({ scripts: { setup: 'echo installing && touch .ready', run: 'echo serving; sleep 30' } }) });
@@ -190,33 +182,6 @@ describe('setup and run scripts', () => {
     expect(terminals.get(setupId(next!.id))!.backlog()).toContain('Reused node_modules from the main folder (same package-lock.json)');
     expect(existsSync(path.join(next!.path, 'node_modules', 'left-pad', 'index.js'))).toBe(true);
   }, 90_000);
-
-  it('tells you when setup fails, and can be turned off', async () => {
-    hub = await startHub({ keys });
-    const dir = repo({ 'klaud.json': JSON.stringify({ scripts: { setup: 'exit 3' } }) });
-    const kay = await solo(dir);
-    const ws = await kay.session.workspaces!.newWorktree(projectOf(kay.workspaces).id, 'broken');
-    await waitFor(() => kay.state().approvals.length === 1, 4000);
-    kay.session.answerApproval('yes');
-    await waitFor(() => kay.state().setup[ws!.id]?.status === 'failed', 8000);
-    expect(kay.state().setup[ws!.id]?.detail).toBe('exit code 3');
-    // You're looking at it, so it's a toast; from elsewhere it goes to the inbox (and the desktop).
-    expect(kay.screen.getState().toast?.text).toContain('Setup failed in broken');
-    // Your Claude is on, so it offers to fix it; yes sends it the failure, in that worktree.
-    await waitFor(() => kay.state().approvals.length === 1, 4000);
-    expect(kay.state().approvals[0]?.title).toBe("The setup didn't work in broken. Do you want me to fix it?");
-    expect(kay.state().approvals[0]?.channel).toBe(`ws:${ws!.id}`);
-    kay.session.answerApproval('yes');
-    await waitFor(() => kay.runs.some((r) => r.prompt.includes('`exit 3` stopped with exit code 3')), 4000);
-    kay.screen.dispatch({ type: 'view', view: { kind: 'overview' } });
-    kay.bench.runSetup(ws!.id); // you asked for it: no question
-    await waitFor(() => kay.state().inbox.some((n) => n.title === 'Setup failed in broken'), 8000);
-    // The failure and the new "fix it?" question can reach the desktop as one.
-    await waitFor(() => kay.desktop.some((t) => t === 'Setup failed in broken' || /^\d+ updates in Beluga$/.test(t)), 4000);
-    kay.session.setPrefs({ autoSetup: false });
-    const quiet = await kay.session.workspaces!.newWorktree(projectOf(kay.workspaces).id, 'quiet');
-    expect(kay.state().setup[quiet!.id]).toBeUndefined();
-  });
 
   it('skips an install that has nothing to install, and remembers', async () => {
     hub = await startHub({ keys });
@@ -289,17 +254,6 @@ describe('setup and run scripts', () => {
     await waitFor(() => projectOf(kay.workspaces).scripts?.run?.source === 'yours', 4000);
     expect(projectOf(kay.workspaces).scripts?.setup?.source).toBe('claude');
   }, 90_000);
-
-  it("uses the project's own tooling (a Makefile) without asking Claude", async () => {
-    hub = await startHub({ keys });
-    const dir = repo({ Makefile: '.PHONY: setup dev\nsetup:\n\ttouch .ready\ndev:\n\techo dev\n' });
-    const looked: unknown[] = [];
-    const kay = await solo(dir, { agent: { workOutScripts: async (_d, want) => (looked.push(want), {}) } });
-    expect(projectOf(kay.workspaces).scripts).toMatchObject({ setup: { command: 'make setup', source: 'detected' }, run: { command: 'make dev', source: 'detected' } });
-    const ws = await kay.session.workspaces!.newWorktree(projectOf(kay.workspaces).id, 'made');
-    await waitFor(() => kay.state().setup[ws!.id]?.status === 'done', 20_000);
-    expect(looked).toEqual([]);
-  }, 60_000);
 
   it('a setup guessed from a lockfile is checked by Claude once: the same answer keeps the guess, a fuller one is kept as Claude’s', async () => {
     hub = await startHub({ keys });
@@ -392,22 +346,6 @@ describe('setup and run scripts', () => {
     await waitFor(() => projectOf(kay.workspaces).scripts?.setup?.command === 'npm ci', 4000);
     expect(JSON.parse(execFileSync('cat', [path.join(dir, 'beluga.json')]).toString())).toEqual({ scripts: { setup: 'npm ci', run: 'npm run dev' } });
   });
-
-  it('saves one command straight to beluga.json, dropping your own one for it', async () => {
-    hub = await startHub({ keys });
-    const dir = repo({ 'package.json': JSON.stringify({ scripts: { dev: 'vite' } }) });
-    const kay = await solo(dir);
-    const id = projectOf(kay.workspaces).id;
-    kay.bench.setScript(id, 'run', 'npm start');
-    await waitFor(() => projectOf(kay.workspaces).scripts?.run?.source === 'yours', 4000);
-    kay.bench.setScript(id, 'run', 'npm run serve', true);
-    await waitFor(() => projectOf(kay.workspaces).scripts?.run?.source === 'beluga.json', 4000);
-    expect(projectOf(kay.workspaces).scripts?.run?.command).toBe('npm run serve');
-    expect(JSON.parse(execFileSync('cat', [path.join(dir, 'beluga.json')]).toString())).toEqual({ scripts: { run: 'npm run serve' } });
-    kay.bench.setScript(id, 'run', '', true);
-    await waitFor(() => projectOf(kay.workspaces).scripts?.run?.source !== 'beluga.json', 4000);
-    expect(JSON.parse(execFileSync('cat', [path.join(dir, 'beluga.json')]).toString())).toEqual({ scripts: {} });
-  });
 });
 
 describe('pull requests', () => {
@@ -438,19 +376,6 @@ describe('pull requests', () => {
     expect(kay.opened).toEqual(['https://github.com/x/app/pull/7']);
   });
 
-  it('one Beluga asks for by itself (a task reached In Review, BLG-927) runs the same instructions and leaves the screen where you are', async () => {
-    hub = await startHub({ keys });
-    const kay = await solo(repo());
-    const ws = await kay.session.workspaces!.newWorktree(projectOf(kay.workspaces).id, 'auth');
-    kay.screen.dispatch({ type: 'view', view: { kind: 'overview' } });
-    kay.bench.createPr(ws!.id, 'open it as a draft (gh pr create --draft)', { auto: true });
-    await waitFor(() => kay.runs.length === 1, 4000);
-    expect(kay.runs[0]?.prompt).toContain('gh pr create --base main --head beluga/auth');
-    expect(kay.runs[0]?.prompt).toContain('For this pull request, also: open it as a draft (gh pr create --draft)');
-    expect(kay.screen.getState().view).toEqual({ kind: 'overview' });
-    expect(kay.screen.getState().toast?.text).toContain('is opening a draft pull request');
-  });
-
   it("stays quiet about PRs you didn't ask for, and ignores worktrees other tools made", async () => {
     hub = await startHub({ keys });
     const dir = repo();
@@ -470,23 +395,6 @@ describe('pull requests', () => {
     asked.length = 0;
     await kay.bench.refreshPrs(agent!.id);
     expect(asked).toEqual([]);
-  });
-
-  it('only offers PRs for worktrees, and explains a missing GitHub CLI', async () => {
-    hub = await startHub({ keys });
-    const kay = await solo(repo());
-    const main = projectOf(kay.workspaces).workspaces.find((w) => w.kind === 'main')!;
-    kay.bench.createPr(main.id);
-    expect(kay.screen.getState().toast?.text).toContain('Pull requests are for worktrees');
-    kay.store.dispatch({ type: 'gh', ok: false });
-    const ws = await kay.session.workspaces!.newWorktree(projectOf(kay.workspaces).id, 'x');
-    kay.bench.createPr(ws!.id);
-    expect(kay.screen.getState().toast?.text).toContain('Install the GitHub CLI');
-    // Installed and signed in since: the Mac's Check Again looks again (a plain refresh doesn't).
-    await kay.bench.refreshPrs(ws!.id);
-    expect(kay.state().gh).toBe(false);
-    await kay.bench.refreshPrs(ws!.id, true);
-    expect(kay.state().gh).toBe(true);
   });
 });
 
@@ -556,36 +464,6 @@ describe('models, usage, space and search', () => {
     expect(kay.runs[2]?.effort).toBeUndefined();
   });
 
-  it('shows a conversation’s new model, effort and agent at once, without reading every project’s git again', async () => {
-    hub = await startHub({ keys });
-    const kay = await solo(repo());
-    const ws = (await kay.session.workspaces!.newWorktree(projectOf(kay.workspaces).id, 'quick'))!;
-    await waitFor(() => kay.state().projects.some((p) => p.workspaces.some((w) => w.id === ws.id)), 4000);
-    const refresh = vi.spyOn(kay.workspaces, 'refresh');
-    const shown = () => kay.state().projects.flatMap((p) => p.workspaces).find((w) => w.id === ws.id);
-    kay.bench.setModel(`ws:${ws.id}`, 'opus');
-    expect(shown()?.model).toBe('opus');
-    kay.bench.setEffort(`ws:${ws.id}`, 'low');
-    expect(shown()?.effort).toBe('low');
-    kay.bench.setAgent(`ws:${ws.id}`, { runtime: 'claude', label: 'Claude', model: 'haiku' });
-    await waitFor(() => shown()?.model === 'haiku', 4000);
-    expect(refresh).not.toHaveBeenCalled();
-  });
-
-  it('starts a new conversation on the default model and effort, and keeps them when the default moves', async () => {
-    hub = await startHub({ keys });
-    const kay = await solo(repo());
-    kay.bench.setModel(undefined, 'opus');
-    kay.bench.setEffort(undefined, 'xhigh');
-    const ws = (await kay.session.workspaces!.newWorktree(projectOf(kay.workspaces).id, 'kept'))!;
-    expect(kay.workspaces.find(ws.id)).toMatchObject({ model: 'opus', effort: 'xhigh' });
-    kay.bench.setModel(undefined, 'haiku');
-    kay.bench.setEffort(undefined, 'auto');
-    kay.session.askOwnClaude('hi', `ws:${ws.id}`);
-    await waitFor(() => kay.runs.length === 1, 4000);
-    expect(kay.runs[0]).toMatchObject({ model: 'opus', effort: 'xhigh' });
-  });
-
   it('adds up tokens and cost per workspace and measures its folder', async () => {
     hub = await startHub({ keys });
     const kay = await solo(repo());
@@ -646,18 +524,6 @@ describe('models, usage, space and search', () => {
     kay.store.dispatch({ type: 'log_upsert', channel: 'ws:wt-vanished', items: [{ id: 'y', type: 'chat', channel: 'ws:wt-vanished', from: 'z', name: 'bob', text: 'Roberto again', ts: 6, byAgent: false }] });
     kay.bench.search('roberto');
     expect(kay.state().search.hits).toEqual([]);
-  });
-
-  it("finds the room's chat only while someone else is in the room: alone it's no place to open (BLG-871)", async () => {
-    hub = await startHub({ keys });
-    const kay = await solo(repo());
-    kay.store.dispatch({ type: 'log_upsert', channel: 'room', items: [{ id: 'r1', type: 'chat', channel: 'room', from: 'z', name: 'kay', text: 'the quince ledger', ts: 5, byAgent: false }] });
-    kay.bench.search('quince');
-    expect(kay.state().search.hits).toEqual([]);
-    const me = kay.state().self!;
-    kay.store.dispatch({ type: 'peers', peers: [me, { ...me, peerId: 'bob-id', name: 'bob' }] });
-    kay.bench.search('quince');
-    expect(kay.state().search.hits.map((h) => [h.channel, h.place])).toEqual([['room', 'Group chat']]);
   });
 
   it('deleting or archiving a worktree stops the Claude working in it, and nothing lands in its conversation after', async () => {

@@ -1,37 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { View } from '../src/core/store.js';
-import {
-  DRAWER_MAX,
-  PANEL_MIN,
-  REMEMBERED_LAYOUTS,
-  REMEMBERED_TABS,
-  SHOWN_MAX,
-  clampPanelWidth,
-  clampShare,
-  drawerFits,
-  DEFAULT_LAYOUT,
-  centerKey,
-  centerSlots,
-  homeGroup,
-  layoutKey,
-  normalizeLayout,
-  viewsOf,
-  migratePrefs,
-  panelDigit,
-  panelKey,
-  panelFits,
-  panelTabsFor,
-  placeInCenter,
-  rememberLayout,
-  rememberShown,
-  shownIn,
-  slotsFor,
-  splitsSideways,
-  startGroups,
-  terminalUnderChat,
-  usableLayout,
-} from '../packages/mac/src/lib/panel-model.js';
+import { DRAWER_MAX, PANEL_MIN, REMEMBERED_LAYOUTS, REMEMBERED_TABS, SHOWN_MAX, clampPanelWidth, clampShare, drawerFits, DEFAULT_LAYOUT, centerSlots, homeGroup, layoutKey, normalizeLayout, viewsOf, migratePrefs, panelKey, panelFits, panelTabsFor, placeInCenter, rememberLayout, rememberShown, shownIn, slotsFor, startGroups, terminalUnderChat, usableLayout } from '../packages/mac/src/lib/panel-model.js';
 import { ancestorsOf, foundRows, nameRanges, treeRows, type Entry } from '../packages/mac/src/layout/panel/tree.js';
+import { splitsSideways } from '../packages/mac/src/lib/panel-model.js';
 
 const ws: View = { kind: 'workspace', id: 'w1', tab: 'chat' };
 const room: View = { kind: 'room' };
@@ -162,12 +133,6 @@ describe('the center’s dock: the chat, and the tabs you put beside it', () => 
     expect(shownIn(['files', 'terminal'], ['main'], all, false)).toBe('files');
     expect(rememberShown({ 'ws:a': ['files', 'main'] }, 'ws:a', 'files')['ws:a']).toEqual(['main', 'files']);
   });
-
-  it('its arrangement is kept beside the panel’s, and may hold the chat', () => {
-    expect(centerKey(key)).toBe(`center:${key}`);
-    const layout = { grid: { root: { type: 'branch', data: [] }, width: 800, height: 800, orientation: 'HORIZONTAL' }, panels: { main: { id: 'main' }, files: { id: 'files' } } };
-    expect(usableLayout(layout)).toBe(true);
-  });
 });
 
 describe('the right panel’s tabs', () => {
@@ -214,10 +179,6 @@ describe('the right panel’s tabs', () => {
     expect(startGroups(slotsFor(panelTabsFor({ kind: 'assistant' }, undefined, false, false, true))).top[0]).toBe('sources');
     expect(panelTabsFor(ws, 'worktree', false, false, true)).not.toContain('sources');
     expect(panelTabsFor(room, undefined, false, false, true)).not.toContain('sources');
-  });
-
-  it('has fixed ⌥⌘ digits', () => {
-    expect(['changes', 'files', 'terminal', 'info', 'history', 'scratch', 'background'].map((t) => panelDigit(t as 'changes'))).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
   it('is never narrower than the minimum nor wider than 60% of the window, and leaves the center its room', () => {

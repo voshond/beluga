@@ -79,7 +79,7 @@ export class PlanMover {
     const blocked = moveBlocked(plan);
     const running = moveRunning(this.deps.view(plan), this.deps.busy);
     const dirty: string[] = [];
-    for (const { dir, name } of this.worktrees(plan)) if ((await tryGit(dir, ['status', '--porcelain']))?.trim()) dirty.push(name);
+    for (const { dir, name } of this.worktrees(plan)) if ((await tryGit(dir, ['--no-optional-locks', 'status', '--porcelain']))?.trim()) dirty.push(name);
     return { ...(blocked ? { blocked } : {}), running, dirty, paused: plan.paused, project: await this.project(plan.projectId) };
   }
 

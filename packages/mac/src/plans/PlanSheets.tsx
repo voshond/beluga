@@ -8,7 +8,6 @@ import { useProjectsState } from '../lib/projects-state.js';
 import { stillLoading } from '../lib/projects-state-model.js';
 import { LOADING_PROJECTS } from '../work/NoProjects.js';
 import { RunsOnRow } from '../chat/RunsOn.js';
-import { myRuntime } from '../chat/ModelPicker.js';
 import { useMyAgent } from '../lib/agent-words.js';
 import { AgentRoles, type RoleChoice, rolesInput, startingRoles } from './AgentRoles.js';
 import { sendToComputer, useStartDeps } from '../machines/start-there.js';
@@ -17,6 +16,8 @@ import { firstRepos, modeChange, newPlanTitle, withPrimary, withRepo } from './p
 import { usePlanActions, usePlanView, usePlans } from './use-plans.js';
 import p from './plans.module.css';
 import { chordLabel } from '../lib/shortcuts-model.js';
+import { myRuntime } from '../chat/ModelPicker.js';
+import { AtOnceRow, usePlanDefaults, useRememberPlanDefaults } from './use-plan-defaults.js';
 
 const AUTONOMY_ICON: Record<Autonomy, IconName> = { step: 'hand', gated: 'flag', autopilot: 'wand' };
 
@@ -47,9 +48,13 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
   const [across, setAcross] = useState(repos.length > 1);
   // No project (BLG-37): the plan gets a new folder of its own. With no projects yet, that's where it starts.
   const project = repos[0] ?? NO_PROJECT;
-  const [autonomy, setAutonomy] = useState<Autonomy>(DEFAULT_AUTONOMY);
-  const [full, setFull] = useState(false);
-  const [testsAt, setTestsAt] = useState<TestsAt>('milestone');
+  // How you plan (BLG-1366): it starts as your last plan did, and what you pick here is how the next one starts.
+  const defaults = usePlanDefaults();
+  const remember = useRememberPlanDefaults();
+  const [autonomy, setAutonomy] = useState<Autonomy>(defaults.autonomy);
+  const [full, setFull] = useState(defaults.fullAuto);
+  const [atOnce, setAtOnce] = useState(defaults.maxParallel);
+  const [testsAt, setTestsAt] = useState<TestsAt>(defaults.testsAt);
   const runtimes = useApp((s) => s.runtimes);
   const mine = useMyAgent();
   const buildWith = useApp((s) => s.prefs.buildWith);
@@ -66,10 +71,12 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
       onCancel={close}
       onSubmit={async () => {
         const agents = rolesInput(roles, runtimes, mine, buildWith);
-        const input = { goal: goal.trim(), autonomy, testsAt, ...agents, ...(autonomy === 'autopilot' && full ? { fullAuto: true } : {}) };
+        const fullAuto = autonomy === 'autopilot' && full;
+        const input = { goal: goal.trim(), autonomy, testsAt, maxParallel: atOnce, ...agents, ...(fullAuto ? { fullAuto: true } : {}) };
         // Runs on one of your computers (BLG-788): the plan is made there and opens at once; held, the sheet stays.
         const sent = repos.length > 1 ? 'here' : sendToComputer(startDeps, project || undefined, (agents.planner ?? agents.agent)?.runtime ?? myRuntime(prefsNow()), { kind: 'plan', input });
         if (sent === 'held') return;
+        remember({ autonomy, fullAuto, maxParallel: atOnce, testsAt });
         close();
         if (sent === 'sent') return;
         await act(() => api.create({ ...(project ? { projectId: project } : {}), ...(repos.length > 1 ? { projectIds: [...repos] } : {}), ...input }));
@@ -115,6 +122,7 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
         </div>
         <AutonomyCards value={autonomy} onChange={setAutonomy} />
         {autonomy === 'autopilot' ? <FullAutoBox checked={full} onChange={setFull} /> : null}
+        <AtOnceRow value={atOnce} onChange={setAtOnce} />
         <div className={p.newPlanLabel}>Agents</div>
         <AgentRoles project={repos.length === 1 ? project : undefined} value={roles} onChange={setRoles} />
         <div className={p.newPlanRow}>

@@ -38,6 +38,7 @@ import { openNet } from './network/net-sheets.js';
 import { MessageBanner } from './network/MessageBanner.js';
 import { RequestSheet } from './gateway/RequestSheet.js';
 import { useRequestNative } from './gateway/request-native.js';
+import { CopySheet } from './machines/CopySheet.js';
 import { SupportSheets } from './dialogs/SupportSheets.js';
 import { PromptDialog } from './dialogs/PromptDialog.js';
 import { useIdleAway, useTrayPresence } from './network/net-native.js';
@@ -45,6 +46,7 @@ import { useUpdateActivity } from './lib/updates.js';
 import { useChunkCare } from './lib/lazy-view.js';
 import { useState } from 'react';
 import { Onboarding, useOnboarding } from './onboarding/Onboarding.js';
+import { SignedOut } from './views/SignedOut.js';
 import { Lightbox } from './chat/ChatImages.js';
 import { SelectionBar } from './components/SelectionBar.js';
 import s from './layout/Shell.module.css';
@@ -255,7 +257,11 @@ export function App() {
       <NativeSheets />
       <Palette />
       <Settings />
+      {/* Signed out (BLG-1346): the accounts to pick, over the app; projects and running work wait behind it. */}
+      {welcome.open ? null : <SignedOut />}
       <NetworkSheets />
+      {/* A copied Beluga asks once, over everything, until you choose (BLG-1339). */}
+      <CopySheet />
       <RequestSheet />
       {welcome.open ? null : <SupportSheets />}
       {/* A running tool or an agent asks you one thing (BLG-153); every window you have open shows it. */}

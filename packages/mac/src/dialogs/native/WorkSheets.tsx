@@ -36,6 +36,7 @@ import { WorkConfirm } from './WorkConfirm.js';
 import { useFamilyNotice } from './FamilyNotice.js';
 import { GitTroubleSheet } from './GitTroubleSheet.js';
 import { DevDriveSheet } from './DevDriveSheet.js';
+import { TeamEnvPickSheet } from './TeamEnvPickSheet.js';
 
 /** The folder and branch name Beluga makes from a name (as the core's `slug` does). */
 const slug = (name: string): string =>
@@ -220,6 +221,8 @@ export function NativeSheets() {
       return <EnvironmentSheet key={sheet.projectId} projectId={sheet.projectId} {...(sheet.tab ? { tab: sheet.tab } : {})} close={close} />;
     case 'project_agent':
       return <ProjectAgentSheet key={sheet.projectId} projectId={sheet.projectId} close={close} />;
+    case 'team_env_pick':
+      return <TeamEnvPickSheet key={sheet.id} mode={sheet.mode} id={sheet.id} close={close} />;
     case 'worktree_env':
       return <WorktreeEnvSheet key={sheet.workspaceId} workspaceId={sheet.workspaceId} close={close} />;
     case 'new_plan':

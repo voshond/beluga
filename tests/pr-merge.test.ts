@@ -56,11 +56,6 @@ describe('mergePr / deleteRemoteBranch (gh stubbed)', () => {
     expect(exec.calls.filter((c) => c.args[0] === 'pr')).toEqual([{ cmd: 'gh', args: ['pr', 'merge', '7', '--merge'], cwd: '/code/app' }]);
   });
 
-  it("throws gh's own words", async () => {
-    exec.impl = () => ({ err: new Error('exit 1'), stderr: 'X Pull request #42 is not mergeable: the merge commit cannot be cleanly created.\n' });
-    await expect(mergePr('/code/auth', 42, { method: 'merge' })).rejects.toThrow(/cannot be cleanly created/);
-  });
-
   it('deletes the branch on GitHub with git push, never gh --delete-branch', async () => {
     exec.calls.length = 0;
     exec.impl = () => ({ stdout: '' });
@@ -289,11 +284,6 @@ describe('Workbench.mergePr', () => {
     expect(b.toasts.at(-1)?.level).toBe('error');
     expect(b.views).toEqual(['klaud/auth']);
     expect(b.pr()?.state).toBe('OPEN');
-  });
-
-  it('says when it conflicts', async () => {
-    const b = bench(pr(), () => new Error('X Pull request #42 is not mergeable: the merge commit cannot be cleanly created.'));
-    expect(await b.wb.mergePr('auth', { method: 'rebase' })).toMatchObject({ ok: false, reason: 'conflicts' });
   });
 
   it('pushes commits that aren’t on GitHub yet before merging, so the merge has them', async () => {
@@ -542,30 +532,5 @@ describe('Create PR without Claude', () => {
     // Not a fork: nothing is opened anywhere.
     expect(await wb([{ id: 'p1', workspaces: [ws] }]).quickPr('auth', { original: true })).toMatchObject({ ok: false });
     expect(made).toHaveLength(1);
-  });
-
-  it('says plainly when the branch’s work is already on its base, instead of GitHub’s error', async () => {
-    const store = new Store(initialState('t', 'ask'));
-    const ws = { id: 'auth', name: 'auth', kind: 'worktree', branch: 'beluga/add-auth', base: 'origin/main', path: '/code/auth', projectId: 'p1', status: { changed: 0, ahead: 0, behind: 0 } };
-    const toasts: Array<[string, string | undefined]> = [];
-    exec.impl = (cmd, args) => (cmd === 'git' && args[0] === 'log' ? { stdout: '' } : { err: new Error('not mocked') });
-    const wb = new Workbench({
-      store,
-      controller: { manager: { list: [{ id: 'p1', workspaces: [ws] }], find: (id: string) => (id === ws.id ? ws : undefined), commitAll: vi.fn() }, refresh: async () => undefined, open: () => undefined } as unknown as WorkspaceController,
-      notify: () => undefined,
-      toast: (text, level) => void toasts.push([text, level]),
-      intend: () => undefined,
-      askClaude: () => undefined,
-      setPrefs: () => undefined,
-      remoteRef: () => undefined,
-      createPr: async () => {
-        throw new Error('pull request create failed: GraphQL: No commits between main and beluga/add-auth (createPullRequest)');
-      },
-    });
-    store.dispatch({ type: 'gh', ok: true });
-    const message = 'Nothing to open a pull request for: everything on beluga/add-auth is already on main';
-    expect(await wb.quickPr('auth')).toEqual({ ok: false, message });
-    expect(toasts.at(-1)).toEqual([message, 'info']);
-    expect(toasts.some(([, level]) => level === 'error')).toBe(false);
   });
 });

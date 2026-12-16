@@ -2,6 +2,7 @@ import type { AgentRef } from '../../protocol.js';
 import type { AgentPick } from '../../shared/settings-schema.js';
 import type { Actor, IssuePr, Priority } from '../board/model.js';
 import { knownOr } from '../../shared/known-or.js';
+import type { AskedBy } from '../../shared/asked-by.js';
 
 /**
  * Plans: a goal cut into milestones, each with tasks and the criteria that say it's passed.
@@ -465,6 +466,8 @@ export interface Plan {
   readonly projectId: string;
   /** Every repo it covers (project ids, primary first); absent, only projectId. */
   readonly repos?: readonly string[];
+  /** Another of your devices asked for it, over a device link (BLG-1340): that device owns it. */
+  readonly askedBy?: AskedBy;
   /** A plan across repos: the board its tasks go on (one covering its repos, BLG-12); absent, each repo's own. */
   readonly board?: string;
   /** The conversation it's planned and run from (`ws:<id>`): its head Claude. */
@@ -606,7 +609,10 @@ export const MAX_REQUEST = 8000;
 /** A line in the plan's feed (`Plans.note`), at most: what's longer is cut. */
 export const NOTE_MAX = 300;
 export const DEFAULT_PARALLEL = 3;
-export const MAX_PARALLEL = 8;
+/** The most milestones (or tasks) a plan may run at once (BLG-1366). Above PARALLEL_WARN_ABOVE, every picker warns. */
+export const MAX_PARALLEL = 32;
+/** More than this at once and the pickers say it may slow or freeze the computer (shared/plan-defaults.ts parallelWarning). */
+export const PARALLEL_WARN_ABOVE = 8;
 export const MAX_PLAN_REPOS = 8;
 
 export const NO_PLANS: PlansState = { enabled: false, plans: [], style: '' };

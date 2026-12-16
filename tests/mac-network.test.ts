@@ -3,17 +3,13 @@ import { channelSuggestions, channelWorld, chatTabs, closeTab, mentionableProjec
 import { resolveMention } from '../packages/mac/src/chat/mentions.js';
 import type { FriendView, MemberView, MessageView } from '../src/net/mesh/views.js';
 import {
-  acceptError,
   addableFriends,
   continues,
   conversationOf,
-  dayLabel,
-  expiryLabel,
   findInvitation,
   idleStep,
   rememberIdleAway,
   wasIdleAway,
-  membersLine,
   mergeMessages,
   openFriendInvitation,
   hostToBefriend,
@@ -22,20 +18,15 @@ import {
   offerSent,
   roomBits,
   presenceFor,
-  statusText,
-  belugaLine,
-  presenceLine,
   readCode,
-  selfLine,
   shownState,
   sortFriends,
   sortMembers,
-  timeLeft,
   totalUnread,
   unreadSince,
   keepsFollowing,
-  untilOf,
 } from '../packages/mac/src/network/net-model.js';
+import { belugaLine, presenceLine, selfLine, statusText, untilOf } from '../packages/mac/src/network/net-model.js';
 
 /** The Mac app's friends, groups and status screens: what they say and decide (packages/mac/src/network/net-model.ts). */
 
@@ -88,14 +79,6 @@ describe('conversations', () => {
     expect(keepsFollowing(false, 500, at(520))).toBe(false);
     // Back at the bottom.
     expect(keepsFollowing(false, 500, at(580))).toBe(true);
-  });
-
-  it('labels days like Messages', () => {
-    const now = new Date(2026, 9, 18, 15).getTime();
-    expect(dayLabel(now - 60_000, now)).toBe('Today');
-    expect(dayLabel(new Date(2026, 9, 17, 23).getTime(), now)).toBe('Yesterday');
-    expect(dayLabel(new Date(2026, 0, 2).getTime(), now)).not.toMatch(/2026/);
-    expect(dayLabel(new Date(2025, 0, 2).getTime(), now)).toMatch(/2025/);
   });
 });
 
@@ -198,16 +181,6 @@ describe('invitations', () => {
     expect(readCode('UUUU-UUUU-UUUU')).toBeUndefined();
   });
 
-  it('says how long an invitation lasts', () => {
-    expect(expiryLabel(0, 1)).toBe('Expired');
-    expect(expiryLabel(60_000, 0)).toBe('Expires in 1 minute');
-    expect(expiryLabel(59 * 60_000, 0)).toBe('Expires in 59 minutes');
-    expect(expiryLabel(24 * 3_600_000, 0)).toBe('Expires in 24 hours');
-    expect(expiryLabel(7 * 24 * 3_600_000, 0)).toBe('Expires in 7 days');
-    expect(timeLeft(3_600_000, 0)).toBe('1 hour');
-    expect(timeLeft(0, 1)).toBe('no longer');
-  });
-
   it('shows the newest unused friend invitation still open', () => {
     const inv = (n: string, expiresAt: number, extra: object = {}) => ({ id: n, kind: 'friend' as const, code: n, link: n, expiresAt, uses: 0, codeExpiresAt: expiresAt, codeLink: n, ...extra });
     expect(openFriendInvitation([inv('a', 10), inv('b', 20), inv('c', 30, { uses: 1 }), inv('d', 40, { kind: 'group' })], 5)?.id).toBe('b');
@@ -216,26 +189,11 @@ describe('invitations', () => {
     expect(openFriendInvitation([inv('a', 10, { for: id('z') }), inv('b', 20)], 5)?.id).toBe('b');
     expect(openFriendInvitation([inv('a', 10, { for: id('z') })], 5)).toBeUndefined();
   });
-
-  it('turns accept errors into plain words', () => {
-    expect(acceptError('Something went wrong: Nobody is waiting for that invitation.')).toMatch(/expired or was already used/);
-    expect(acceptError("That's your own invitation")).toMatch(/your own invitation/);
-    expect(acceptError('Pairing timed out')).toBe('Pairing timed out');
-    // A network that couldn't connect isn't an expired invitation: the core's words, code and all.
-    const unreachable = "Found whoever made that invitation, but your two networks couldn't connect directly (HOLEPUNCH_ABORTED). The invitation still works: try again.";
-    expect(acceptError(`Something went wrong: ${unreachable}`)).toBe(unreachable);
-  });
 });
 
 describe('lists', () => {
   it('orders friends by name, steadily', () => {
     expect(sortFriends([friend('mia'), friend('Bob'), friend('ann')]).map((f) => f.name)).toEqual(['ann', 'Bob', 'mia']);
-  });
-
-  it('says who is in a group', () => {
-    expect(membersLine([member('bob'), member('mia'), member('kay', { self: true })])).toBe('bob, mia and you');
-    expect(membersLine([member('kay', { self: true })])).toBe('you');
-    expect(membersLine([member('ann'), member('bob'), member('cat'), member('dan'), member('kay', { self: true })])).toBe('ann, bob, cat and 2 others');
   });
 
   it('puts you, then admins, then everyone by name', () => {

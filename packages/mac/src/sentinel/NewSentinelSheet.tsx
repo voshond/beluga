@@ -54,7 +54,7 @@ export function NewSentinelSheet({ projectId, way: first = 'describe', onMade, c
   /** Runs on one of your computers (BLG-788): made there, opened at once. */
   // Sent there: the sheet closes; held (the computer named can't take it now): it stays, nothing made.
   const there = (what: WorkToStart): boolean => {
-    const sent = sendToComputer(startDeps, where ?? undefined, 'claude', what);
+    const sent = sendToComputer(startDeps, where ?? undefined, undefined, what);
     if (sent === 'sent') close();
     return sent !== 'here';
   };
