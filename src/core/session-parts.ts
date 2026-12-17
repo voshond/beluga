@@ -434,13 +434,6 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
         const project = projectOfRun(channel, cwd);
         return honchoForRun(maybeHonchoOf(session), { ...(request ? { request } : {}), ...(project ? { project: project.name } : {}) });
       },
-      onBashCommand: (cwd, command) => {
-        const service = toolboxOf(session);
-        if (!service) return;
-        const sig = service.recordBashCommand(cwd, command);
-        if (!sig) return;
-        opts.store.dispatch({ type: 'toolbox_suggestion_add', suggestion: { id: sig.id, kind: 'detection', projectRoot: sig.projectRoot, name: sig.name, command: sig.run, count: sig.count, askedAt: sig.lastSeenMs } });
-      },
       // An answer's pictures from this Mac reach the friends who read it (they saw only names before).
       shareImages: answerImages({
         selfId: () => session.selfId,

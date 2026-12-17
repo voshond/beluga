@@ -325,6 +325,4 @@ export interface ProjectsConfig {
   readonly toolbox?: Readonly<Record<string, readonly Tool[]>>;
   /** Tool commands from beluga.json you allowed to run (by root → command hashes), same pattern as approvedScripts. */
   readonly approvedTools?: Readonly<Record<string, readonly string[]>>;
-  /** Dismissed detection signature ids per project root (not offered again). */
-  readonly toolboxDismissed?: Readonly<Record<string, readonly string[]>>;
 }

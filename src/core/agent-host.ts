@@ -183,8 +183,6 @@ export interface AgentHostDeps {
   readonly memory?: (channel: string, cwd?: string, learn?: Learn, request?: string) => import('./memory/run.js').MemoryRun | undefined;
   /** Honcho's picture of you and its question tool for one of your own runs (core/honcho/run.ts, BLG-101), picked for what it is about (BLG-122); undefined when Honcho is off. */
   readonly honcho?: (channel: string, cwd?: string, request?: string) => Promise<import('./honcho/run.js').HonchoRun | undefined>;
-  /** Called when Claude runs a Bash command in a worktree: records it for Toolbox detection (BLG-75). */
-  readonly onBashCommand?: (worktree: string, command: string) => void;
   /** A plan's home conversation (your own runs): its plan tools and what Claude is told about the plan (core/plans); `said` is what this run was asked, `chain` the chat chain it is in. */
   readonly plans?: (channel: string, from: string, said?: string, chain?: () => import('../agent/types.js').ChatChain) => { readonly tools?: import('../agent/types.js').PlanTools; readonly brief?: string; readonly checker?: boolean; readonly opener?: boolean } | undefined;
   /** Child threads (core/threads): their tools, bound to this chat. Your own runs only, with the flag on (see runAgent). */
@@ -1974,9 +1972,6 @@ export class AgentHost {
           // A worktree it makes by hand (a milestone check's temporary one) is this conversation's own (BLG-1377).
           if (record.tool === 'Bash' && typeof record.input?.command === 'string' && record.input.command.includes('worktree add')) {
             this.deps.workspaces?.noteMadeWorktrees(body.channel, worktreeAddTargets(record.input.command, place?.cwd ?? ''));
-          }
-          if (worktree && record.tool === 'Bash' && typeof record.input?.command === 'string' && from === this.selfId) {
-            this.deps.onBashCommand?.(worktree, record.input.command);
           }
           this.putStep(body.requestId, record, place?.cwd);
         },

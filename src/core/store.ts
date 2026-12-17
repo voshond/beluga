@@ -333,15 +333,14 @@ export interface Approval {
   readonly transfer?: TransferAsk;
 }
 
-/** A pending Toolbox suggestion: either an agent-proposed tool or a detection-based suggestion. */
+/** A pending Toolbox suggestion: a tool an agent proposed. */
 export interface ToolboxSuggestion {
   readonly id: string;
-  readonly kind: 'propose' | 'detection';
+  readonly kind: 'propose';
   readonly projectRoot: string;
   readonly name: string;
   readonly command: string;
   readonly params?: ReadonlyArray<import('../workspaces/toolbox.js').ToolParam>;
-  readonly count?: number;
   /** A proposal that revises an existing tool (its id): Keep updates it in place. */
   readonly replaces?: string;
   /** That tool's command before the update, so the card shows both. */
@@ -872,7 +871,7 @@ export interface DomainState extends CollabState, WorkState, NetworkSlice, Suppo
   readonly peers: readonly PeerInfo[];
   readonly log: readonly LogItem[];
   readonly approvals: readonly Approval[];
-  /** Pending Toolbox suggestions: agent proposals (kind 'propose') and auto-detected repeated commands (kind 'detection'). */
+  /** Pending Toolbox suggestions: tools an agent proposed. */
   readonly toolboxSuggestions: readonly ToolboxSuggestion[];
   /** Shared skills your agents proposed, waiting for Keep / Update or Discard (BLG-98); a newer one for the same skill takes the older's place. */
   readonly skillProposals: readonly SkillProposal[];
