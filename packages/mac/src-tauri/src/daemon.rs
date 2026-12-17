@@ -416,6 +416,16 @@ fn log_file() -> Option<std::fs::File> {
         .ok()
 }
 
+/// One line from the app itself into Beluga's log (what Open the Log and Report a Problem show):
+/// a window action that failed, so it can be found later on a PC with no console (BLG-1410).
+pub fn note(line: &str) {
+    use std::io::Write;
+    eprintln!("beluga: {line}");
+    if let Some(mut f) = log_file() {
+        let _ = writeln!(f, "[app] {line}");
+    }
+}
+
 /// The end of the daemon's log written since `from` (for saying why Beluga didn't start).
 fn log_tail(from: u64) -> String {
     let read = || -> Option<String> {
@@ -483,6 +493,9 @@ async fn start(app: &AppHandle, args: &[String]) -> Result<Endpoint, String> {
     let (mut cmd, own_pid) = base_command(app)?;
     cmd.arg("daemon").arg("--keep-alive").args(args);
     cmd.env("PATH", login_path().await);
+    // The app started it, so this install has a screen: pairing joins it as one of your devices, never
+    // as a headless computer with an account of its own (src/machines/join.ts hasScreen, BLG-1401).
+    cmd.env("BELUGA_SCREEN", "1");
     // Windows has no signal to ask it to finish: it stops cleanly once its input closes, when
     // this app quits or crashes (src/daemon/stop-on-input.ts).
     if cfg!(windows) {

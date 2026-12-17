@@ -30,6 +30,7 @@ import { isAgentUiFence } from '@beluga/shared/agent-ui.js';
 import { AgentUi } from '../openui/AgentUi.js';
 import { useActions } from '../../lib/actions.js';
 import m from './markdown.module.css';
+import { selectWholeOnDoubleClick } from '../../lib/select-whole.js';
 
 /**
  * The Markdown reader: GitHub-flavored Markdown (tables, task lists, footnotes, alerts, autolinks),
@@ -195,7 +196,7 @@ function makeComponents(ctx: { current: Ctx }): Components {
       return <DocFence code={text} lang={lang} />;
     },
     code: ({ className, children }) =>
-      className?.includes('math-inline') ? <MathTex tex={String(children)} display={false} /> : <InlineCode text={String(children)} fallback={<code className={m.inlineCode}>{children}</code>} />,
+      className?.includes('math-inline') ? <MathTex tex={String(children)} display={false} /> : <InlineCode text={String(children)} fallback={<code className={m.inlineCode} onDoubleClick={selectWholeOnDoubleClick}>{children}</code>} />,
     // A plain table sorts, searches and charts like a view (views/md-table.ts); one with links stays as written.
     table: ({ node, children }) => (
       <MarkdownTable

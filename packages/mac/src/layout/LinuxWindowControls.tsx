@@ -1,4 +1,5 @@
-import { type WindowAction, ownTitleBar, windowControl } from '../lib/window-frame.js';
+import { type WindowAction, windowControl } from '../lib/native.js';
+import { ownTitleBar } from '../lib/window-frame.js';
 import s from './LinuxWindowControls.module.css';
 
 type WindowButton = { action: WindowAction; label: string; path: string };
@@ -6,7 +7,7 @@ type WindowButton = { action: WindowAction; label: string; path: string };
 const BUTTONS: readonly WindowButton[] = [
   { action: 'close', label: 'Close window', path: 'M5 5l6 6M11 5l-6 6' },
   { action: 'minimize', label: 'Minimize window', path: 'M5 10.5h6' },
-  { action: 'maximize', label: 'Maximize window', path: 'M5.5 5.5h5v5h-5z' },
+  { action: 'toggle-maximize', label: 'Maximize window', path: 'M5.5 5.5h5v5h-5z' },
 ];
 
 export function LinuxWindowControls() {

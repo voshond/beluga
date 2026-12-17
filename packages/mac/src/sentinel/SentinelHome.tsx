@@ -5,6 +5,7 @@ import { useRemoteSources } from '../machines/use-remote.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { FIRST_SENTINEL_CHAT, MAX_RUN_AT_ONCE, type SentinelState, sentinelChatChannel } from '@beluga/core/sentinel/model.js';
 import { Icon } from '../components/Icon.js';
+import { HereMark } from '../machines/HereMark.js';
 import { ProjectIcon } from '../components/ProjectIcon.js';
 import { type ActionItem, ActionsDropdown } from '../components/SpecMenu.js';
 import { Button, Empty, IconButton, Tip } from '../components/ui.js';
@@ -191,13 +192,13 @@ function Lived({ state, scope, setScope, board, setBoard }: { state: SentinelSta
             value: x.value ?? ALL,
             label: x.label,
             hint: String(x.count),
-            mark: x.value === undefined ? <Icon name="grid" size={14} /> : x.value === MAC_SCOPE ? <Icon name="laptop" size={14} /> : <ProjectIcon id={x.value} name={x.label} size={16} />,
+            mark: x.value === undefined ? <Icon name="grid" size={14} /> : x.value === MAC_SCOPE ? <HereMark size={14} /> : <ProjectIcon id={x.value} name={x.label} size={16} />,
           }))}
           chosen={[scoped ?? ALL]}
           onPick={(v) => setScope(v === ALL ? undefined : v)}
         >
           <button type="button" className={s.pick} aria-label={`Project: ${here.label}`}>
-            {scoped && scoped !== MAC_SCOPE ? <ProjectIcon id={scoped} name={here.label} size={16} /> : <Icon name={scoped === MAC_SCOPE ? 'laptop' : 'grid'} size={14} />}
+            {scoped && scoped !== MAC_SCOPE ? <ProjectIcon id={scoped} name={here.label} size={16} /> : scoped === MAC_SCOPE ? <HereMark size={14} /> : <Icon name="grid" size={14} />}
             <span>{here.label}</span>
             <span className={s.count}>{here.count}</span>
             <Icon name="chevronDown" size={10} />

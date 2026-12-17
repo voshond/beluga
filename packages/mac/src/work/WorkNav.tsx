@@ -25,15 +25,6 @@ const remember = (p: WorkPage): void => {
   }
 };
 
-/** Which of Work's pages a view belongs to (a task or an issue counts as its list). */
-export function workPageOf(view: View): WorkPage | undefined {
-  if (view.kind === 'tasks' || view.kind === 'task') return 'tasks';
-  if (view.kind === 'issues' || view.kind === 'gh_issue') return 'issues';
-  if (view.kind === 'pulls') return 'pulls';
-  if (view.kind === 'actions' || view.kind === 'gh_run') return 'actions';
-  return undefined;
-}
-
 function useOpenWork(): (page: WorkPage) => void {
   const actions = useActions();
   const here = useApp(projectOfView);
@@ -45,12 +36,11 @@ function useOpenWork(): (page: WorkPage) => void {
 }
 
 /** Work as a place of the sidebar (layout/PlacesBar.tsx), or nothing while tasks are off. */
-export function useWorkPlace(): { readonly hint: string; readonly selected: boolean; readonly open: () => void } | undefined {
+export function useWorkPlace(): { readonly hint: string; readonly open: () => void } | undefined {
   const open = useOpenWork();
   const board = useApp((s) => s.board.enabled);
-  const page = useApp((s) => workPageOf(s.view));
   if (!board) return undefined;
-  return { hint: 'Tasks, issues, pull requests and actions', selected: page !== undefined, open: () => open(lastPage()) };
+  return { hint: 'Tasks, issues, pull requests and actions', open: () => open(lastPage()) };
 }
 
 /** The switch over Tasks, Issues, Pull Requests and Actions: the lists of Work. */

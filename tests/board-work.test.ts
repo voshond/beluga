@@ -640,11 +640,11 @@ describe('a chat that starts tasks hears when each one ends or asks', () => {
     store.dispatch({ type: 'agent_event', owner: 'p-me', requestId: 'r-x', requester: 'p-me', event: 'started', text: '', ts: 1, channel: `ws:${wa}` } as never);
     await tick();
 
-    // Beluga's notices, each with its task, worktree and outcome: never a message in your name (BLG-1258).
+    // Beluga's notices, each with its task, worktree, outcome and what its agent said: never a message in your name (BLG-1258, BLG-1422).
     expect(told.map(([, channel, mark]) => [channel, mark])).toEqual([
-      ['ws:wc', { key: a.key, worktree: wa, outcome: 'done' }],
-      ['ws:wc', { key: b.key, worktree: wb, outcome: 'question' }],
-      ['ws:wc', { key: b.key, worktree: wb, outcome: 'stopped' }],
+      ['ws:wc', { key: a.key, worktree: wa, outcome: 'done', said: 'Alpha is built and tested.' }],
+      ['ws:wc', { key: b.key, worktree: wb, outcome: 'question', said: 'Which colour?' }],
+      ['ws:wc', { key: b.key, worktree: wb, outcome: 'stopped', said: 'Stopped by you' }],
     ]);
     expect(asked).toEqual([]);
     expect(told[0]![0]).toMatch(/^\[Beluga: an automatic notice about a task this chat started\. Beluga wrote it, not your user\.\]/);
@@ -782,6 +782,22 @@ describe('work that ships from another task’s worktree (BLG-29)', () => {
     expect(asked).toEqual(['beluga/gone']);
     expect(board.need(gone.key)).toMatchObject({ status: 'done', pr: { number: 4 } });
     expect(board.need(live.key).status).toBe('in_review');
+    work.stop();
+  });
+
+  it('the sweep finishes a task whose branch was merged by hand and pushed, with no pull request (BLG-1428)', async () => {
+    const store = new Store(initialState('room'));
+    const sync = { branch: 'main', upstream: 'origin/main', remote: 'origin', local: true, ahead: 0, behind: 0 };
+    store.dispatch({ type: 'projects', projects: [{ ...project('api', 'bob-api'), sync } as Project] });
+    const board = new Board({ store, dir: null, projectName: () => 'bob-api' });
+    const work = new BoardWork({ store, board, selfId: () => 'p-me', selfName: () => 'Kay', askClaude: () => undefined, sweepMs: 0, findPr: async () => undefined, branchOnOrigin: async (_root, branch, upstream) => branch === 'beluga/merged' && upstream === 'origin/main' });
+    const merged = board.create({ projectId: 'api', title: 'Merged by hand', status: 'in_progress' }, work.me());
+    board.linkWorktree(merged.key, 'w-gone', { branch: 'beluga/merged' }, work.me());
+    const open = board.create({ projectId: 'api', title: 'Not merged', status: 'in_progress' }, work.me());
+    board.linkWorktree(open.key, 'w-gone-2', { branch: 'beluga/open' }, work.me());
+    expect(await work.sweepShipped()).toBe(1);
+    expect(board.need(merged.key).status).toBe('done');
+    expect(board.need(open.key).status).toBe('in_progress');
     work.stop();
   });
 

@@ -116,7 +116,7 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
           </>
         ) : null}
         {/* Where it runs (BLG-786): the plan and its worktrees. Only with a computer paired. */}
-        <RunsOnRow {...(project ? { project } : {})} className={p.newPlanRow} labelClassName={p.newPlanLabel} />
+        <RunsOnRow {...(project !== NO_PROJECT ? { project } : {})} className={p.newPlanRow} />
         <div className={p.newPlanLabel} id="plan-runs">
           How it runs
         </div>

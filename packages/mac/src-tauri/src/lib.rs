@@ -38,6 +38,7 @@ mod spout;
 mod update_rules;
 mod updater;
 mod widgets;
+mod window_ctl;
 
 use std::collections::HashMap;
 use std::process::Child;
@@ -140,17 +141,6 @@ fn set_menu_state(
 fn set_menu_keys(app: tauri::AppHandle, keys: HashMap<String, Option<String>>) {
     if let Some(m) = app.menu() {
         menu::apply_keys(&m, &keys);
-    }
-}
-
-/// Windows: the menu bar's menus as one menu, opened at a place in the window (the beluga button,
-/// layout/AppMenu.tsx). Its items run as the menu bar's do.
-#[tauri::command]
-fn popup_app_menu(window: tauri::Window, x: f64, y: f64) {
-    if let Some(m) = window.app_handle().menu() {
-        if let Err(e) = window.popup_menu_at(&m, tauri::LogicalPosition::new(x, y)) {
-            eprintln!("beluga: the app menu didn't open: {e}");
-        }
     }
 }
 
@@ -337,7 +327,7 @@ pub fn run() {
             spout::play_tray_spout,
             set_menu_state,
             set_menu_keys,
-            popup_app_menu,
+            window_ctl::popup_app_menu,
             set_vibrancy,
             take_pending_links,
             system_idle_seconds,
@@ -364,7 +354,7 @@ pub fn run() {
             device::device_file,
             device::device_screenshot,
             frame::own_title_bar,
-            frame::window_control,
+            window_ctl::window_control,
             clipboard::clipboard_image_types,
             clipboard::clipboard_image,
             export::save_image,
@@ -391,7 +381,8 @@ pub fn run() {
             set_menu_state,
             set_vibrancy,
             set_menu_keys,
-            popup_app_menu,
+            window_ctl::popup_app_menu,
+            window_ctl::window_control,
             set_tray_status,
             set_tray_presence,
             requests::set_tray_requests,
@@ -440,7 +431,6 @@ pub fn run() {
             updater::update_activity,
             updater::update_dismiss_news,
             frame::own_title_bar,
-            frame::window_control,
             clipboard::clipboard_image_types,
             clipboard::clipboard_image,
             i18n::set_ui_language
@@ -554,11 +544,16 @@ pub fn run() {
                 return;
             }
             match event {
-                // Closing the window keeps Beluga (and your room) running in the menu bar.
+                // Closing the window keeps Beluga (and your room) running in the menu bar (or the
+                // tray on Windows). The engine runs with --keep-alive, so it and its link to your other
+                // devices stay up with no window (BLG-1425). The hidden page still shows this device's
+                // notifications: tauri.conf.json sets backgroundThrottling to "throttle", because
+                // macOS 14+ otherwise suspends a hidden web view after about 5 minutes.
                 WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     let _ = window.app_handle().save_window_state(window_state);
                     let _ = window.hide();
+                    window_ctl::say_where_it_went(window.app_handle());
                 }
                 WindowEvent::Focused(false) => {
                     let _ = window.app_handle().save_window_state(window_state);

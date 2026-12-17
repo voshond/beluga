@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type ReadyDeps, Readying, userEnv } from '../src/machines/ready.js';
 import { type ReadyRun, type ReadySystem, cloneTarget, installPlan, missingOf, needsOf, projectsFolder, readyLine, satisfies, toolWords } from '../src/machines/ready-model.js';
-import { cloneableOrigin, githubSlug, repoKey, repoName, sameRepo } from '../src/shared/repo-key.js';
+import { cloneableOrigin, githubSlug, publicOrigin, repoKey, repoName, sameRepo } from '../src/shared/repo-key.js';
 import { waitFor } from './helpers.js';
 
 /**
@@ -29,6 +29,14 @@ describe('one repository however it’s written', () => {
     expect(cloneableOrigin('file:///etc')).toBe(false);
     expect(cloneableOrigin('https://github.com/a/b c')).toBe(false);
     expect(sameRepo('git@github.com:a/b.git', 'https://github.com/A/B')).toBe(true);
+  });
+});
+
+describe('an origin fit to send (BLG-1434)', () => {
+  it('takes a token or password out of a URL and keeps an scp address', () => {
+    expect(publicOrigin('https://x-access-token:ghp_SECRET@github.com/o/r.git')).toBe('https://github.com/o/r.git');
+    expect(publicOrigin('git@github.com:o/r.git')).toBe('git@github.com:o/r.git');
+    expect(publicOrigin('/a/local/folder')).toBeUndefined();
   });
 });
 
@@ -207,6 +215,24 @@ describe('a run on a pretend computer', () => {
     expect(c.ran.some((cmd) => cmd.startsWith('GIT_TERMINAL_PROMPT=0 git clone '))).toBe(true);
     expect(failed.steps.find((s) => s.id === 'clone')).toMatchObject({ state: 'failed', error: 'build-box isn’t signed in to GitHub, so it can’t get the repository', fix: { words: 'Sign In There', command: 'gh auth login' } });
     expect(readyLine(failed)).toBe('build-box couldn’t get ready: build-box isn’t signed in to GitHub, so it can’t get the repository');
+  });
+
+  it('a setup that fails there gets one for that system; when that fails too, it’s ready without it and says so (BLG-1419)', async () => {
+    const asked: string[] = [];
+    const troubles: string[] = [];
+    const fixed = computer({ tools: { node: 'v20.1.0' }, workOutSetup: async () => 'make setup', fixSetup: async (_p, failed, _out, system) => (asked.push(`${failed} on ${system}`), { command: 'npm ci' }) });
+    const r1 = new Readying(fixed.deps);
+    const ok = await settled(r1, r1.start('git@github.com:Kayra/bob-api.git').id, ['done', 'failed']);
+    expect(ok).toMatchObject({ state: 'done', setup: 'npm ci' });
+    expect(asked).toEqual(['make setup on Linux, packages with apt, no sudo']);
+
+    const stuck = computer({ tools: { node: 'v20.1.0' }, workOutSetup: async () => 'make setup', fixSetup: async () => undefined, setupTrouble: (_p, words) => void troubles.push(words) });
+    const r2 = new Readying(stuck.deps);
+    const done = await settled(r2, r2.start('git@github.com:Kayra/bob-api.git').id, ['done', 'failed']);
+    expect(done.state).toBe('done');
+    expect(done.steps.find((s) => s.id === 'setup')).toMatchObject({ state: 'failed', error: 'Failed: make: command not found' });
+    expect(troubles).toEqual(['`make setup` failed on build-box (make: command not found)']);
+    expect(readyLine(done)).toBe('build-box is ready, without its setup');
   });
 
   it('refuses an origin that isn’t a git address, and gives the same run while one is going', () => {
