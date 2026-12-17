@@ -15,6 +15,7 @@ import s from './terminal.module.css';
 import { TerminalTab } from './TerminalTab.js';
 import { Xterm } from './Xterm.js';
 import { SshMenu } from './SshMenu.js';
+import { TerminalComputer, TerminalOffline } from '../machines/TerminalComputer.js';
 
 /** A workspace's Terminal tab (its shell, setup and run), or the global Terminal (your own shells). */
 export function TerminalView() {
@@ -60,6 +61,7 @@ export function TerminalView() {
             />
           ))}
           <span className={s.flex} />
+          <TerminalComputer />
           {project?.scripts?.run ? (
             running(runId(ws.id)) ? (
               <Button size="small" variant="quiet" icon="stop" onClick={() => actions.run({ type: 'ws', id: ws.id, action: 'stop_run' })}>
@@ -90,6 +92,7 @@ export function TerminalView() {
           <Xterm key={`${key}:${key in termExits ? 'x' : 'live'}${termEnvStale.includes(key) ? ':old' : ''}`} termKey={key} start={(size) => (key === shellId(ws.id) ? void api.terminals.shell(ws.id, size) : extra.includes(key) ? void api.terminals.global(key, ws.path, size) : undefined)} />
         )}
         <EnvStale termKey={key} />
+        <TerminalOffline />
         {key in termExits && key === shellId(ws.id) ? (
           <div className={s.restart}>
             <Button size="small" onClick={() => void api.terminals.shell(ws.id)}>
@@ -108,6 +111,7 @@ export function TerminalView() {
       <div className={s.bar}>
         <ShellTabs shells={shells} />
         <span className={s.flex} />
+        <TerminalComputer />
         <span className={s.dir}>{shown}</span>
       </div>
       {key && held ? (
@@ -116,6 +120,7 @@ export function TerminalView() {
         <>
           <Xterm key={`${key}:${key in termExits ? 'x' : 'live'}${termEnvStale.includes(key) ? ':old' : ''}`} termKey={key} start={(size) => shells.start(key, size)} />
           <EnvStale termKey={key} />
+          <TerminalOffline />
           {key in termExits ? (
             <div className={s.restart}>
               <Button size="small" onClick={() => shells.start(key)}>

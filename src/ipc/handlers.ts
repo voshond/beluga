@@ -1,5 +1,5 @@
 import { setProjectNaming } from '../core/naming-rules.js';
-import { heavyStatus } from '../workspaces/heavy-work.js';
+import { heavyStatus, runHeavyNow } from '../workspaces/heavy-work.js';
 import { saveProjectPlanDone } from '../workspaces/scripts.js';
 import { git, tryGit } from '../workspaces/git.js';
 import { byYourHand } from '../core/by-hand.js';
@@ -125,6 +125,9 @@ export const HANDLERS = {
   'session.copyText': (s, text, success) => s.copyText(text, success),
   'session.setPrefs': (s, prefs) => s.setPrefs(prefs),
   'session.heavyWork': (s) => heavyStatus(s.store.getState().prefs.heavyWork),
+  'session.heavyRunNow': (_s, id) => {
+    if (!runHeavyNow(id)) throw new Error('It isn’t waiting any more: it started or stopped.');
+  },
   'session.setPlanMode': (s, channel, on) => s.setPlanMode(channel, on),
   'session.setAutopilot': (s, channel, on) => s.setAutopilot(channel, on),
   'session.setBuildWith': (s, channel, agent) => s.setBuildWith(channel, agent ?? null),
@@ -136,6 +139,7 @@ export const HANDLERS = {
   'session.follow': (s, name) => s.follow(name),
   'session.clearChat': (s, channel, opts) => s.clearChat(channel, opts),
   'session.react': (s, channel, id, emoji, on) => s.reactChat(channel, id, emoji, on),
+  'session.dismissTaskRun': (s, channel, id) => s.store.dispatch({ type: 'task_run_dismiss', channel, id }),
   'session.removePerson': (s, peerId) => s.removePerson(peerId),
   'session.newInviteLink': (s) => s.newInviteLink(),
   'session.setRoomOpen': (s, open) => s.setRoomOpen(open),
@@ -324,6 +328,7 @@ export const HANDLERS = {
   },
   'workspaces.askClaudeToReview': (s, id) => ctl(s)?.askClaudeToReview(id),
   'workspaces.askClaudeToMerge': (s, id) => ctl(s)?.askClaudeToMerge(id),
+  'workspaces.fixFailedStep': (s, id, step, error) => ctl(s)?.fixFailedStep(id, step, error),
   'workspaces.compact': (s, id, instructions) => ctl(s)?.compact(id, instructions),
   'workspaces.openInFinder': (s, id) => ctl(s)?.openInFinder(id),
   'workspaces.setGroup': (s, projectId, group) => ctl(s)?.setGroup(projectId, group),

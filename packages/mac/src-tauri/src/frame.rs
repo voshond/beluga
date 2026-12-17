@@ -12,18 +12,6 @@ pub fn own_title_bar(window: WebviewWindow) {
     let _ = window.remove_menu();
 }
 
-#[tauri::command]
-pub fn window_control(window: WebviewWindow, action: String) -> Result<(), String> {
-    let done = match action.as_str() {
-        "minimize" => window.minimize(),
-        "maximize" if window.is_maximized().unwrap_or(false) => window.unmaximize(),
-        "maximize" => window.maximize(),
-        "close" => window.close(),
-        other => return Err(format!("No window action {other}")),
-    };
-    done.map_err(|e| e.to_string())
-}
-
 pub fn on_page_load(webview: &Webview, payload: &PageLoadPayload<'_>) {
     if !cfg!(target_os = "linux") || payload.event() != PageLoadEvent::Started || webview.label() != MAIN {
         return;

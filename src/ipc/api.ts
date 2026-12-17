@@ -118,6 +118,7 @@ export const PrefsPatch = z
     tunnel: z.enum(['auto', 'p2p', 'cloudflared', 'ngrok', 'none']),
     keepAwake: z.enum(KEEP_AWAKE),
     othersRunHere: bool,
+    sameEnvOnDevices: bool,
     runOn: z.string().regex(RUN_ON),
     lowPower: z.enum(LOW_POWER),
     selfApproval: z.enum(['never', 'ask']),
@@ -228,6 +229,8 @@ export const API = {
   'session.setPrefs': args(PrefsPatch),
   // Tests and builds taking turns on this computer (BLG-1212): its size, what heavy work gets, free memory, what runs now.
   'session.heavyWork': args(),
+  // Run now (BLG-1427): a test or build waiting for its turn starts at once, past the limit. Its tool call's id.
+  'session.heavyRunNow': args(z.string().regex(/^[\w-]{1,128}$/)),
   'session.setPlanMode': args(channel, bool),
   // Full Autopilot in a conversation (BLG-981): a stand-in agent answers what your agent asks there (a plan's own: the plan).
   'session.setAutopilot': args(channel, bool),
@@ -243,6 +246,8 @@ export const API = {
   'session.clearChat': args(channel, opt(z.object({ everyone: opt(bool), fresh: opt(bool) }))),
   // BLG-702: put an emoji on a message of the group chat or a workspace chat (`true`), take yours off (`false`), or flip it (none): → its reactions.
   'session.react': args(channel, z.string().regex(/^[\w:+/=.-]{1,200}$/), EmojiSchema, opt(bool)),
+  // BLG-1422: take a task-run notice's row out of a chat (its turn and its task stay as they are).
+  'session.dismissTaskRun': args(channel, id),
   'session.removePerson': args(id),
   'session.newInviteLink': args(),
   'session.setRoomOpen': args(bool),
@@ -460,6 +465,8 @@ export const API = {
   'workspaces.followPort': args(id, z.number().int().min(1).max(65535)),
   'workspaces.askClaudeToReview': args(id),
   'workspaces.askClaudeToMerge': args(id),
+  // A branch step failed (BLG-1428): its agent finds out why and fixes it, in its chat. (step's label, what went wrong)
+  'workspaces.fixFailedStep': args(id, z.string().min(1).max(120), z.string().max(2000)),
   'workspaces.compact': args(id, opt(z.string().max(2000))),
   'workspaces.openInFinder': args(id),
   'workspaces.setGroup': args(id, opt(z.string().max(80))),

@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 75 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 78 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -197,8 +197,13 @@ export const COMPANION_PROTO = { major: 1, minor: 75 } as const;
  * (`RelayRecord.lan`), and the phone dials them beside hyperdht (`DialAttempt.way` `lan`), with the
  * same Noise inside. An older phone ignores the field; a hello never names the `lan` way, since an
  * older Mac refuses a hello with a way it doesn't know.
+ * 1.77 (BLG-1432): `machines.outbox.add`: New Task on a computer the phone can't reach waits in your
+ * Mac's outbox and goes when the computer is back (it shows in `HomeView.waiting`). An older Mac
+ * refuses the method, and the phone says the computer is away, as before.
+ * 1.78 (BLG-1442): `machines.look` from the phone: rename one of your computers, or pick its icon, from
+ * its section in Work. An older Mac refuses the method, and the phone offers no Rename.
  */
-export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75 } as const;
+export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78 } as const;
 
 /** One frame's biggest payload, and a file piece. */
 export const MAX_COMPANION_FRAME = 1024 * 1024;
@@ -396,6 +401,8 @@ export const NeedsYou = z.object({
    * The last of `steps` is this item as it stands; the others are the questions you can go back to.
    */
   group: z.object({ of: z.number().int().min(2), steps: z.array(NeedStep).min(1).max(5) }).optional(),
+  /** 1.76 (BLG-1408): a page to open on this phone (a sign-in for one of your computers), and the code to give it. An older phone shows the detail, which says both. */
+  link: z.object({ url: z.string().url().max(2000), label: z.string().max(40), code: z.string().max(40).optional() }).optional(),
 });
 export type NeedsYou = z.infer<typeof NeedsYou>;
 
@@ -593,6 +600,22 @@ export const TurnView = z.object({
       tone: z.enum(['live', 'waiting', 'done', 'failed']),
       canStop: z.boolean(),
       canContinue: z.boolean(),
+    })
+    .optional(),
+  /**
+   * 1.x (BLG-1422): a task this chat started ended its run or asks something: Beluga's row, never
+   * your message. The task (its key, and title when the board has it), what happened, its tone,
+   * what its agent said (the row shows the first line, a tap shows the rest) and its worktree's
+   * conversation. Dismiss: session.dismissTaskRun with the conversation's channel and this turn's id.
+   */
+  taskRun: z
+    .object({
+      key: z.string().max(80),
+      title: z.string().max(200).optional(),
+      what: z.string().max(80),
+      tone: z.enum(['ok', 'warn', 'error', 'muted']),
+      said: z.string().max(2000).optional(),
+      open: Topic.optional(),
     })
     .optional(),
 });
@@ -1676,13 +1699,18 @@ export const PhoneComputer = z.object({
   relays: z.array(RelayUrl).max(4),
   /** When your Mac last heard from it. */
   lastSeen: ts.optional(),
-  /** It's your Always On (BLG-796). */
+  /** It is you on the network now (BLG-796; a computer without the app, while your devices sleep: BLG-1440). */
   alwaysOn: z.boolean().optional(),
+  /** BLG-1440: it may be you on the network while your Macs and PCs sleep. */
+  standsIn: z.literal(true).optional(),
   /** 1.75 (BLG-1352): another Mac or PC of yours with the app (a peer): it drives your other devices and is driven by them. */
   peer: z.literal(true).optional(),
   /** As the Mac's Runs on menu says it (src/machines/words.ts): what it has free, and why it can't take new work now. */
   line: z.string().max(200).optional(),
   why: z.string().max(200).optional(),
+  /** 1.76 (BLG-1408): what Set Up would do there ("gh and Claude"), and how a Set Up going there is now. */
+  notReady: z.string().max(100).optional(),
+  setup: z.string().max(300).optional(),
 });
 export type PhoneComputer = z.infer<typeof PhoneComputer>;
 /** Computers one Mac tells a phone about (a device set holds at most MAX_SET_DEVICES). */
@@ -1751,7 +1779,8 @@ export const MacFrame = z.discriminatedUnion('t', [
     v: z.object({ major: z.number().int(), minor: z.number().int() }),
     /** The oldest phone protocol this Mac still answers. */
     min: z.object({ major: z.number().int(), minor: z.number().int() }),
-    mac: z.object({ name: z.string().max(100), version: z.string().max(40) }),
+    /** `kind` (additive, BLG-1441): what the Mac is (src/machines/kind.ts: macbook, imac, mac-mini…), so the phone draws This Mac as it is. A plain string, so a newer kind reaches an older phone as unknown. */
+    mac: z.object({ name: z.string().max(100), version: z.string().max(40), kind: z.string().max(32).optional() }),
     me: z.object({ name: z.string().max(64), peerId: id }),
     /** The Mac's relay now (the phone keeps it for next time). */
     relay: RelayUrl.optional(),

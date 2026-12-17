@@ -2,7 +2,7 @@ import { namingFor } from '../shared/naming.js';
 import { configureHeavyWork } from '../workspaces/heavy-work.js';
 import { actingVia, asActingAgent } from './acting-agent.js';
 import { takeYourHand } from './by-hand.js';
-import { type TaskRunMark, taskRunText } from '../shared/task-run-notice.js';
+import { TASK_RUN_ID, type TaskRunMark, taskRunText } from '../shared/task-run-notice.js';
 import { ROOM_CHANNEL } from './gateway/model.js';
 import { closePreviews } from '../preview/off.js';
 import { experimentOn } from '../shared/experiments.js';
@@ -821,7 +821,7 @@ export class Session {
     if (this.sharing.sharedFor(channel)) return undefined;
     if (channel.startsWith('ws:')) this.workspaces?.ensureLoaded(channel.slice(3));
     const requestId = randomUUID();
-    this.store.dispatch({ type: 'system', id: `task-run-${requestId}`, ts: Date.now(), channel, text: taskRunText(mark), taskRun: mark });
+    this.store.dispatch({ type: 'system', id: `${TASK_RUN_ID}${requestId}`, ts: Date.now(), channel, text: taskRunText(mark), taskRun: mark });
     this.host.markFromBeluga(requestId);
     return this.requestAgent(this.selfId, prompt, false, channel, false, undefined, requestId);
   }
@@ -1094,8 +1094,8 @@ export class Session {
   }
 
   /** What a project's setup should be after it failed in a worktree (undefined without an agent to ask). */
-  async fixSetup(dir: string, failed: string, output: string): Promise<SetupFix | undefined> {
-    return routeSideCall(this.sideRoute({ dir }), (on) => on.fixSetup?.(dir, failed, output), undefined);
+  async fixSetup(dir: string, failed: string, output: string, system?: string): Promise<SetupFix | undefined> {
+    return routeSideCall(this.sideRoute({ dir }), (on) => on.fixSetup?.(dir, failed, output, system), undefined);
   }
 
   /** What a project's run command should be after it failed in a worktree (undefined without an agent to ask). */

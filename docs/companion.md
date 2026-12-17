@@ -323,6 +323,12 @@ passphrase or a path). Home also lists the messages that wait for an offline com
 (`HomeView.waiting`, `machines.outbox.cancel`). A copied Beluga asks in Needs You (kind `copy`), with
 Make It One of My Devices and Start Fresh. A held copy keeps its phone link off, so a phone sees this
 item only where that link runs. An older Mac sends none of these, and an older phone drops them.
+1.76 (BLG-1408; upstream's 1.70) brings Set Up for your computers to the phone (`SINCE.setup`). A computer says what Set Up
+would do there (`PhoneComputer.notReady`, "gh and Claude") and how a Set Up going there is now
+(`PhoneComputer.setup`), and its section has Set Up (`machines.setup.start`). A sign-in that waits on you
+is a Needs You item of kind `setup`, with the page to open on the phone and gh's code (`NeedsYou.link`),
+Claude's code sent back with `machines.setup.paste`, and Stop (`machines.setup.stop`). An older phone
+shows the detail, which says the link and the code; an older Mac sends none of these.
 - `chats` and `chat:<conversation>`: friends' DMs and channels.
 - `people`: friends, presence, their usage and what they let your agent do.
 

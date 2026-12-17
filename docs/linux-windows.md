@@ -26,6 +26,11 @@ its shaders, or the GPU keeps taking the context back, the pass is drawn flat in
 (`views/usage/FlatPass.tsx`), and the console says why once (`[usage] The 3D pass can't be drawn
 here (…)`). Lanyard reports it through `onFail` instead of leaving its place empty.
 
+On Windows, the installer gives you the `beluga` command: it writes `bin\beluga.cmd` in the install
+folder (it runs the bundled Node with the engine's CLI) and adds that folder to your user PATH, so
+`beluga pair --computer` works in a new terminal. The uninstaller takes both away again. A user
+PATH too long for the installer to read whole is left as it is (`windows/installer-hooks.nsh`).
+
 Mac only: desktop widgets, Focus, the macOS permission steps in the welcome, the Dock badge,
 sleeping only after the outbox is mailed (BLG-277), and notification sounds played from files
 (on Linux and Windows the window plays them).
