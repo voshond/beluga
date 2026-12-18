@@ -112,7 +112,7 @@ export function needView(state: DomainState, need: string): View | undefined {
   const plan = /^plan:([^:]+):/.exec(need);
   if (plan) return state.plans.plans.some((p) => p.id === plan[1]) ? { kind: 'plan', id: plan[1]! } : undefined;
   // A Toolbox card opens its project, whose Home lists the Toolbox.
-  const toolbox = /^toolbox-(?:propose|detect):(.+)$/.exec(need);
+  const toolbox = /^toolbox-propose:(.+)$/.exec(need);
   if (toolbox) {
     const root = state.toolboxSuggestions?.find((s) => s.id === toolbox[1])?.projectRoot;
     const project = root ? state.projects.find((p) => p.root === root) : undefined;

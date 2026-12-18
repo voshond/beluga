@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ToolParamSchema, extractParamNames, firstValueOf, normalizeCommandSig, optionsFrom, paramProblem, shellQuote, substituteParams, toolParamsOf } from '../src/workspaces/toolbox.js';
+import { ToolParamSchema, extractParamNames, firstValueOf, optionsFrom, paramProblem, shellQuote, substituteParams, toolParamsOf } from '../src/workspaces/toolbox.js';
 
 describe('shellQuote', () => {
   it('passes safe values through', () => {
@@ -72,27 +72,6 @@ describe('extractParamNames', () => {
 
   it('trims whitespace inside double braces', () => {
     expect(extractParamNames('echo {{ name }}')).toEqual(['name']);
-  });
-});
-
-describe('normalizeCommandSig', () => {
-  it('replaces known home paths with ~', () => {
-    expect(normalizeCommandSig('cat /home/voshond/.bashrc')).toBe('cat ~/.bashrc');
-    expect(normalizeCommandSig('ls /Users/martin/Documents')).toBe('ls ~/Documents');
-  });
-
-  it('replaces known hostnames with <host>', () => {
-    expect(normalizeCommandSig('ssh arch')).toBe('ssh <host>');
-    expect(normalizeCommandSig('rsync -a . m1arch:/data')).toBe('rsync -a . <host>:/data');
-  });
-
-  it('trims whitespace', () => {
-    expect(normalizeCommandSig('  ls -la  ')).toBe('ls -la');
-  });
-
-  it('truncates long commands at 200 chars', () => {
-    const long = 'echo ' + 'x'.repeat(300);
-    expect(normalizeCommandSig(long).length).toBeLessThanOrEqual(200);
   });
 });
 

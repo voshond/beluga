@@ -26,9 +26,8 @@ export const TOOLBOX_HANDLERS: ToolboxHandlers = {
     tb.approve(root, tool.command);
   },
   'toolbox.sshHosts': (s) => needToolbox(s).sshHosts(),
-  'toolbox.dismissSuggestion': (s, root, sigId) => {
-    needToolbox(s).dismissSig(root, sigId);
-    s.store.dispatch({ type: 'toolbox_suggestion_remove', id: sigId });
+  'toolbox.dismissSuggestion': (s, _root, id) => {
+    s.store.dispatch({ type: 'toolbox_suggestion_remove', id });
   },
   'toolbox.acceptProposal': (s, root, draft, replaces) => {
     const tb = needToolbox(s);
@@ -37,8 +36,6 @@ export const TOOLBOX_HANDLERS: ToolboxHandlers = {
       : tb.create(root, draft);
     const suggestion = s.store.getState().toolboxSuggestions.find((sg) => sg.projectRoot === root && sg.command === draft.command && sg.name === draft.name);
     if (!suggestion) return result;
-    // A repeated command made into a tool isn't offered again.
-    if (suggestion.kind === 'detection') tb.dismissSig(root, suggestion.id);
     s.store.dispatch({ type: 'toolbox_suggestion_remove', id: suggestion.id });
     return result;
   },

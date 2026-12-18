@@ -406,7 +406,7 @@ function toolboxNews(prev: DomainState, next: DomainState): NoticeEvent[] {
   if (!fresh.length) return [];
   const needs = allNeeds(next);
   return fresh.flatMap((s): NoticeEvent[] => {
-    const item = needs.find((n) => n.id === `toolbox-${s.kind === 'propose' ? 'propose' : 'detect'}:${s.id}`);
+    const item = needs.find((n) => n.id === `toolbox-propose:${s.id}`);
     if (!item) return [];
     return [{ kind: 'needsYou', tag: 'question', title: item.title, body: firstLine(s.command), need: item.id, key: `toolbox:${s.id}:${s.askedAt}` }];
   });

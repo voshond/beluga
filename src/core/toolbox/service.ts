@@ -1,9 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { projectFileName } from '../../workspaces/scripts.js';
-import { type Tool, type ToolDraft, type ToolPatch, type ToolboxSig, isToolWorthy, normalizeCommandSig, paramProblem, substituteParams, toolCommandFrom, toolNameFor } from '../../workspaces/toolbox.js';
+import { type Tool, type ToolDraft, type ToolPatch, paramProblem, substituteParams } from '../../workspaces/toolbox.js';
 import type { WorkspaceStore } from '../../workspaces/store.js';
 import type { Workbench } from '../workbench.js';
 import { toolboxTermId } from '../../shared/terminal-keys.js';
@@ -12,7 +11,6 @@ import type { PromptService } from '../prompts/service.js';
 import { watchToolPrompts } from './prompts.js';
 
 const toolCommandHash = (command: string): string => createHash('sha256').update(command.trim()).digest('hex').slice(0, 16);
-const sigId = (projectRoot: string, sig: string): string => createHash('sha256').update(`${projectRoot}\0${sig}`).digest('hex').slice(0, 12);
 
 export interface ToolboxDeps {
   readonly store: WorkspaceStore;
@@ -20,9 +18,6 @@ export interface ToolboxDeps {
   /** Where a run's `::beluga prompt` lines go (BLG-153). */
   readonly prompts?: PromptService;
 }
-
-const SIG_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
-const SIG_THRESHOLD = 3;
 
 export class ToolboxService {
   constructor(private readonly deps: ToolboxDeps) {}
@@ -162,7 +157,7 @@ export class ToolboxService {
     return readSshHosts();
   }
 
-  // ---- detection
+  // ---- worktree strays
 
   /** The project a folder belongs to: a worktree's project, else the folder itself. */
   projectRootOf(dir: string): string {
@@ -171,7 +166,7 @@ export class ToolboxService {
   }
 
   /**
-   * Personal tools saved under a worktree's folder (detection used to key them so) move to that
+   * Personal tools saved under a worktree's folder (an older version keyed them so) move to that
    * worktree's project, where the Toolbox lists them. Returns how many moved.
    */
   adoptStrays(): number {
@@ -191,45 +186,6 @@ export class ToolboxService {
     }
     if (changed) this.save({ ...cfg, toolbox });
     return moved;
-  }
-
-  recordBashCommand(cwd: string, command: string): ToolboxSig | undefined {
-    const projectRoot = this.projectRootOf(cwd);
-    const run = toolCommandFrom(command, cwd, projectRoot, os.homedir());
-    if (!isToolWorthy(run)) return undefined;
-    const sig = normalizeCommandSig(run);
-    if (sig.length < 5) return undefined;
-    if (this.list(projectRoot).some((t) => normalizeCommandSig(t.command) === sig)) return undefined;
-    const id = sigId(projectRoot, sig);
-
-    const cfg = this.config;
-    const dismissed = cfg.toolboxDismissed?.[projectRoot] ?? [];
-    if (dismissed.includes(id)) return undefined;
-
-    const sigsFile = path.join(this.deps.store.home, 'toolbox-sigs.json');
-    const all = readSigsFile(sigsFile);
-    const key = `${projectRoot}\0${id}`;
-    const now = Date.now();
-    const entry = all[key] ?? { count: 0, firstSeenMs: now, lastSeenMs: now };
-
-    if (now - entry.firstSeenMs > SIG_WINDOW_MS) {
-      all[key] = { count: 1, firstSeenMs: now, lastSeenMs: now };
-    } else {
-      all[key] = { count: entry.count + 1, firstSeenMs: entry.firstSeenMs, lastSeenMs: now };
-    }
-    writeSigsFile(sigsFile, all);
-
-    const updated = all[key]!;
-    if (updated.count >= SIG_THRESHOLD) {
-      return { id, projectRoot, command: sig, run, name: toolNameFor(run), count: updated.count, firstSeenMs: updated.firstSeenMs, lastSeenMs: updated.lastSeenMs };
-    }
-    return undefined;
-  }
-
-  dismissSig(projectRoot: string, sigId: string): void {
-    const cfg = this.config;
-    const existing = cfg.toolboxDismissed?.[projectRoot] ?? [];
-    this.save({ ...cfg, toolboxDismissed: { ...(cfg.toolboxDismissed ?? {}), [projectRoot]: [...new Set([...existing, sigId])].slice(-200) } });
   }
 
   // ---- private helpers
@@ -253,21 +209,5 @@ export class ToolboxService {
       updated = existing.map((t) => (t.id === tool.id ? tool : t));
     }
     writeFileSync(file, `${JSON.stringify({ ...current, tools: updated }, null, 2)}\n`);
-  }
-}
-
-function readSigsFile(file: string): Record<string, { count: number; firstSeenMs: number; lastSeenMs: number }> {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8')) as Record<string, { count: number; firstSeenMs: number; lastSeenMs: number }>;
-  } catch {
-    return {};
-  }
-}
-
-function writeSigsFile(file: string, data: Record<string, { count: number; firstSeenMs: number; lastSeenMs: number }>): void {
-  try {
-    writeFileSync(file, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-  } catch {
-    // best-effort
   }
 }

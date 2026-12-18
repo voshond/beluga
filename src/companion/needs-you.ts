@@ -643,7 +643,7 @@ function dialogueItems(state: DomainState): NeedsYou[] {
   });
 }
 
-/** The project a Toolbox suggestion is for, by name ("beluga"), else its folder's. */
+/** The project a Toolbox proposal is for, by name ("beluga"), else its folder's. */
 export const toolboxProjectName = (state: Pick<DomainState, 'projects'>, root: string): string => state.projects.find((p) => p.root === root)?.name ?? root.split('/').filter(Boolean).pop() ?? root;
 
 /** A Toolbox card's words: which tool, and the command it would run (the update's old one first). */
@@ -654,7 +654,7 @@ function toolboxSuggestionItems(state: DomainState): NeedsYou[] {
     const root = s.projectRoot;
     const project = clip(toolboxProjectName(state, root), 60);
     const detail = clip(toolboxDetail(s), 4000);
-    if (s.kind === 'propose' && s.replaces) {
+    if (s.replaces) {
       return {
         id: `toolbox-propose:${s.id}`,
         kind: 'decision',
@@ -668,30 +668,16 @@ function toolboxSuggestionItems(state: DomainState): NeedsYou[] {
         ],
       };
     }
-    if (s.kind === 'propose') {
-      return {
-        id: `toolbox-propose:${s.id}`,
-        kind: 'decision',
-        from: 'Claude',
-        title: `Save tool "${clip(s.name, 60)}" to ${project}'s Toolbox?`,
-        detail,
-        askedAt: s.askedAt,
-        actions: [
-          { label: 'Keep', tone: 'main' as const, method: 'toolbox.acceptProposal', args: [root, { name: s.name, command: s.command, ...(s.params ? { params: s.params } : {}), source: 'personal', createdBy: 'claude' }] },
-          { label: 'Discard', tone: 'danger' as const, method: 'toolbox.dismissSuggestion', args: [root, s.id] },
-        ],
-      };
-    }
     return {
-      id: `toolbox-detect:${s.id}`,
+      id: `toolbox-propose:${s.id}`,
       kind: 'decision',
-      from: 'Beluga',
-      title: `Make "${clip(s.name, 60)}" a tool in ${project}'s Toolbox? (run ${s.count ?? 3}×)`,
+      from: 'Claude',
+      title: `Save tool "${clip(s.name, 60)}" to ${project}'s Toolbox?`,
       detail,
       askedAt: s.askedAt,
       actions: [
-        { label: 'Make tool', tone: 'main' as const, method: 'toolbox.acceptProposal', args: [root, { name: s.name, command: s.command, source: 'personal' }] },
-        { label: 'Don’t suggest', tone: 'danger' as const, method: 'toolbox.dismissSuggestion', args: [root, s.id] },
+        { label: 'Keep', tone: 'main' as const, method: 'toolbox.acceptProposal', args: [root, { name: s.name, command: s.command, ...(s.params ? { params: s.params } : {}), source: 'personal', createdBy: 'claude' }] },
+        { label: 'Discard', tone: 'danger' as const, method: 'toolbox.dismissSuggestion', args: [root, s.id] },
       ],
     };
   });
