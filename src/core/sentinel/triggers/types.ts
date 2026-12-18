@@ -43,6 +43,10 @@ export interface TriggerDeps {
   readonly gh?: GhRunner;
   /** A project's GitHub repository (none: not on GitHub). */
   readonly repoOf?: (projectId: string) => Promise<GitHubRepo | undefined>;
+  /** Plastic's cm (`runCm`; its type written here so the phone's imports stay off Node's). */
+  readonly cm?: (cwd: string, args: readonly string[], input?: string) => Promise<string>;
+  /** A Plastic project's main folder (its Plastic workspace) and branch (none: not on Plastic). */
+  readonly plasticOf?: (projectId: string) => { readonly root: string; readonly branch?: string } | undefined;
   readonly fetch?: FetchLike;
   /** Your variables (Settings › Environment) for a project, or yours with none. */
   readonly env?: (projectId: string | undefined) => Record<string, string>;

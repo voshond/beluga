@@ -735,9 +735,10 @@ export type MergeView = z.infer<typeof MergeView>;
  * PR (the phone's browser). Since BLG-753 also Push (an open PR's commits not pushed yet) and Re-run
  * Failed Checks, added at the end (an older Mac never offers them); since BLG-948 Open Your Own PR
  * (a fork's pull request that can't be pushed to); since BLG-973 Straight to main's Land Now, on and off;
- * since BLG-985 Push main (what Straight to main committed, to origin).
+ * since BLG-985 Push main (what Straight to main committed, to origin); Request (or Update) Plastic Review,
+ * a Plastic project's pull request; Check In, for a Plastic task in pending changes mode (its files in the main folder).
  */
-export const PHONE_BRANCH_STEPS = ['merge_pr', 'merge_auto', 'merge_admin', 'cancel_auto', 'update_branch', 'mark_ready', 'resolve_pr', 'fix_checks', 'merge_claude', 'review_claude', 'commit', 'pr', 'pr_claude', 'pr_draft', 'pr_original', 'continue_after_merge', 'archive', 'delete', 'push', 'rerun_checks', 'pr_own', 'land', 'land_on', 'land_off', 'push_main', 'update_main'] as const;
+export const PHONE_BRANCH_STEPS = ['merge_pr', 'merge_auto', 'merge_admin', 'cancel_auto', 'update_branch', 'mark_ready', 'resolve_pr', 'fix_checks', 'merge_claude', 'review_claude', 'commit', 'pr', 'pr_claude', 'pr_draft', 'pr_original', 'continue_after_merge', 'archive', 'delete', 'push', 'rerun_checks', 'pr_own', 'land', 'land_on', 'land_off', 'push_main', 'plastic_review', 'finish', 'update_main', 'checkin_pending'] as const;
 export type PhoneBranchStep = (typeof PHONE_BRANCH_STEPS)[number];
 
 /** 1.8: one of a branch's steps (core/branch-state.ts BranchStep). */
@@ -1699,9 +1700,12 @@ export const PhoneComputer = z.object({
   relays: z.array(RelayUrl).max(4),
   /** When your Mac last heard from it. */
   lastSeen: ts.optional(),
-  /** It is you on the network now (BLG-796; a computer without the app, while your devices sleep: BLG-1440). */
+  /**
+   * BLG-796: older phones reach your friends here while your Mac is away. Since BLG-1486 every computer
+   * of yours with the app runs your friends network; this names the one that tells your phones.
+   */
   alwaysOn: z.boolean().optional(),
-  /** BLG-1440: it may be you on the network while your Macs and PCs sleep. */
+  /** BLG-1440: a computer without the app that is on your friends network too (BLG-1486). */
   standsIn: z.literal(true).optional(),
   /** 1.75 (BLG-1352): another Mac or PC of yours with the app (a peer): it drives your other devices and is driven by them. */
   peer: z.literal(true).optional(),

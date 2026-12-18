@@ -178,6 +178,9 @@ describe('Sentinel on the Mac', () => {
     const triggers = triggerChoices();
     // Every kind runs now (phase 3): nothing is left for a later update.
     expect(triggers.filter((c) => !c.disabled).map((c) => c.value)).toEqual(['schedule', 'once', 'manual', 'after', 'beluga', 'github', 'uptime', 'sentry', 'webhook']);
+    // Plastic only for a Plastic project, or a sentinel already on it.
+    expect(triggerChoices({ plastic: true }).map((c) => c.value)).toContain('plastic');
+    expect(triggerChoices({ current: 'plastic' }).map((c) => c.value)).toContain('plastic');
     expect(triggers.find((c) => c.value === 'once')!.label).toBe('Once');
     // A one-time trigger starts at the next whole hour on the Mac's clock.
     const now = new Date(2026, 10, 12, 14, 30, 15).getTime();
@@ -197,6 +200,9 @@ describe('Sentinel on the Mac', () => {
     expect(steps.find((c) => c.kind === 'pr')!.hint).toBe('Needs Work access');
     expect(steps.find((c) => c.kind === 'merge')!.hint).toBe('Needs Ship access');
     expect(stepChoices('ship').every((c) => !c.disabled)).toBe(true);
+    // A project kept on Plastic: the two pull request steps are off, with a reason; the rest stay (B2-83).
+    expect(stepChoices('ship', true).filter((c) => c.disabled).map((c) => c.kind).sort()).toEqual(['merge', 'pr']);
+    expect(stepChoices('ship', true).find((c) => c.kind === 'pr')?.hint).not.toBe(stepChoices('ship').find((c) => c.kind === 'pr')?.hint);
     // Every new step is one the daemon takes as it is.
     for (const c of stepChoices('ship')) expect(StepInputSchema.safeParse(newStep(c.kind)).success).toBe(true);
   });

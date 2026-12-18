@@ -155,6 +155,18 @@ export function setProjectSetupToolDef(setup: SetupTools) {
   );
 }
 
+/** For your own runs in a worktree: how its setup is going, and waiting for it (BLG-1457). */
+export function setupStatusToolDef(status: (wait: boolean) => Promise<string>) {
+  return tool(
+    'setup_status',
+    "How this worktree's setup (the project's setup command, which runs in the background while you work) is going: running (which step, for how long, its last line), done or failed, and where its full log is. With wait: true it returns when setup ends (or after some minutes; call it again). Call it before you build, test or run what needs the installed dependencies.",
+    {
+      wait: z.boolean().default(false).describe('Wait until setup ends'),
+    },
+    (a) => guarded(async () => status(a.wait)),
+  );
+}
+
 /** For your own runs in a worktree: give it a name that says what the work is, once Claude knows (a ticket it read, say). */
 export function nameWorktreeToolDef(name: (name: string) => Promise<string>) {
   return tool(
@@ -165,8 +177,8 @@ export function nameWorktreeToolDef(name: (name: string) => Promise<string>) {
   );
 }
 
-/** The Beluga tools for one run: the room's, plus continue_in_worktree in a main folder, plus set_project_setup (and name_worktree) in a worktree, plus end_dialogue in a dialogue's turn, plus run_for_me in your own runs. */
+/** The Beluga tools for one run: the room's, plus continue_in_worktree in a main folder, plus set_project_setup, setup_status and name_worktree in a worktree, plus end_dialogue in a dialogue's turn, plus run_for_me in your own runs. */
 export function createRoomTools(bridge: RoomBridge, move?: (task: string) => Promise<string>, setup?: SetupTools, dialogue?: DialogueTurnTools, askToRun?: (question: ClaudeQuestion) => Promise<ClaudeAnswer>) {
   const rename = setup?.name?.bind(setup);
-  return toolSuite({ name: 'beluga', version: '0.1.0', tools: [...createRoomToolDefs(bridge), ...createGatewayToolDefs(bridge), ...createDeviceToolDefs(bridge), ...(move ? [continueInWorktreeToolDef(move)] : []), ...(setup ? [setProjectSetupToolDef(setup)] : []), ...(rename ? [nameWorktreeToolDef(rename)] : []), ...(dialogue ? [endDialogueToolDef(dialogue)] : []), ...(askToRun ? [runCardToolDef(askToRun)] : [])] });
+  return toolSuite({ name: 'beluga', version: '0.1.0', tools: [...createRoomToolDefs(bridge), ...createGatewayToolDefs(bridge), ...createDeviceToolDefs(bridge), ...(move ? [continueInWorktreeToolDef(move)] : []), ...(setup ? [setProjectSetupToolDef(setup)] : []), ...(setup?.status ? [setupStatusToolDef((w) => setup.status!(w))] : []), ...(rename ? [nameWorktreeToolDef(rename)] : []), ...(dialogue ? [endDialogueToolDef(dialogue)] : []), ...(askToRun ? [runCardToolDef(askToRun)] : [])] });
 }

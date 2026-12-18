@@ -1,3 +1,4 @@
+import { shortBranch } from '@beluga/shared/branch-label.js';
 import { type ReactElement, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AUTONOMIES, AUTONOMY_INFO, type Autonomy, FULL_AUTOPILOT_INFO, type Plan, type PlanRole, TESTS_AT, TESTS_AT_INFO, isMultiRepo, planPrFor, planRepos, prRef, reviewState, shownBody, startsByItself } from '@beluga/core/plans/model.js';
 import { type PlanView, tidyOffer } from '@beluga/core/plans/progress.js';
@@ -259,8 +260,17 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
   const mergeAll = (auto: boolean): void =>
     void step.run(auto ? 'merge every repo’s pull request as its checks pass' : 'merge every repo’s pull request', auto ? 'Turning On…' : 'Merging All…', () => api.mergePr(plan.id, auto ? { auto: true } : {}), auto ? 'Each pull request merges in order once its checks pass' : 'Every repo’s pull request is merged: the plan’s tasks are Done');
   const bringMainInto = (projectId: string): void => void step.run(`bring main into ${nameOf(projectId)}’s plan branch`, 'Bringing Main In…', () => api.bringInMain(plan.id, projectId));
-  const mergeHere = (branch: string): void =>
+  // A Plastic-mode project's plan merges into the branch it was made under, on Plastic, or goes to a Plastic review (its board's Finished tasks).
+  // A Plastic-mode project's plan merges into the branch it was made under, on Plastic, or goes to a Plastic review (its board's Finished tasks).
+  const soleProject = isMultiRepo(plan) ? undefined : plan.projectId;
+  const plastic = useApp((s) => soleProject !== undefined && s.projects.find((x) => x.id === soleProject)?.plastic?.native === true);
+  const plasticReview = useApp((s) => soleProject !== undefined && s.board.projects[soleProject]?.plasticFinish === 'review');
+  const mergeHere = (branch: string): void => {
+    const into = branch.slice(0, branch.lastIndexOf('/'));
+    if (plastic && plasticReview) return openSheet({ kind: 'confirm', title: `Request a Plastic review of ${branch}?`, message: `The plan’s tasks go to Done once it’s merged into ${into} in Plastic.`, confirm: 'Request Review', run: () => void step.run(`request a Plastic review of ${branch}`, 'Requesting…', () => api.mergeLocal(plan.id), 'Plastic review requested') });
+    if (plastic) return openSheet({ kind: 'confirm', title: `Merge ${branch} into ${into}?`, message: 'It merges on Plastic. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into ${into}`, 'Merging…', () => api.mergeLocal(plan.id), `Merged into ${into}: the plan’s tasks are Done`) });
     openSheet({ kind: 'confirm', title: `Merge ${branch} into main here?`, message: 'The main folder must be on main with no uncommitted changes. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into main here`, 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main: the plan’s tasks are Done') });
+  };
 
   // Start with ▸ (BLG-506): "Your agent" over a plan with its own agent is yours by name (none would mean the plan's again).
   const startTasks = (tasks: readonly { readonly task: { readonly id: string } }[], agent?: AgentRef): void => tasks.forEach((t) => void act(() => api.startTask(plan.id, t.task.id, agent)));
@@ -363,7 +373,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
         const a = shipAction(plan, next.pr, done);
         switch (a.kind) {
           case 'local':
-            return { label: 'Merge into Main', icon: 'merge', run: () => mergeHere(next.branch) };
+            return { label: plastic ? (plasticReview ? 'Request Plastic Review' : `Merge into ${shortBranch(next.branch.slice(0, next.branch.lastIndexOf('/')))}`) : 'Merge into Main', icon: 'merge', run: () => mergeHere(next.branch) };
           case 'status': {
             const to = a.status === 'done' ? 'Done' : 'In Review';
             return { label: `Move Tasks to ${to}`, icon: 'check', run: () => void step.run(`move the plan’s tasks to ${to}`, 'Moving…', async () => api.finish(plan.id), `The plan’s tasks are ${to}`) };

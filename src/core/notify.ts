@@ -17,12 +17,13 @@ import { followUpNews } from './initiatives/watch-notices.js';
 import { isWatchChat } from './initiatives/watches.js';
 import { promptFrom } from './prompts/model.js';
 import { askedByOfChannel, ringsElsewhere } from '../machines/attention.js';
+import { decodeFailure } from '../shared/run-failure.js';
 
 /** The groups you can switch on or off in Settings → Notifications. */
 export type NoticeKind = 'done' | 'needsYou' | 'problems' | 'people' | 'pr' | 'mentions' | 'background';
 
 /** What exactly happened, when the kind alone doesn't say (screens pick an icon by it). */
-export type NoticeTag = 'approval' | 'question' | 'plan' | 'milestone' | 'conflict' | 'joined' | 'left' | 'invited' | 'mention' | 'message' | 'task' | 'test' | 'sentinel' | 'woke';
+export type NoticeTag = 'approval' | 'question' | 'plan' | 'milestone' | 'conflict' | 'joined' | 'left' | 'invited' | 'mention' | 'message' | 'task' | 'test' | 'sentinel' | 'woke' | 'ran';
 
 export interface NoticeEvent {
   readonly kind: NoticeKind;
@@ -266,7 +267,8 @@ function finishedRuns(prev: DomainState, next: DomainState): NoticeEvent[] {
     const who = mine ? agentName(item.agent ?? defaultAgentOf(next.self)) : agentLabel(item.agent, item.ownerName, false);
     const where = placeName(next, item.channel);
     if (item.status === 'done') out.push({ kind: 'done', title: `${who} finished in ${where}`, body: firstLine(item.text) || 'Done', channel: item.channel, ...(mine && allDone(next, item) ? { watched: true } : {}) });
-    else if (!QUIET_ERRORS.test(item.text)) out.push({ kind: 'problems', title: `${who} stopped in ${where}`, body: firstLine(item.text) || item.status, channel: item.channel });
+    // A stop in the middle of a step keeps its plain reason in midStep (shared/run-failure.ts).
+    else if (!QUIET_ERRORS.test(decodeFailure(item.text)?.midStep ?? item.text)) out.push({ kind: 'problems', title: `${who} stopped in ${where}`, body: firstLine(item.text) || item.status, channel: item.channel });
   }
   return [...out, ...finishedTasks(next, before)];
 }

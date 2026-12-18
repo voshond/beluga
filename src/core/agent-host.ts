@@ -46,7 +46,7 @@ import type { CommandTimes } from './command-times.js';
 import { READS_AFTER_STEP, STEERED_IN, STOPPING_FOR, TAKEN_BACK } from '../shared/claude-notices.js';
 import { span } from '../shared/clock.js';
 import { TERM_BUSY } from '../shared/terminal-keys.js';
-import { RunFailedError, decodeFailure } from '../shared/run-failure.js';
+import { RunFailedError, decodeFailure, midStepNote, midStepStop } from '../shared/run-failure.js';
 import { answeredBy } from '../shared/fable-limit.js';
 import { e2eLockedIn, keepsRunning, mayLeaveProcesses } from '../workspaces/test-procs.js';
 import { belugaEnvBoth } from './beluga-env.js';
@@ -101,6 +101,7 @@ import { type RoutedRun, type TaskRoute, routableRuntime, routedRun } from './bo
 import type { SearchSource } from './search.js';
 import { BELUGA_ASKER, oldTaskRunNotice } from '../shared/task-run-notice.js';
 import { worktreeAddTargets } from '../agent/worktree-add.js';
+import { SHELL_LIMIT_MS } from '../agent/runtime/types.js';
 
 /** How an external agent's message goes in, and what happened to it. */
 export type ExternalSendMode = 'auto' | 'queue' | 'steer' | 'restart';
@@ -306,6 +307,8 @@ interface Lane {
   interruptNote?: string;
   /** Set while you stop the current run here (see stopRun), so it says who stopped it. */
   stopping?: boolean;
+  /** Why the last run's tool call was cut off: told to the agent at the start of its next run here. */
+  cutStep?: string;
   /** Who started the current run. */
   runFrom?: string;
   /** The folder the current run works in (its commands' times are kept for that project, BLG-1378). */
@@ -371,6 +374,10 @@ const QUIT_SETTLE_MS = 2_000;
 /** A message in a conversation its terminal is driving (BLG-534). */
 export const TERMINAL_DRIVING = 'The terminal is driving this conversation: type there, or Take over to talk here.';
 const STOPPED_FOR_YOU = 'Your agent didn’t stop when asked, so its run was stopped for your message';
+/** Why a tool call stopped when Beluga didn't stop it: Claude Code or the system did, and gave no reason. */
+const UNKNOWN_CUT = 'Unknown: Beluga didn’t stop it, and the tool gave no reason';
+/** Why a tool call stopped when Beluga quit or restarted while it ran. */
+const RESTART_CUT = 'Beluga restarted while it ran';
 /** Said when an agent that can't read a message mid-turn (OpenCode) had its turn stopped to read yours. */
 const STOPPED_TO_READ = 'Stopped to read your message';
 /** A later message's turn still open when its run ended with an answer: it gets no answer of its own. */
@@ -449,6 +456,8 @@ export class AgentHost {
   private readonly lanes = new Map<string, Lane>();
   /** Worktrees whose Claude ran something that may have started test processes since they were last stopped. */
   private readonly testRuns = new Set<string>();
+  /** A chat whose last run's time limit stopped background commands (B2-161): its agent hears so in its next turn. */
+  private readonly shellsStoppedNote = new Map<string, string>();
   /** Runs holding one of the slots for working at once (prefs.parallelRuns; see pump). */
   private running = 0;
   /** klaud is quitting (see abort): nothing waiting starts. */
@@ -1003,7 +1012,9 @@ export class AgentHost {
     const note = plan?.kind === 'interrupt' && interrupt ? plan.note : into && steer?.interrupt && !steer.status?.().between ? STOPPED_TO_READ : undefined;
     if (steer?.interrupt && note) {
       const run = lane.current;
-      const followUp = this.followUp(lane, item);
+      // Its running tool call is cut for this message: the agent reads why first.
+      const plain = this.followUp(lane, item);
+      const followUp = { ...plain, prompt: midStepNote(note) + plain.prompt };
       this.raiseHop(lane, body);
       // Sent, not read yet: Claude's step is being stopped for it (its turn starts once it is).
       emit('text', STOPPING_FOR);
@@ -1253,8 +1264,16 @@ export class AgentHost {
   }
 
   /** Where this external agent has a run going now. */
+  /** Whether a new run for an external agent would be taken now: a free slot, or room in your queue. */
+  takesNewRun(): boolean {
+    const queued = [...this.lanes.values()].reduce((n, l) => n + l.waiting.filter((w) => w.from === this.selfId).length, 0);
+    return Boolean(this.agent) && (this.running < this.slotLimit() || queued < MAX_QUEUED_PER_PERSON);
+  }
+
   externalRunChannels(requester: string): readonly string[] {
-    return [...this.lanes.values()].filter((l) => l.runAgent === requester && l.current && !l.current.signal.aborted).map((l) => l.channel);
+    // A run of its that waits for a free slot counts too: it is a run the agent has going.
+    const id = requester.slice(requester.indexOf(':') + 1);
+    return [...this.lanes.values()].filter((l) => (l.runAgent === requester && l.current && !l.current.signal.aborted) || l.waiting.some((w) => w.body.kind === 'agent_request' && w.body.via?.id === id)).map((l) => l.channel);
   }
 
   /**
@@ -1699,7 +1718,7 @@ export class AgentHost {
   }
 
   /** Ask you to approve something; `peer` is who it's for (each person can have a few waiting at most). */
-  ask(kind: 'request' | 'tool', title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; once?: boolean; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void } = {}): Promise<'yes' | 'no' | 'always'> {
+  ask(kind: 'request' | 'tool', title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; once?: boolean; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; onFull?: () => void } = {}): Promise<'yes' | 'no' | 'always'> {
     // Only a secret offers "for this project": anywhere else it's a plain yes. `once` offers no Always: one that comes anyway is a yes.
     return this.pose(kind, title, detail, peer, channel, meta).then((answer) => (answer === 'project' || (meta.once && answer === 'always') ? 'yes' : answer));
   }
@@ -1713,9 +1732,10 @@ export class AgentHost {
     return this.pose('transfer', title, detail, peer, channel, { transfer: info, ...(big ? { once: true } : {}), ...(signal ? { signal } : {}) }).then((a) => (a === 'project' || (big && a === 'always') ? 'yes' : a));
   }
 
-  private pose(kind: Approval['kind'], title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; project?: string; once?: boolean; why?: string; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; transfer?: TransferAsk } = {}): Promise<ApprovalAnswer> {
-    if (this.approvals.size >= MAX_PENDING_APPROVALS) return Promise.resolve('no');
-    if (peer && peer !== this.selfId && (this.approvalsBy.get(peer) ?? 0) >= MAX_APPROVALS_PER_PERSON) return Promise.resolve('no');
+  private pose(kind: Approval['kind'], title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; project?: string; once?: boolean; why?: string; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; onFull?: () => void; transfer?: TransferAsk } = {}): Promise<ApprovalAnswer> {
+    // Too many cards waiting: no card is shown, and the caller hears it is not a person's no.
+    const full = this.approvals.size >= MAX_PENDING_APPROVALS || (peer && peer !== this.selfId && (this.approvalsBy.get(peer) ?? 0) >= MAX_APPROVALS_PER_PERSON);
+    if (full) return (meta.onFull?.(), Promise.resolve('no'));
     if (peer) this.approvalsBy.set(peer, (this.approvalsBy.get(peer) ?? 0) + 1);
     const id = randomUUID();
     if (kind !== 'request') this.toolApprovals.set(id, channel);
@@ -1809,6 +1829,13 @@ export class AgentHost {
     const tag: Record<string, string> = { ...(worktree ? belugaEnvBoth('WORKTREE', worktree) : {}), ...(remote ? { BELUGA_REMOTE_CLIENT: '1', BROWSER: 'none' } : {}) };
     /** What this run kept running on purpose (see keepsRunning), noted in the conversation when it ends. */
     const kept = new Set<string>();
+    /** This run's own tool calls still running, and its last one (see cutStepOf). */
+    const openTools = new Set<string>();
+    let lastTool: StepRecord | undefined;
+    // The last run here was cut off mid tool call (or Beluga restarted under it): the agent hears why first.
+    const cutBefore = this.cutBefore(lane, body);
+    /** Background commands its time limit stopped (B2-161): said in the chat when it ends, and to the agent next turn. */
+    let shellsStopped: readonly string[] = [];
     this.currentChannel = body.channel;
     if (place) this.runFolders.set(body.requestId, place.cwd);
     this.emitAgent(body.requestId, from, 'started', '', body.channel);
@@ -1947,7 +1974,7 @@ export class AgentHost {
         ...(promptTools ? { promptTools } : {}),
         ...(skillTools ? { skillTools } : {}),
         // What MCP Apps here said for the model: your own runs only, wrapped as data (apps are third-party).
-        prompt: withAppContext(this.promptOf(body, from, lane.sent, lane.pastes), from === this.selfId ? (this.deps.appContext?.(body.channel) ?? []) : []),
+        prompt: withAppContext((cutBefore ? midStepNote(cutBefore) : '') + this.promptOf(body, from, lane.sent, lane.pastes), from === this.selfId ? (this.deps.appContext?.(body.channel) ?? []) : []),
         ...this.promptIdOf(body),
         requesterName: this.askerOf(body, from),
         viaAgent: body.viaAgent,
@@ -1963,6 +1990,7 @@ export class AgentHost {
           this.compactor.observe(body.channel, kind, text);
           this.emitAgent(body.requestId, from, kind, text, body.channel);
         },
+        onShellsStopped: (jobs) => void (shellsStopped = jobs),
         onStep: (record) => {
           initiative?.onStep(record);
           if (worktree && record.tool === 'Bash' && mayLeaveProcesses(record.input?.command, record.input?.run_in_background)) {
@@ -1972,6 +2000,12 @@ export class AgentHost {
           // A worktree it makes by hand (a milestone check's temporary one) is this conversation's own (BLG-1377).
           if (record.tool === 'Bash' && typeof record.input?.command === 'string' && record.input.command.includes('worktree add')) {
             this.deps.workspaces?.noteMadeWorktrees(body.channel, worktreeAddTargets(record.input.command, place?.cwd ?? ''));
+          }
+          if (record.tool && !record.parent) {
+            if (record.status === 'running') openTools.add(record.id);
+            // Every runtime closes its open steps as it stops (StepRecorder.finish): one closed by the stop stays cut.
+            else if (!controller.signal.aborted) openTools.delete(record.id);
+            lastTool = record;
           }
           this.putStep(body.requestId, record, place?.cwd);
         },
@@ -2034,10 +2068,17 @@ export class AgentHost {
         ...this.compactor.threshold(),
       })))]);
       if (controller.signal.aborted) throw new Error('aborted');
-      this.emitAgent(body.requestId, from, 'done', final || '(done)', body.channel);
+      // No answer, its last tool call cut off by something Beluga didn't do (Claude Code, the OS): said as such, never a finished turn.
+      const cut = !final?.trim() && lastTool?.status === 'error' && /\binterrupted\b/i.test(lastTool.output ?? '') ? UNKNOWN_CUT : undefined;
+      if (cut) lane.cutStep = cut;
+      this.emitAgent(body.requestId, from, cut ? 'error' : 'done', cut ? midStepStop(cut) : final || '(done)', body.channel);
     } catch (err) {
       const stopped = lane.stopping ? (from === this.selfId ? 'Stopped by you' : 'Stopped by owner') : undefined;
-      const reason = stopped ?? (lane.interruptedBy ? (lane.interruptNote ?? 'Interrupted by a newer message') : controller.signal.aborted ? 'Stopped by owner' : errorText(err));
+      const said = stopped ?? (lane.interruptedBy ? (lane.interruptNote ?? 'Interrupted by a newer message') : controller.signal.aborted ? 'Stopped by owner' : errorText(err));
+      // Stopped while a tool call ran: the agent hears why next time, and the card says it stopped in the middle.
+      const midTool = openTools.size > 0 && (stopped !== undefined || lane.interruptedBy !== undefined || controller.signal.aborted);
+      if (midTool) lane.cutStep = said;
+      const reason = midTool ? midStepStop(said) : said;
       lane.interruptedBy = undefined;
       lane.interruptNote = undefined;
       lane.stopping = undefined;
@@ -2077,6 +2118,12 @@ export class AgentHost {
       // Words in the message ("keep going") never spare anything: Claude marks what you asked to keep.
       if (worktree && !lane.current && (this.testRuns.delete(worktree) || e2eLockedIn(worktree))) void this.deps.stopTests?.(worktree).catch(() => undefined);
       if (kept.size && worktree) void this.noteKept(body.channel, worktree, [...kept].at(-1)!);
+      if (shellsStopped.length) {
+        const said = stoppedShellsText(shellsStopped);
+        // Not an info line: those stay on the Mac, and this one is news on the phone too.
+        this.store.dispatch({ type: 'system', channel: body.channel, level: 'warn', text: said });
+        this.shellsStoppedNote.set(body.channel, said);
+      }
       if (!lane.current) this.wakeIdle(body.channel);
       void this.deps.refreshUsage();
       // Only this folder's git status: a run ending elsewhere changed nothing in the others.
@@ -2513,8 +2560,23 @@ export class AgentHost {
     // Only from your own words: a friend's message naming a paste path of yours grants nothing.
     if (pastes && from === this.selfId) for (const p of pastesNamedIn(mentioned)) pastes.add(p);
     // The first run after a quiet switch (BLG-592) takes the recent conversation along; the chat and the queue keep only the message.
-    const whole = this.deps.workspaces?.withCarry?.(body.channel, prompt, body.requestId) ?? prompt;
+    const carried = this.deps.workspaces?.withCarry?.(body.channel, prompt, body.requestId) ?? prompt;
+    const stopped = this.shellsStoppedNote.get(body.channel);
+    this.shellsStoppedNote.delete(body.channel);
+    const whole = stopped ? `[Beluga: an automatic notice. ${stopped}]\n\n${carried}` : carried;
     return this.links.finished(body, whole);
+  }
+
+  /**
+   * Why this conversation's last run was cut off in the middle of a tool call, told once to the next
+   * run: what Beluga stopped it for (kept on the lane), or a restart under it (its card says interrupted).
+   */
+  private cutBefore(lane: Lane, body: BodyOf<'agent_request'>): string | undefined {
+    const why = lane.cutStep;
+    lane.cutStep = undefined;
+    if (why) return why;
+    const last = [...this.store.getState().log].reverse().find((l) => l.type === 'agent' && l.channel === body.channel && l.requestId !== body.requestId && l.owner === this.selfId);
+    return last?.type === 'agent' && last.status === 'interrupted' ? RESTART_CUT : undefined;
   }
 
   /** A worktree's own conversation, the only one in its folder (others share theirs: Your Mac's chats, a chat in a folder). */
@@ -2530,6 +2592,13 @@ export class AgentHost {
       // A task-run notice saved as your message before BLG-1258 is Beluga's line, not yours.
       .map((l) => (l.type === 'chat' ? `${oldTaskRunNotice(l, this.selfId) ? 'Beluga' : l.name}: ${l.text}`.slice(0, 1000) : ''));
   }
+}
+
+/** The chat's line when a run's time limit stopped background commands still running (B2-161). */
+export function stoppedShellsText(jobs: readonly string[]): string {
+  const what = jobs.map((j) => `"${j.replace(/\s+/g, ' ').slice(0, 80)}"`).join(', ');
+  const one = jobs.length === 1;
+  return `Beluga stopped ${one ? 'a background command' : `${jobs.length} background commands`} still running ${SHELL_LIMIT_MS / 60_000} minutes after the agent's last turn: ${what}. ${one ? 'Its result' : 'Their results'} will not come. Ask the agent to run ${one ? 'it' : 'them'} again in the foreground.`;
 }
 
 /** A run's 'usage' event → the tokens it spent (input and output; cache reads are not new work). */

@@ -120,7 +120,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
     sample: () => buildServedAppend('i9arch'),
   },
   { id: 'keep', label: 'Processes that keep running', when: 'Worktree runs', source: 'src/agent/prompt.ts', text: (c) => (c.worktree ? buildKeepAppend(c.agent) : ''), sample: () => buildKeepAppend() },
-  { id: 'commit', label: 'Commit before ending', when: 'Worktree runs (not a plan’s, not in a main folder)', source: 'src/agent/prompt.ts', text: (c) => (c.worktree && !c.input.planBrief && !c.askOnly ? buildCommitAppend(c.input.place?.openPr, c.input.place?.landsOn) : ''), sample: () => buildCommitAppend() },
+  { id: 'commit', label: 'Commit before ending', when: 'Worktree runs (not a plan’s, not in a main folder)', source: 'src/agent/prompt.ts', text: (c) => (c.worktree && !c.input.planBrief && !c.askOnly ? buildCommitAppend(c.input.place?.openPr, c.input.place?.landsOn, c.input.place?.shipped ? undefined : c.input.place?.mergedPr, c.input.place?.plastic, c.input.place?.plasticTask, c.input.place?.carried) : ''), sample: () => buildCommitAppend() },
   {
     id: 'pr-title',
     label: 'Pull request title rule',
@@ -149,7 +149,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
     label: 'Code-only worktree',
     when: 'A worktree made without the project’s heavy asset folders',
     source: 'src/agent/lean-prompt.ts',
-    text: (c) => (c.input.place?.lean && !c.askOnly ? buildLeanAppend(c.input.place.lean) : ''),
+    text: (c) => (c.input.place?.lean && !c.input.place.plasticTask && !c.askOnly ? buildLeanAppend(c.input.place.lean) : ''),
   },
   {
     id: 'turn',
@@ -167,7 +167,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
       const askOnly = c.input.place?.askOnly;
       if (!askOnly) return '';
       const syncMain = c.input.place?.syncMain;
-      return syncMain ? buildSyncMainAppend(askOnly.project, syncMain.branch, syncMain.upstream) : buildAskOnlyAppend(askOnly.project, Boolean(c.input.continueInWorktree), Boolean(c.input.board), Boolean(c.input.threadTools));
+      return syncMain ? buildSyncMainAppend(askOnly.project, syncMain.branch, syncMain.upstream, syncMain.native) : buildAskOnlyAppend(askOnly.project, Boolean(c.input.continueInWorktree), Boolean(c.input.board), Boolean(c.input.threadTools));
     },
     sample: () => buildAskOnlyAppend(SAMPLE_PROJECT, true, true),
   },

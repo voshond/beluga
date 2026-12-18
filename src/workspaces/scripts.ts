@@ -32,6 +32,10 @@ export interface ProjectScripts {
   readonly mergeMethod?: MergeMethod;
   /** Yours only: the description every pull request here is written in (pr-settings.ts); the global format when unset. */
   readonly prTemplate?: string;
+  /** Yours only, a Plastic project: the branch new tasks start from and merge into ("/main/dev"); unset: the main folder's. */
+  readonly workedOn?: string;
+  /** Yours only, a Plastic project: new tasks keep their work as pending changes in the main folder (plastic-pending.ts). */
+  readonly pendingChanges?: true;
 }
 
 /** The project's own file: beluga.json, or klaud.json from before the rename (read, and kept up to date, where it's the one there). */

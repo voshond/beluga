@@ -69,7 +69,8 @@ export const MACHINE_API = {
   // Forget a device of yours (by id): cut off here at once, and on every other device of yours as they hear.
   'machines.forget': { args: z.tuple([deviceId]) },
   // On a computer (BLG-787): get the project at this git origin ready here (folder, clone, the tools it needs, its setup) → the run to follow.
-  'machines.ready.start': { args: z.tuple([z.string().trim().min(4).max(500).regex(/^[^\s-]\S*$/), z.string().trim().min(1).max(100).optional()]) },
+  // Arg 1: a git address, or a Plastic project's identity ("plastic:<rep>", spaces allowed: cm only, never a shell) with its branch in arg 3.
+  'machines.ready.start': { args: z.tuple([z.string().trim().min(4).max(500).regex(/^(?:[^\s-]\S*|plastic:[\p{L}\p{N}_ .@/:+-]{1,300})$/u), z.string().trim().min(1).max(100).optional(), z.object({ branch: z.string().min(1).max(250), codeOnly: z.boolean().optional() }).optional()]) },
   // How a run is going: each step, and what's missing when it waits on you.
   'machines.ready.status': { args: z.tuple([z.string().uuid()]) },
   // You said yes: install what's missing there (a user-level way first), then go on.
@@ -104,6 +105,13 @@ export const MACHINE_API = {
   'machines.upload.send': { args: z.tuple([deviceId, z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), z.string().min(1).max(4096), z.number().int().min(0), z.object({ env: z.boolean().optional() }).strict().optional()]) },
   // In the app: what becomes of files dropped on a chat on a computer → [{ path, name, verdict: send | ask | refuse, reason? }] (an env file asks first; keys and credential folders are refused).
   'machines.upload.check': { args: z.tuple([z.array(z.string().min(1).max(4096)).min(1).max(64)]) },
+  // A folder dropped or pasted on a chat on a computer (BLG-1436). In the app: a folder on this Mac as the files that go
+  // → { name, files: [{ path, rel, size }], left } (keys, env files, links, .git and node_modules stay; too big throws).
+  'machines.upload.walk': { args: z.tuple([z.string().min(1).max(4096)]) },
+  // In the app: the files of a folder, sent there one by one, put back together as the folder on computer `id` → { path } (there).
+  'machines.upload.folder': { args: z.tuple([deviceId, z.string().min(1).max(200), z.array(z.object({ path: z.string().min(1).max(4096), rel: z.string().min(1).max(1024) }).strict()).min(1).max(500)]) },
+  // On the computer: files your app sent (in its uploads) moved into one new folder there → { path }.
+  'machines.upload.place': { args: z.tuple([z.string().min(1).max(200), z.array(z.object({ path: z.string().min(1).max(4096), rel: z.string().min(1).max(1024) }).strict()).min(1).max(500)]) },
   // Open in Finder and editors, for a computer (BLG-794). On the computer: the piece of a file (its whole path) at `off`, for your app to download → { b64, total, eof }; never a secret.
   'machines.download.piece': { args: z.tuple([z.string().min(1).max(4096), z.number().int().min(0)]) },
   // On a computer: a small preview of a picture there (its whole path), at most `px` on its longest side, for a chat on your app's screen (BLG-1424)
@@ -147,10 +155,8 @@ export const MACHINE_API = {
   'machines.settingsSync': { args: z.tuple([]) },
   // Clear the conflicts Settings says (Got It).
   'machines.settingsSync.clear': { args: z.tuple([]) },
-  // Let a computer without the app be you on the network while your Macs and PCs sleep (BLG-1440), or no longer → where you are now.
+  // Let a computer without the app on your friends network as one more of your computers (Be Me While My Devices Sleep, BLG-1440/1486), or no longer → that computer.
   'machines.standIn': { args: z.tuple([deviceId, z.boolean()]) },
-  // Where you are on the network: this install, or the device of yours that is (its id and name), and a handover under way.
-  'machines.alwaysOn.status': { args: z.tuple([]) },
   // Keep running when the app quits (BLG-1329): on for a computer of yours, off for your app Mac unless you say → on, why, your choice.
   'machines.keepRunning': { args: z.tuple([]) },
   // Settings › Your Computers › Keep Running When You Quit: on, off (stops fully when you quit), or as Beluga decides → the same.

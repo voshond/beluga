@@ -22,7 +22,7 @@ import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, pla
 import { autopilotIn } from '../core/autopilot/model.js';
 import { verifyProgress } from '../core/plans/verify-progress.js';
 import { planOwnerOf } from '../core/plans/owner.js';
-import { branchState, notOnPr } from '../core/branch-state.js';
+import { boardOptions, branchState, notOnPr, worktreeTasks } from '../core/branch-state.js';
 import { worktreeSharedWith } from '../ui/worktree-share.js';
 import { type RunSummary, type Sentinel, type SentinelState, activeSentinelChat, chatSchedules, firstLine, isLive, isSentinelChat, lastRunOf, pausedWords, runsOf, scheduleSentence, sentinelById, sentinelChatTitle } from '../core/sentinel/model.js';
 import { type Dashboard, type Tile, metricOf, outputLook, tileColumns, tileCompare, tileMetrics, tileOutput, tileStateIn, tileTitle } from '../core/sentinel/dashboard-model.js';
@@ -105,6 +105,7 @@ import { mayHaveApps } from '../shared/mcp-apps.js';
 import { TASK_RUN_WORDS, type TaskRunMark, oldTaskRunNotice, taskRunText, taskRunTone } from '../shared/task-run-notice.js';
 import type { SetupRun } from '../machines/setup-model.js';
 import { setupNeeds } from './setup-needs.js';
+import { failureText } from '../shared/run-failure.js';
 
 /** Words for a turn: code taken out (strip.ts), math typeset (math-svg.ts). */
 const proseOf = (markdown: string) => withMath(stripCode(markdown));
@@ -600,7 +601,8 @@ function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[
     who: 'claude',
     name: clip(item.owner === me || !item.owner ? agentName(item.agent) : agentLabel(item.agent, item.ownerName, false), 100),
     agent: item.agent ?? CLAUDE_AGENT,
-    prose: pictures(proseOf(item.text)),
+    // A failed turn's words without the facts the Mac keeps for Show details (shared/run-failure.ts).
+    prose: pictures(proseOf(item.status === 'error' ? failureText(item.text) : item.text)),
     ts: item.ts,
     ...(item.origin ? { origin: { ref: clip(item.origin.ref, 400), title: clip(item.origin.title, 200), agent: clip(item.origin.agent.label, 64), ...(item.origin.sentinel ? { sentinel: clip(item.origin.sentinel.name, 200) } : {}), prose: proseOf(item.prompt ?? '') } } : {}),
     ...(status ? { status } : {}),
@@ -1040,7 +1042,12 @@ const base = (p: string): string => p.split(/[\\/]/).at(-1) ?? p;
 function mergeOf(state: DomainState, ctx: ViewContext, channel: string): Pick<ConvView, 'mergeable' | 'merge' | 'branch'> {
   const id = channel.startsWith('ws:') ? channel.slice(3) : undefined;
   const ws = id ? state.projects.flatMap((p) => p.workspaces).find((w) => w.id === id) : undefined;
-  if (!id || !ws || ws.kind !== 'worktree' || !ws.branch || ws.archived) return {};
+  // Straight to main with no branch (B2-164): its branch card (Land Now, Work on a Branch) shows, and Merge doesn't.
+  if (!id || !ws || ws.kind !== 'worktree' || (!ws.branch && !ws.landOnBase) || ws.archived) return {};
+  if (!ws.branch) {
+    const branch = branchViewOf(state, ws);
+    return branch ? { branch } : {};
+  }
   const conflicts = (state.conflicts[id] ?? []).slice(0, 100).map((f) => clip(base(f), 300));
   let merge = ctx.merges?.(id);
   if (merge?.phase === 'resolving') {
@@ -1056,7 +1063,7 @@ function mergeOf(state: DomainState, ctx: ViewContext, channel: string): Pick<Co
 
 /** The branch's state, the Mac toolbar's own (core/branch-state.ts), in words. */
 function branchViewOf(state: DomainState, ws: Workspace): BranchView | undefined {
-  const b = branchState(state, ws, { planned: Boolean(planOwnerOf(state.plans, state.board, ws.id)), pins: state.prefs.branchPins });
+  const b = branchState(state, ws, { planned: Boolean(planOwnerOf(state.plans, state.board, ws.id)), task: worktreeTasks(state.board.issues, ws.id).length > 0, ...boardOptions(state.board, ws), pins: state.prefs.branchPins });
   if (!b) return undefined;
   const url = state.prs[ws.id]?.url;
   // Create PR with Your Agent opens a sheet on the Mac; the phone runs it at once, so no "…".

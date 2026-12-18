@@ -51,7 +51,12 @@ export interface MethodRow {
   readonly refused?: string;
   /** What its card says after the agent's name ("set {peer} to {level} trust"). */
   readonly wants?: string;
+  /** Only on Windows (Dev Drive): on a Mac or Linux the tool isn't listed at all. */
+  readonly windowsOnly?: true;
 }
+
+/** The rows that work on this computer: Windows-only ones are left out elsewhere. */
+export const rowsHere = (rows: readonly MethodRow[], platform: NodeJS.Platform = process.platform): readonly MethodRow[] => (platform === 'win32' ? rows : rows.filter((r) => !r.windowsOnly));
 
 /** Beluga archives a plan's and a sentinel run's own chats as they end, never with a thread at work: only where those threads are counts. */
 const idle = (family: readonly FamilyMember[]): readonly FamilyMember[] => family.map((m) => ({ ...m, working: false }));
@@ -113,7 +118,7 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
         return calls.dashboardExists(String(args[scope.arg])) ? { target: `dashboard:${String(args[scope.arg])}`, inScope: true } : { denial: 'not_found', message: 'No such dashboard.' };
       case 'project_if_named':
         // Everywhere, with none named: only a grant that reaches everything.
-        return args[scope.arg] === undefined ? { target: '', inScope: grant.projects === 'all' } : (projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project.' });
+        return args[scope.arg] === undefined ? { target: '', inScope: grant.projects === 'all' } : (projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project. beluga_project_list lists the ones this agent reaches.' });
       case 'custom':
         return scope.resolve(args, grant);
       case 'chat':
@@ -123,7 +128,7 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
       case 'channel_in':
         return channelTarget((args[scope.arg] as Record<string, unknown>)[scope.field], grant, writes);
       case 'project':
-        return projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project.' };
+        return projectTarget(args[scope.arg], grant) ?? { denial: 'not_found', message: 'No such project. beluga_project_list lists the ones this agent reaches.' };
       case 'project_or_chat':
         return projectTarget(args[scope.arg], grant) ?? chatTarget(args[scope.arg], grant, writes);
       case 'request':
@@ -168,7 +173,7 @@ export function methodTools(rows: readonly MethodRow[], reads: ChatRead, calls: 
  * What a method gave, before it goes out as text: a scrub on one line of JSON would miss a line start,
  * so each string gets it here. A secret file in a commit keeps its name and loses its diff.
  */
-function withoutSecrets(value: unknown): unknown {
+export function withoutSecrets(value: unknown): unknown {
   if (typeof value === 'string') return scrubbed(value);
   if (Array.isArray(value)) return value.map(withoutSecrets);
   if (value === null || typeof value !== 'object') return value;
