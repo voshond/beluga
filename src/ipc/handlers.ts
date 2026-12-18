@@ -20,16 +20,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { assistantOf } from '../core/assistant/registry.js';
 import { devDriveBrief, devDriveLine } from '../core/assistant/dev-drive-brief.js';
-import { runningIn } from '../workspaces/dev-drive.js';
+import { FolderInUse, endPrograms, runningIn, usingFolder } from '../workspaces/dev-drive.js';
 import { busyChannels } from '../core/store.js';
 import { refuseKeeping } from '../core/threads/family.js';
 import { closePreviews } from '../preview/off.js';
 import { assistantChannel } from '../shared/assistant.js';
-import { findProjects, isMainCheckout } from '../workspaces/discovery.js';
+import { findProjects, isMainCheckout, isPlasticProject } from '../workspaces/discovery.js';
 import { cachedGithubProjects, githubProjects } from '../workspaces/github-projects.js';
 import { cloneProject, cloneProgress } from '../workspaces/clone-project.js';
 import { createProject, defaultProjectsHome, initProject } from '../workspaces/new-project.js';
 import { sameRepo } from '../shared/repo-key.js';
+import { isPlasticWorkspace, runCm } from '../workspaces/plastic.js';
+import { identityAt } from '../workspaces/plastic-tasks.js';
 import { projectId } from '../workspaces/manager.js';
 import { SUGGEST_ALL, chooseProjectIcon, readProjectIcon, suggestProjects } from '../core/project-icons.js';
 import type { Args, Method } from './api.js';
@@ -82,6 +84,7 @@ import { TOOLBOX_HANDLERS } from './toolbox-handlers.js';
 import { PROMPTS_HANDLERS } from './prompts-handlers.js';
 import { MEMORY_HANDLERS } from './memory-handlers.js';
 import { stopWorktreePort, worktreePorts } from '../workspaces/ports.js';
+import { finishWorktree } from '../core/worktree-finish.js';
 import { waitingNeeds } from '../companion/needs-you.js';
 import { saveDismissedNeeds, withDismissed } from '../core/dismissed-needs.js';
 
@@ -268,7 +271,7 @@ export const HANDLERS = {
     const vars = opts?.vars?.filter((v) => v.key) ?? [];
     const preset = vars.length > 0 && Boolean(opts?.id) && s.env.presetWorktree(opts!.id!, vars);
     try {
-      const id = (maybeStatsOf(s)?.prompt(`new-worktree:${projectId}`, text, opts?.agent?.runtime), await byYourHand(text, () => ctl(s)?.startWorktree(projectId, text, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.quiet ? { quiet: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.id ? { id: opts.id } : {}), ...(opts?.land ? { land: true } : {}), ...(opts?.copy ? { copy: opts.copy } : {}), ...ownPick(opts), nameLater: true })))?.id;
+      const id = (maybeStatsOf(s)?.prompt(`new-worktree:${projectId}`, text, opts?.agent?.runtime), await byYourHand(text, () => ctl(s)?.startWorktree(projectId, text, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.quiet ? { quiet: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.id ? { id: opts.id } : {}), ...(opts?.land ? { land: true } : {}), ...(opts?.pending !== undefined ? { pending: opts.pending } : {}), ...(opts?.copy ? { copy: opts.copy } : {}), ...ownPick(opts), nameLater: true })))?.id;
       if (id && preset && opts?.id === id) s.env.listInExample(id, vars);
       else if (id && vars.length) s.env.keepPasted({ workspaceId: id }, vars);
       // Made under another id (or not at all): the preset goes.
@@ -308,6 +311,7 @@ export const HANDLERS = {
   'workspaces.merge': (s, id, opts) => ctl(s)?.merge(id, opts),
   'workspaces.land': (s, id) => ctl(s)?.land(id),
   'workspaces.setLandOnBase': (s, id, on) => ctl(s)?.setLandOnBase(id, on),
+  'workspaces.checkInPending': (s, id, comment) => ctl(s)?.checkInPending(id, comment),
   'workspaces.prepareRemoval': (s, id) => ctl(s)?.prepareRemoval(id),
   'workspaces.applyEnvBack': (s, id, removed) => ctl(s)?.applyEnvBack(id, removed),
   'workspaces.keepEnvHere': (s, id) => ctl(s)?.keepEnvHere(id),
@@ -327,7 +331,9 @@ export const HANDLERS = {
     return ws ? readFolderUsage(ws.path, { claudeDir: defaultClaudeDir(), codexDir: defaultCodexDir() }) : undefined;
   },
   'workspaces.askClaudeToReview': (s, id) => ctl(s)?.askClaudeToReview(id),
-  'workspaces.askClaudeToMerge': (s, id) => ctl(s)?.askClaudeToMerge(id),
+  'workspaces.askClaudeToMerge': (s, id, keep) => ctl(s)?.askClaudeToMerge(id, undefined, undefined, keep),
+  'workspaces.binarySides': (s, id) => ctl(s)?.binarySides(id) ?? [],
+  'workspaces.finish': (s, id) => finishWorktree(s, id),
   'workspaces.fixFailedStep': (s, id, step, error) => ctl(s)?.fixFailedStep(id, step, error),
   'workspaces.compact': (s, id, instructions) => ctl(s)?.compact(id, instructions),
   'workspaces.openInFinder': (s, id) => ctl(s)?.openInFinder(id),
@@ -362,6 +368,7 @@ export const HANDLERS = {
   'workbench.run': (s, wsId) => started(bench(s)?.run(wsId)),
   'workbench.stopRun': (s, wsId) => bench(s)?.stopRun(wsId),
   'workbench.runSetup': (s, wsId) => bench(s)?.runSetup(wsId),
+  'workbench.setupLog': (s, wsId) => bench(s)?.setupLog(wsId) ?? Promise.resolve(undefined),
   'workbench.setScript': (s, projectId, kind, command, team) => bench(s)?.setScript(projectId, kind, command, team),
   'workbench.shareScripts': (s, projectId) => bench(s)?.shareScripts(projectId),
   'workbench.setPrInstructions': (s, projectId, text) => bench(s)?.setPrInstructions(projectId, text),
@@ -502,7 +509,24 @@ export const HANDLERS = {
   // → what it did, or why it couldn't (the Add projects sheet shows it on the folder's row).
   'projects.add': async (s, dir): Promise<AddResult> => {
     const abs = expandHome(dir);
-    if (isMainCheckout(abs)) return (await ctl(s)?.addProject(abs)) ?? {};
+    const c = ctl(s);
+    // A Plastic workspace with no git: its tasks use Plastic (plastic-tasks.ts), once cm answers there.
+    if (c && isPlasticProject(abs)) {
+      const cant = await c.manager.plasticCantAdd(abs);
+      if (cant) {
+        s.toast(cant.error, 'warn');
+        return cant;
+      }
+      const added = await c.addProject(abs);
+      const choice = added.project ? await c.manager.copyChoice(added.project.id).catch(() => undefined) : undefined;
+      const branch = c.manager.list.find((p) => p.id === added.project?.id)?.base;
+      return choice ? { ...added, tasks: { use: choice.use, via: 'plastic', ...(branch ? { branch } : {}) } } : added;
+    }
+    if (isMainCheckout(abs)) {
+      const added = (await c?.addProject(abs)) ?? {};
+      // A Plastic workspace whose folder has git of its own: its tasks use that git.
+      return added.project && isPlasticWorkspace(abs) && existsSync(path.join(abs, '.git')) ? { ...added, tasks: { use: 'full', via: 'folder_git' } } : added;
+    }
     if (findProjects([abs]).length) return (await ctl(s)?.addFolder(abs)) ?? {};
     const plain = existsSync(abs);
     const error = plain ? `${path.basename(abs)} isn't a git project yet` : `${abs} isn't there`;
@@ -510,12 +534,45 @@ export const HANDLERS = {
     // A plain folder: the Add projects sheet offers to set up git there (projects.initGit).
     return plain ? { error, canInit: true } : { error };
   },
+  'projects.plasticToAdd': (_s, dir) => {
+    const abs = expandHome(dir);
+    return isPlasticProject(abs);
+  },
+  'projects.plasticBranches': async (s, dir) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No projects here');
+    return c.manager.plasticBranchesAt(expandHome(dir));
+  },
+  'projects.setWorkedOn': async (s, projectId, branch) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No such project');
+    await c.manager.setWorkedOn(projectId, branch ?? null);
+    await c.refresh();
+  },
+  'projects.setPendingChanges': async (s, projectId, on) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No such project');
+    c.manager.setPendingChanges(projectId, on);
+    // The manager holds it already: shown now, not after a refresh that waits on every task's cm status.
+    c.show();
+  },
   // Make a plain folder a git project (git, a .gitignore, a first commit), then add it.
-  'projects.initGit': async (s, dir): Promise<AddResult> => (await ctl(s)?.addProject(await initProject(expandHome(dir)))) ?? {},
+  // A Plastic workspace (no cm here, or by choice): git kept in Beluga's folder for its tasks (side-git.ts), nothing written into it.
+  'projects.initGit': async (s, dir): Promise<AddResult> => {
+    const abs = expandHome(dir);
+    const c = ctl(s);
+    if (!c) return {};
+    if (!isPlasticProject(abs)) return c.addProject(await initProject(abs));
+    const added = await c.addProject(await c.manager.setUpSideGit(abs));
+    const choice = added.project ? await c.manager.copyChoice(added.project.id).catch(() => undefined) : undefined;
+    return choice ? { ...added, tasks: { use: choice.use, via: 'side_git' } } : added;
+  },
   'projects.addFolder': (s, dir) => ctl(s)?.addFolder(expandHome(dir)),
   'projects.origin': async (s, projectId) => {
     const root = rootOf(s, projectId);
     if (!root) return null;
+    const plastic = await identityAt(ctl(s)?.manager.cm ?? runCm, root);
+    if (plastic) return plastic;
     return (await git(root, ['remote', 'get-url', 'origin'], 5_000).catch(() => '')).trim() || null;
   },
   'projects.copyChoice': async (s, projectId) => {
@@ -529,6 +586,13 @@ export const HANDLERS = {
     c.manager.setCopy(projectId, mode, { inRepo: Boolean(team) });
     await c.refresh();
     return c.manager.copyChoice(projectId);
+  },
+  // A Plastic project's tasks: Plastic workspaces (no git), or git worktrees with git kept in Beluga's folder.
+  'projects.setTasksUse': async (s, projectId, use) => {
+    const c = ctl(s);
+    if (!c) throw new Error('No such project');
+    await c.manager.setTasksUse(projectId, use);
+    await c.refresh();
   },
   'projects.devDriveChat': async (s, projectId) => {
     const c = ctl(s);
@@ -569,19 +633,33 @@ export const HANDLERS = {
     if (!c) throw new Error('No such project');
     return c.manager.makeDevDrive(projectId);
   },
-  'projects.moveToDevDrive': async (s, projectId) => {
+  'projects.moveToDevDrive': async (s, projectId, stop) => {
     const c = ctl(s);
     const project = c?.manager.list.find((p) => p.id === projectId && p.root);
     if (!c || !project) throw new Error('No such project');
-    // A run in the main folder is waited for; Beluga's own terminals and file watchers there let go, so the folder can be renamed.
+    // Agents that write in the folder (the main folder's, a git project's worktrees') hold the move until you say to stop them.
     const running = runningIn(project, busyChannels(s.store.getState().log));
-    if (running) throw new Error(`An agent is working in ${running}. Try again when it’s done. Nothing was changed.`);
+    if (running.length && !stop) return { inUse: running.map((w) => ({ kind: 'agent' as const, name: w.name })) };
+    for (const w of running) {
+      s.host.stopRun(`ws:${w.id}`, { quiet: true });
+      await s.host.idle(`ws:${w.id}`);
+    }
+    // Beluga's own terminals and file watchers in the main folder let go, so the folder can be renamed.
     for (const w of project.workspaces) if (w.path === project.root) bench(s)?.closeTerminals(w.id);
     s.shareService.unwatchUnder(project.root);
     await closePreviews();
-    const moved = await c.manager.moveToDevDrive(projectId);
-    await c.refresh();
-    return moved;
+    // Only programs that still name the folder are closed, whatever was asked.
+    if (stop?.length) await endPrograms((await usingFolder(project.root).catch(() => [])).flatMap((u) => (u.pid !== undefined && stop.includes(u.pid) ? [u.pid] : [])));
+    try {
+      const moved = await c.manager.moveToDevDrive(projectId);
+      await c.refresh();
+      return moved;
+    } catch (err) {
+      // Held by programs Beluga can name: the sheet lists them and offers to close them.
+      const programs = err instanceof FolderInUse ? await usingFolder(project.root).catch(() => []) : [];
+      if (!programs.length) throw err;
+      return { inUse: programs };
+    }
   },
   'projects.openDevDrive': (s, projectId) => {
     const c = ctl(s);

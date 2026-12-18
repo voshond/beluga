@@ -1,3 +1,4 @@
+import { NEEDS_GITHUB } from '@beluga/shared/copy-choice.js';
 import {
   type Access,
   type AfterTrigger,
@@ -78,6 +79,7 @@ export const TRIGGER_ICON: Readonly<Record<TriggerKind, IconName>> = {
   uptime: 'pulse',
   sentry: 'alert',
   webhook: 'link',
+  plastic: 'commit',
 };
 
 export const STEP_ICON: Readonly<Record<StepKind, IconName>> = {
@@ -387,9 +389,12 @@ export function withInterval(t: ScheduleTrigger, value: string): ScheduleTrigger
   return (HOURS_CHOICES as readonly number[]).includes(n) ? { ...rest, every: 'hours', hours: n as ScheduleHours } : t;
 }
 
-/** "What starts it": a schedule, one time, by hand, after another sentinel, or an event (each kind this Beluga runs). */
-export function triggerChoices(): Array<{ readonly value: TriggerKind; readonly label: string; readonly disabled: boolean; readonly description?: string }> {
-  return (Object.keys(TRIGGER_INFO) as TriggerKind[]).map((k) => ({ value: k, label: CHOICE_LABEL[k] ?? TRIGGER_INFO[k].label, disabled: !triggerAvailable(k), ...(triggerAvailable(k) ? { description: TRIGGER_HINT[k] } : { description: LATER }) }));
+/**
+ * "What starts it": a schedule, one time, by hand, after another sentinel, or an event (each kind this Beluga runs).
+ * Plastic only for a Plastic project (`plastic`), or when it's already the kind (`current`).
+ */
+export function triggerChoices(where: { readonly plastic?: boolean; readonly current?: TriggerKind } = {}): Array<{ readonly value: TriggerKind; readonly label: string; readonly disabled: boolean; readonly description?: string }> {
+  return (Object.keys(TRIGGER_INFO) as TriggerKind[]).filter((k) => k !== 'plastic' || where.plastic || where.current === k).map((k) => ({ value: k, label: CHOICE_LABEL[k] ?? TRIGGER_INFO[k].label, disabled: !triggerAvailable(k), ...(triggerAvailable(k) ? { description: TRIGGER_HINT[k] } : { description: LATER }) }));
 }
 
 /** The menu's own short names, where TRIGGER_INFO's would read wrong there. */
@@ -406,6 +411,7 @@ const TRIGGER_HINT: Readonly<Record<TriggerKind, string>> = {
   uptime: 'A site stops answering, and when it’s back',
   sentry: 'A new issue, a regression, a spike',
   webhook: 'Its own URL: GitHub or anything that posts',
+  plastic: 'A new changeset on a Plastic branch',
 };
 
 /** A trigger of another kind, with what it needs filled in (an uptime starts on the project's site when it has one; one time, at the next whole hour). */
@@ -430,6 +436,8 @@ export function triggerOfKind(kind: TriggerKind, was: Trigger, now = Date.now())
       return { kind: 'sentry', org: '', project: '', what: 'new-issue' };
     case 'webhook':
       return { kind: 'webhook' };
+    case 'plastic':
+      return { kind: 'plastic', minutes: 2 };
   }
 }
 
@@ -488,7 +496,7 @@ export const SIGNATURES: ReadonlyArray<{ readonly value: 'none' | NonNullable<We
 const every = (minutes: number): string => (minutes === 1 ? 'every minute' : `every ${minutes} minutes`);
 
 /** One sentence of what will happen, under the event's fields. `where`: the project's name and GitHub repository, when known. */
-export function eventSentence(t: Trigger, where: { readonly project?: string; readonly repo?: string } = {}): string | undefined {
+export function eventSentence(t: Trigger, where: { readonly project?: string; readonly repo?: string; readonly branch?: string } = {}): string | undefined {
   const project = where.project ? `in ${where.project}` : 'in any project';
   switch (t.kind) {
     case 'beluga': {
@@ -520,6 +528,8 @@ export function eventSentence(t: Trigger, where: { readonly project?: string; re
       return t.signature === 'github'
         ? 'Point GitHub’s webhook at this URL with Copy Secret’s secret as its Secret; it’s live while this sentinel is on. Each post starts a run with what was posted.'
         : 'Point GitHub’s webhook (or anything that posts) at this URL; it’s live while this sentinel is on. Each post starts a run with what was posted.';
+    case 'plastic':
+      return `Beluga asks Plastic about ${t.branch?.trim() || where.branch || 'the project’s branch'} ${every(t.minutes ?? 2)} with cm. Each new changeset starts a run with its number, who checked it in and its comment. What was there before it was on never fires.`;
     default:
       return undefined;
   }
@@ -630,12 +640,13 @@ export interface StepChoice {
 }
 
 /** Add a step: the ten kinds, each with why it can't be added when it can't (a later update, or the access). */
-export function stepChoices(access: Access): StepChoice[] {
+export function stepChoices(access: Access, plasticNative = false): StepChoice[] {
   // Wake one of your chats is made by /schedule in that chat (BLG-400) or by your agent (sentinel_create): no Add step for it.
   return (Object.keys(STEP_INFO) as StepKind[]).filter((kind) => kind !== 'chat').map((kind) => {
     const info = STEP_INFO[kind];
     const later = !stepAvailable(kind);
-    const refused = later ? undefined : stepRefusal(access, kind);
+    // A project kept on Plastic has no pull requests: those two steps say so (B2-83).
+    const refused = later ? undefined : plasticNative && (kind === 'pr' || kind === 'merge') ? NEEDS_GITHUB : stepRefusal(access, kind);
     return { kind, label: info.label, hint: later ? LATER : (refused ?? info.hint), disabled: later || Boolean(refused) };
   });
 }

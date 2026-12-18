@@ -1,3 +1,5 @@
+import type { BinarySides, KeepSides } from '../workspaces/plastic-tasks.js';
+import { shortBranch } from '../shared/branch-label.js';
 import { CHAT_TITLE_MAX, chatTitleFrom, imageLinksAsWords, withoutImageLinks } from '../shared/attachment-links.js';
 import { namingFor } from '../shared/naming.js';
 import { hasWords } from '../shared/words.js';
@@ -15,10 +17,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { cleanPlanTitle, slugify, ticketKey } from '../agent/namer.js';
+import { buildCommitAppend } from '../agent/prompt.js';
+import { watchFolder } from './folder-watch.js';
 import { SESSION_RUNTIME_DEFAULT, carrySession, resumeFor } from '../agent/session-carry.js';
 import { sessionBefore } from '../agent/runtime/claude/session-rewind.js';
 import { promptRef, restoreSnapshot, snapshot, snapshotAt } from '../workspaces/snapshots.js';
-import type { AgentPlace, OpenPr } from '../agent/types.js';
+import type { AgentPlace, MergedPr, OpenPr } from '../agent/types.js';
 import type { AgentRef } from '../protocol.js';
 import type { AgentPick, BuildWithPick, Effort } from '../shared/settings-schema.js';
 import { resetDraftMode } from './draft-mode.js';
@@ -31,17 +35,22 @@ import { familyHolds, familyIds, handmadeIn, projectFamily, restoreIds } from '.
 import { parentIdOf } from './threads/holder.js';
 import { lossWords } from '../shared/threads.js';
 import { within } from '../workspaces/bounded-run.js';
-import { type EnvChange, scanEnvFiles } from '../workspaces/env.js';
+import { type EnvChange, envNotCopiedWords, scanEnvFiles } from '../workspaces/env.js';
 import type { BranchList, DeleteLoss, DeletePlan, Project, PullHead, RenameResult, Workspace } from '../workspaces/types.js';
-import { type MergeResult, git, onRemote } from '../workspaces/git.js';
+import { type MergeResult, git, gitEnv, onRemote, tryGit } from '../workspaces/git.js';
+import type { KeptMergeResult } from '../workspaces/merge-keep.js';
 import { HAND_MERGE_GRACE_MS, handMergeDue } from './hand-merge.js';
 import { failedStepPrompt } from '../shared/step-failure.js';
 import { type PushMainOutcome, pushWords } from '../workspaces/push-main.js';
+import { mergeIntoMainPrompt, plasticSolvePrompt } from '../agent/sync-main.js';
+import { onPlastic } from './branch-state.js';
+import { type LandState, issueForWorkspace } from './board/model.js';
 import type { FoundConversation } from '../agent/runtime/claude/claude-sessions.js';
 import type { ShareService } from './shares.js';
 import { type LogItem, type Store, type WorkspaceTab, busyChannels, isRunning, mergedText, settleRun } from './store.js';
-import { Lander } from './land-on-base.js';
+import { Lander, landingWords } from './land-on-base.js';
 import type { LandResult } from '../workspaces/land.js';
+import type { PendingRewind } from '../workspaces/plastic-pending.js';
 import { type Conversation, isImportedItem } from '../agent/transcript.js';
 import type { Intent } from './intents.js';
 import { type OtherTools, OtherWorktrees } from './other-worktrees.js';
@@ -64,6 +73,8 @@ export interface AddResult {
   /** The folder is there but isn't a git project: it can be made one (projects.initGit). */
   readonly canInit?: boolean;
   readonly error?: string;
+  /** A Plastic workspace added: how its tasks will work (the Add projects row says it), and on what: Plastic, git kept in Beluga's folder, or the folder's own git. */
+  readonly tasks?: { readonly use: CopyKind; readonly via: 'plastic' | 'side_git' | 'folder_git'; readonly branch?: string };
 }
 
 export interface ControllerDeps {
@@ -182,6 +193,19 @@ import type { BeforeStep, Preparing } from './before-run.js';
 import { type ForkNote, forkNoteOf } from './friend-share/carry.js';
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+/** A few file names for a chat line: "a.cs, b.cs and 2 more". */
+const namesOf = (files: readonly string[]): string => `${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}`;
+/** What Rewind Here did to a pending changes task's files, for its chat line. */
+export const pendingBackWords = (back: PendingRewind): string =>
+  back.kind === 'done' && back.mainKept
+    ? `${pendingBackWords({ kind: 'done', left: back.left })} Your main folder still has the later files: click Put in the Main Folder to see why.`
+    : back.kind === 'done'
+    ? back.left.length
+      ? ` The files are as they were then, except ${namesOf(back.left)}: the branch changed ${back.left.length === 1 ? 'it' : 'them'} since.`
+      : ' The files are as they were then.'
+    : back.kind === 'too_big'
+      ? ' The files stay as they are: they were too big for Beluga to keep a copy of them then.'
+      : ' The files stay as they are: Beluga has no copy of them from then.';
 
 /**
  * What happened to a worktree, for whoever follows along (the board opens and closes tasks by
@@ -191,7 +215,11 @@ const errorText = (err: unknown): string => (err instanceof Error ? err.message 
 export type WorktreeEvent =
   | { readonly kind: 'created'; readonly ws: Workspace; readonly from?: string; readonly about?: string }
   | { readonly kind: 'merged'; readonly id: string; readonly unpushed?: UnpushedMerge }
-  | { readonly kind: 'archived' | 'removed' | 'restored'; readonly id: string };
+  | { readonly kind: 'archived' | 'removed' | 'restored'; readonly id: string }
+  /** Its work went to a Plastic code review: its tasks move to In Review. */
+  | { readonly kind: 'in_review'; readonly id: string }
+  /** How its own land (Straight to main) went: its task keeps it (B2-160). */
+  | { readonly kind: 'land'; readonly id: string; readonly land: LandState };
 
 /**
  * A merge kept on this computer (BLG-1391): main has the work, its remote doesn't yet. `tip`: the
@@ -239,9 +267,10 @@ const lossText = ({ name, loss }: UntoldLoss): string => `${name} (${loss ? loss
 
 /** What the archive did, in words. */
 export function archivedText(m: ArchiveManifest | undefined): string {
-  if (!m) return 'Archived. The branch and conversation are kept; restore it any time.';
+  if (!m) return 'Archived. The conversation is kept; restore it any time.';
   const freed = m.freedBytes ? ` Freed ${formatBytes(m.freedBytes)} of dependencies, builds and caches (made again when you restore it).` : '';
-  const left = m.leftover ? ` Some of its folder couldn’t be removed (${m.dir}): it’s set aside when you restore it, and you can delete it.` : '';
+  const size = m.leftoverBytes ? `${formatBytes(m.leftoverBytes)} of its folder is` : 'Some of its folder is';
+  const left = m.leftover ? ` ${size} still on disk at ${m.dir}: a program is still using it. Beluga deletes it once that program closes.` : '';
   return `Archived: everything of yours is kept, uncommitted work included.${freed}${left}`;
 }
 
@@ -253,6 +282,10 @@ export interface OwnPick {
   readonly model?: string;
   readonly effort?: Effort | 'auto';
 }
+
+/** A merge that met a conflict: the files, and the button that is there for it (B2-99: it named one that isn't). */
+export const mergeConflictWords = (files: readonly string[]): string =>
+  `Merge conflict in ${files.length === 1 ? files[0] : `${files.length} files (${files.slice(0, 3).join(', ')}${files.length > 3 ? ', …' : ''})`}. Click Resolve Conflicts… to let your agent solve it.`;
 
 export class WorkspaceController {
   private readonly worktreeListeners = new Set<(event: WorktreeEvent) => void>();
@@ -276,7 +309,7 @@ export class WorkspaceController {
   /** Straight to main: lands a worktree's work on its base when its agent's turn ends (core/land-on-base.ts). */
   private readonly lander: Lander;
   /** Conversations whose next run may sync git in the main folder ("Let Claude handle it"), by workspace id. */
-  private readonly syncRuns = new Map<string, { branch: string; upstream: string }>();
+  private readonly syncRuns = new Map<string, { branch: string; upstream: string; plastic?: boolean; native?: boolean }>();
   /** Main-folder conversations that may edit one hidden worktree (a plan's Claude fixing a conflict there), by workspace id. */
   private readonly fixups = new Map<string, string>();
   /** What you see ahead of the disk: worktrees going and being made, projects going (see optimistic.ts). */
@@ -287,6 +320,9 @@ export class WorkspaceController {
   private readonly removing = new Map<string, Promise<boolean>>();
   /** Archives running now, by workspace id: it shows as archived already, so Restore can come before it's done. */
   private readonly archiving = new Map<string, Promise<boolean>>();
+  /** Merges going, by worktree: an archive waits for one, and a merge waits for no archive (B2-131). */
+  private readonly merging = new Map<string, Promise<unknown>>();
+  private archivesResumed = false;
   /** As the manager starts (setOwnsHandmade). */
   private threadsOn = false;
   /** Deletes running now, by workspace id, their threads' too. */
@@ -363,6 +399,8 @@ export class WorkspaceController {
     this.deleted.delete(`${WS_PREFIX}${ws.id}`);
     if (!ws.external) this.keepDefaults(ws);
     if (!ws.external) this.syncExample(ws, false);
+    const left = ws.plasticTask ? this.deps.manager.takeEnvNotCopied(ws.id) : [];
+    if (left.length) this.deps.store.dispatch({ type: 'system', channel: `${WS_PREFIX}${ws.id}`, text: envNotCopiedWords(left) });
     this.deps.onWorktreeCreated?.(ws);
     this.emit({ kind: 'created', ws, ...extra });
   }
@@ -408,11 +446,16 @@ export class WorkspaceController {
       fetchEvery: () => deps.store.getState().prefs.fetchEvery,
       autoUpdate: () => deps.store.getState().prefs.autoUpdateMain,
       open: (wsId) => this.open(wsId),
+      idle: (wsId) => !this.working(wsId),
+      merged: (wsId) => this.emit({ kind: 'merged', id: wsId }),
+      inReview: (wsId) => this.emit({ kind: 'in_review', id: wsId }),
+      stuck: (projectId, stuck) => deps.store.dispatch({ type: 'main_stuck', projectId, ...(stuck ? { stuck } : {}) }),
     });
     this.lander = new Lander({
       store: deps.store,
       find: (id) => deps.manager.find(id),
-      land: (id, message) => deps.manager.land(id, message),
+      // Pending changes mode lands nothing that is a merge: the screens still get its new numbers.
+      land: (id, message) => deps.manager.land(id, message, this.taskLabel(id)).then((r) => (r.ok && r.pending && void this.refresh(), r)),
       target: (ws) => deps.manager.mergeTarget(ws),
       hasPr: (id) => deps.store.getState().prs[id]?.state === 'OPEN',
       toast: deps.toast,
@@ -423,6 +466,15 @@ export class WorkspaceController {
         // Straight to main lands here only (Push main sends it): its task waits In Review for the remote (BLG-1391).
         void this.unpushedMark(id).then((unpushed) => this.emit({ kind: 'merged', id, ...(unpushed ? { unpushed } : {}) }));
       },
+      // Carried files set aside for a merge come back once it's checked in (B2-147).
+      turnEnded: (id) => void Promise.resolve().then(() => this.deps.manager.layCarriedBack(id)).catch(() => false).then(() => this.mergeSolved(id)),
+      // Only Straight to main lands again when the turn ends: any other task merges then (mergeWhenSolved), so plastic_land's conflict ends merged too.
+      solvePlastic: (id) => this.solvePlastic(id, Boolean(deps.manager.find(id)?.landOnBase)),
+      held: (id) => this.landHold(id),
+      keep: (id, message) => deps.manager.commitAll(id, message),
+      // The main folder's own changes in its files: its agent merges it in and keeps them, as merge_worktree with force does (B2-160).
+      solveDirty: (id, files) => this.askClaudeToMerge(id, [], files),
+      went: (id, land) => this.emit({ kind: 'land', id, land }),
     });
   }
 
@@ -445,7 +497,16 @@ export class WorkspaceController {
     return this.deps.manager;
   }
 
+  /** The Plastic task on screen: its folder is watched, so a hand edit there shows as a pending change in seconds, with no cm call while nothing changes (B2-107). */
+  private watching?: { readonly id: string; readonly stop: () => void };
+  private watchOpened(ws: Workspace): void {
+    if (this.watching?.id === ws.id) return;
+    this.watching?.stop();
+    this.watching = ws.plasticTask && !ws.archived ? { id: ws.id, stop: watchFolder(ws.path, () => void this.refreshWorkspace(ws.path).catch(() => undefined)) } : undefined;
+  }
+
   stop(): void {
+    this.watching?.stop();
     if (this.envTimer) clearTimeout(this.envTimer);
     this.unsubscribe();
     this.mainSync.stop();
@@ -465,6 +526,11 @@ export class WorkspaceController {
   async refresh(): Promise<void> {
     try {
       const projects = await this.deps.manager.refresh();
+      // Archives a quit cut short (B2-62) are finished once, at the first listing: each shows as archived from the start.
+      if (!this.archivesResumed) {
+        this.archivesResumed = true;
+        for (const id of this.deps.manager.archivesLeft) void this.archive(id, false, { quiet: true }).catch(() => undefined);
+      }
       const members = this.deps.store.getState().members;
       for (const p of projects) {
         for (const w of p.workspaces) {
@@ -617,7 +683,8 @@ export class WorkspaceController {
           }
         }
       }
-      const mainFiles = await scanEnvFiles(p.root);
+      // A Plastic project's tasks follow only the files Plastic ignores: any other would be checked in with a task's work.
+      const mainFiles = p.plastic?.native ? await this.deps.manager.plasticEnvFiles(p.id).then((env) => env.files, () => []) : await scanEnvFiles(p.root);
       for (const w of worktrees) {
         try {
           // A file copied in may be one it didn't list before: listed again.
@@ -727,6 +794,7 @@ export class WorkspaceController {
       if (chat && !chat.archived) return this.open(chat.id, tab, req);
       return this.deps.intend({ type: 'navigate', view: { kind: 'project', id: ws.projectId } });
     }
+    this.watchOpened(ws);
     const fresh = this.ensureLoaded(id);
     // A worktree from another tool re-reads its conversation each time (it may have gone on there) until you talk in it here.
     if (fresh && !ws.sessionId && (!fresh.saved || (ws.external && this.onlyImported(`${WS_PREFIX}${id}`)))) void this.importConversation(ws.id, ws.path, `${WS_PREFIX}${id}`);
@@ -885,6 +953,12 @@ export class WorkspaceController {
     if (found.wsId) return found.wsId;
     const named = name?.trim() || slugify(found.title) || 'conversation';
     const made = await this.act("Couldn't bring the conversation in", async () => {
+      // A Plastic project: a normal new task on the worked-on branch (no commit to start from, and no git).
+      if (project.plastic?.native) {
+        const ws = await this.deps.manager.plasticTaskForConversation(project.id, named, id, sessionId);
+        if (!carrySession(sessionId, found.cwd, ws.path)) throw new Error('its transcript couldn’t be copied');
+        return { ws, from: ws.base ?? project.base, plastic: true };
+      }
       const head = (await git(found.cwd, ['rev-parse', 'HEAD']).catch(() => '')).trim();
       const same = /^[0-9a-f]{40}$/.test(head) && (await git(project.root, ['cat-file', '-e', `${head}^{commit}`]).then(() => true, () => false));
       const branch = await this.deps.manager.freeBranchName(project.root, named);
@@ -892,7 +966,7 @@ export class WorkspaceController {
       const ws = await this.deps.manager.createWorktreeOn(project.id, named, branch, { id, importedSession: sessionId });
       // Claude Code looks for a conversation under the folder it runs in: a copy goes there.
       if (!carrySession(sessionId, found.cwd, ws.path)) throw new Error('its transcript couldn’t be copied');
-      return { ws, from: same ? `where ${path.basename(found.cwd)} is (${head.slice(0, 7)})` : project.base };
+      return { ws, from: same ? `where ${path.basename(found.cwd)} is (${head.slice(0, 7)})` : project.base, plastic: false };
     });
     if (!made) return undefined;
     const { ws } = made;
@@ -901,7 +975,8 @@ export class WorkspaceController {
     // Read where it ran: the copy is filed under the worktree, but says it ran there.
     // Nothing in it to show (only tool calls, say): Claude still resumes it.
     if (!(await this.importConversation(ws.id, ws.path, channel, sessionId, found.cwd))) this.deps.manager.rememberSession(ws.id, sessionId);
-    this.deps.store.dispatch({ type: 'system', channel, text: `On a new branch from ${made.from}. The conversation in ${tilde(found.cwd)} stays as it was, and so do that folder’s uncommitted changes.` });
+    const stays = made.plastic ? 'and what it changed there and didn’t check in stays in that folder' : 'and so do that folder’s uncommitted changes';
+    this.deps.store.dispatch({ type: 'system', channel, text: `On a new branch from ${made.from}. The conversation in ${tilde(found.cwd)} stays as it was, ${stays}.` });
     this.deps.toast(`Continuing “${found.title}” in ${ws.name}`, 'success');
     this.created(ws, { about: found.title });
     return ws.id;
@@ -926,6 +1001,17 @@ export class WorkspaceController {
     this.readAlso = fn;
     return () => {
       if (this.readAlso === fn) this.readAlso = () => [];
+    };
+  }
+
+  /** Why a worktree's turn-end land waits (set by the board: its task's open blockers or criteria, B2-156); undefined lands. */
+  private landHold: (workspaceId: string) => string | undefined = () => undefined;
+
+  /** Say why a worktree's own land waits. → stop. */
+  setLandHold(fn: (workspaceId: string) => string | undefined): () => void {
+    this.landHold = fn;
+    return () => {
+      if (this.landHold === fn) this.landHold = () => undefined;
     };
   }
 
@@ -965,7 +1051,11 @@ export class WorkspaceController {
       // Code only (BLG-1063): what it leaves out, and where that is.
       ...(ws.kind === 'worktree' && ws.copy === 'lean' && ws.leftOut?.length ? { lean: { folders: ws.leftOut, main: ws.projectRoot } } : {}),
       ...this.openPrOf(ws),
+      ...this.mergedPrOf(ws),
       ...this.landsOnOf(ws),
+      ...(ws.kind === 'worktree' && this.plasticOf(ws.projectId) ? { plastic: true as const } : {}),
+      ...(ws.kind === 'worktree' && ws.carried?.files.length ? { carried: { from: ws.carried.from, paths: ws.carried.files.map((f) => f.path) } } : {}),
+      ...(ws.kind === 'worktree' && ws.plasticTask && (ws.branch || ws.plasticTask.pendingMode) ? { plasticTask: { branch: ws.branch ?? ws.base ?? '', into: ws.base ?? 'main', ...(ws.plasticTask.pendingMode ? { pending: true as const } : {}), ...(ws.copy === 'lean' && ws.leftOut ? { leftOut: ws.leftOut } : {}) } } : {}),
       ...this.prTitleRuleOf(ws),
       ...(syncMain ? { syncMain } : {}),
       // A plan's conversation, wherever it is (a main folder, a worktree, a chat in no project).
@@ -989,6 +1079,20 @@ export class WorkspaceController {
     if (ws.kind !== 'worktree' || ws.askOnly || !ws.branch || pr?.state !== 'OPEN') return {};
     const fork = pullOfBranch(ws.path, ws.branch) !== undefined;
     return { openPr: { number: pr.number, url: pr.url, branch: ws.branch, push: state.prefs.pushToPr !== false, ...(fork ? { fork: true } : {}) } };
+  }
+
+  /**
+   * A worktree's merged pull request (BLG-1451): where and how it went in, from its merged line in the
+   * chat, so its agent says the facts (a rebase writes new hashes) instead of guessing from git.
+   */
+  private mergedPrOf(ws: Workspace): { mergedPr?: MergedPr } {
+    const state = this.deps.store.getState();
+    const pr = state.prs[ws.id];
+    if (ws.kind !== 'worktree' || ws.askOnly || pr?.state !== 'MERGED') return {};
+    const channel = `${WS_PREFIX}${ws.id}`;
+    const line = [...state.log].reverse().find((l) => l.channel === channel && l.type === 'system' && l.merged?.number === pr.number);
+    const mark = line?.type === 'system' ? line.merged : undefined;
+    return { mergedPr: { number: pr.number, into: mark?.into ?? 'its base', ...(mark?.method ? { method: mark.method } : {}), ...(mark?.commits !== undefined ? { commits: mark.commits } : {}) } };
   }
 
   /** Straight to main, with no open pull request: the branch its work lands on (see core/land-on-base.ts). */
@@ -1166,7 +1270,7 @@ export class WorkspaceController {
   /** `id`: the id it gets (from newWorktreeId), else a fresh one. */
   /** `copy`: make it a full or an instant copy (unset: the project's choice, BLG-1051). */
   /** `failed`: told why it couldn't be made (the toast says it too). */
-  async newWorktree(projectId: string, name: string, opts: { base?: string; quiet?: boolean; agent?: AgentPick; id?: string; thread?: ThreadRecord; ticket?: string; land?: boolean; copy?: CopyKind; failed?: (why: string) => void } = {}): Promise<Workspace | undefined> {
+  async newWorktree(projectId: string, name: string, opts: { base?: string; quiet?: boolean; agent?: AgentPick; id?: string; thread?: ThreadRecord; ticket?: string; land?: boolean; pending?: boolean; copy?: CopyKind; failed?: (why: string) => void } = {}): Promise<Workspace | undefined> {
     const project = this.deps.manager.list.find((p) => p.root !== '' && (p.id === projectId || p.root === projectId));
     const id = opts.id ?? this.deps.manager.newWorktreeId();
     if (project) {
@@ -1174,12 +1278,12 @@ export class WorkspaceController {
       this.publish();
       if (!opts.quiet) this.deps.intend({ type: 'navigate', view: { kind: 'workspace', id, tab: 'chat' } });
     }
-    const ws = await this.act("Couldn't create the worktree", () => this.deps.manager.createWorktree(projectId, name, opts.base, { id, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.ticket ? { ticket: opts.ticket } : {}), ...(opts.land ? { landOnBase: true } : {}), ...(opts.copy ? { copy: opts.copy } : {}), ...withAsker(this.askedFor(opts.thread)) }), undefined, { later: true, ...(opts.failed ? { failed: opts.failed } : {}) });
+    const ws = await this.act("Couldn't create the worktree", () => this.deps.manager.createWorktree(projectId, name, opts.base, { id, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.ticket ? { ticket: opts.ticket } : {}), ...(opts.land ? { landOnBase: true } : {}), ...(opts.pending !== undefined ? { pendingMode: opts.pending } : {}), ...(opts.copy ? { copy: opts.copy } : {}), ...withAsker(this.askedFor(opts.thread)) }), undefined, { later: true, ...(opts.failed ? { failed: opts.failed } : {}) });
     const shown = this.ahead.making.delete(id);
     this.publish();
     if (ws) {
       if (!opts.quiet) {
-        this.deps.toast(`Worktree ${ws.name} is ready on ${ws.branch}`, 'success');
+        this.deps.toast(ws.plasticTask?.pendingMode ? `Task ${ws.name} is ready on ${ws.base}: its work goes in your main folder as pending changes` : `Worktree ${ws.name} is ready on ${ws.branch}`, 'success');
         // Its page is open already (you may have gone elsewhere since: you stay there).
         if (shown) this.ensureLoaded(ws.id);
         else this.open(ws.id);
@@ -1373,7 +1477,7 @@ export class WorkspaceController {
    * main, its work lands on its base in the main folder each time its agent's turn ends.
    * `builder`: who builds what it plans (Build With ▸ in the draft; 'here': the agent that plans it).
    */
-  async startWorktree(projectId: string, firstMessage: string, nameTask: NameTask, opts: { base?: string; name?: string; plan?: boolean; tasks?: boolean; quiet?: boolean; nameLater?: boolean; agent?: AgentRef; builder?: BuildWithPick; terminal?: boolean; id?: string; land?: boolean; copy?: CopyKind } & OwnPick = {}): Promise<Workspace | undefined> {
+  async startWorktree(projectId: string, firstMessage: string, nameTask: NameTask, opts: { base?: string; name?: string; plan?: boolean; tasks?: boolean; quiet?: boolean; nameLater?: boolean; agent?: AgentRef; builder?: BuildWithPick; terminal?: boolean; id?: string; land?: boolean; pending?: boolean; copy?: CopyKind } & OwnPick = {}): Promise<Workspace | undefined> {
     // Turns in the main folder (BLG-1068): no worktree; the task takes its turn there.
     if (this.deps.manager.takesTurns(projectId)) return this.startTurnTask(projectId, firstMessage, nameTask, opts);
     const text = firstMessage.trim();
@@ -1389,7 +1493,7 @@ export class WorkspaceController {
     const quick = named || (text ? slugify(text) : 'worktree');
     // Its agent's card shows under it too, making the worktree as its first step (BLG-1013); a terminal's first message has no card.
     const step = shown && !opts.terminal ? this.deps.beforeRun?.(channel, shown, firstMessage, { tool: 'make_worktree', input: { name: slugify(quick) || quick } }) : undefined;
-    const ws = await this.newWorktree(projectId, quick, { id, ...(opts.base ? { base: opts.base } : {}), ...(opts.quiet ? { quiet: true } : {}), ...(opts.agent ? { agent: opts.agent } : {}), ...(ticket ? { ticket } : {}), ...(opts.land ? { land: true } : {}), ...(opts.copy ? { copy: opts.copy } : {}) });
+    const ws = await this.newWorktree(projectId, quick, { id, ...(opts.base ? { base: opts.base } : {}), ...(opts.quiet ? { quiet: true } : {}), ...(opts.agent ? { agent: opts.agent } : {}), ...(ticket ? { ticket } : {}), ...(opts.land ? { land: true } : {}), ...(opts.pending !== undefined ? { pending: opts.pending } : {}), ...(opts.copy ? { copy: opts.copy } : {}) });
     if (!ws) step?.fail('The worktree couldn’t be made, so this wasn’t sent to your agent.');
     if (!ws && shown) this.deps.store.dispatch({ type: 'clear', channel });
     // Build With ▸ picked in the draft (BLG-982): set before the plan is made, so Plan with Tasks gets it too.
@@ -1544,7 +1648,12 @@ export class WorkspaceController {
       const sessionId = this.deps.manager.find(source.id)?.sessionId;
       if (sessionId) carrySession(sessionId, made.was, ws.path);
       const prompt = opts.task || CONTINUE_PROMPT;
-      await this.startWhen(undefined, goesOn ? prompt : () => this.handedOff(fromName, channel, prompt), channel, !opts.repeat && (goesOn || prompt));
+      // A conversation that goes on keeps the instructions it began with (the main folder's: questions only, never
+      // commit), so the worktree's own rules go with this message, unseen: a Plastic task's check-in above all (B2-102).
+      const place = goesOn ? this.place(channel) : undefined;
+      const rules = place && !place.askOnly ? buildCommitAppend(place.openPr, place.landsOn, place.shipped ? undefined : place.mergedPr, place.plastic, place.plasticTask, place.carried).trim() : '';
+      const first = rules ? `${prompt}\n\n<note>\nThis conversation is in a worktree of its own now, not in the main folder: you can change files here. These rules replace the main folder’s.\n${rules}\n</note>` : prompt;
+      await this.startWhen(undefined, goesOn ? first : () => this.handedOff(fromName, channel, prompt), channel, !opts.repeat && (rules ? prompt : goesOn || prompt));
     })();
     return ws;
   }
@@ -1594,7 +1703,7 @@ export class WorkspaceController {
     // Its page is open already (you may have gone elsewhere since: you stay there).
     if (shown && ws.id === newId) this.ensureLoaded(ws.id);
     else this.open(ws.id);
-    const carried = source?.kind !== 'worktree' ? 'its conversation' : ws.copy === 'cached' ? 'its commits, uncommitted changes, caches, Scratch and conversation (an instant copy, sharing its space)' : 'its commits, uncommitted changes, Scratch and conversation';
+    const carried = source?.kind !== 'worktree' ? 'its conversation' : ws.plasticTask ? 'its changesets, pending changes, Scratch and conversation' : ws.copy === 'cached' ? 'its commits, uncommitted changes, caches, Scratch and conversation (an instant copy, sharing its space)' : 'its commits, uncommitted changes, Scratch and conversation';
     this.sayMade(`${WS_PREFIX}${ws.id}`, `Forked from “${source?.name ?? 'its parent'}” with ${carried}. “${source?.name ?? 'Its parent'}” stays as it was.`, began);
     this.deps.toast(`Forked into ${ws.name}, with the conversation so far`, 'success');
     this.created(ws, { from: id });
@@ -1606,10 +1715,14 @@ export class WorkspaceController {
    * Keep how a worktree is as you send a message there (BLG-385), so editing that message later can
    * put its files back, or fork from there. Quiet: a worktree that can't be read just has none.
    */
-  snapshotPrompt(channel: string, requestId: string): Promise<void> {
+  snapshotPrompt(channel: string, requestId: string, opts: { readonly running?: boolean } = {}): Promise<void> {
     const id = workspaceIdOf(channel);
     const ws = id ? this.deps.manager.find(id) : undefined;
     if (!ws || ws.kind !== 'worktree' || ws.archived || !existsSync(ws.path)) return Promise.resolve();
+    // A Plastic task: the changeset it's on (its agent checks in every turn). While a turn runs, that
+    // turn isn't checked in yet, so a queued or steering message gets none.
+    // shortcut: a queued message has no restore point; take it as the message starts if Rewind Here is wanted there.
+    if (ws.plasticTask) return opts.running ? Promise.resolve() : this.deps.manager.markPoint(ws.id, requestId).catch(() => undefined);
     return snapshot(ws.path, promptRef(ws.id, requestId)).then(
       () => undefined,
       () => undefined,
@@ -1642,14 +1755,30 @@ export class WorkspaceController {
     // Only Claude Code's conversations can be cut at a message; another runtime's starts afresh, saying why (BLG-461).
     const noRewind = fallbackFor(ws.sessionRuntime, 'rewind');
     const cut = noRewind ? undefined : session ? await sessionBefore(session, ws.path, { id: line.request, text: line.text }) : { sessionId: undefined };
-    const snap = ws.kind === 'worktree' && line.request ? await snapshotAt(ws.path, promptRef(id, line.request)) : undefined;
+    // A Plastic task goes back to a changeset, one in pending changes mode to Beluga's copy of its files; any other worktree to its git snapshot.
+    const pending = ws.plasticTask?.pendingMode && line.request ? line.request : undefined;
+    const point = ws.plasticTask && !pending && line.request ? this.deps.manager.plasticPoint(id, line.request) : undefined;
+    const snap = ws.kind === 'worktree' && !ws.plasticTask && line.request ? await snapshotAt(ws.path, promptRef(id, line.request)) : undefined;
     const fresh = noRewind ? ` ${noRewind}` : cut ? '' : ' Your agent couldn’t go back to exactly that point, so it starts afresh from here.';
     if (mode === 'here') {
       if (snap && !(await this.act("Couldn't put the files back", () => restoreSnapshot(ws.path, id, snap)))) return undefined;
+      const rewound = point !== undefined ? await this.act("Couldn't put the files back", async () => ({ undone: await this.deps.manager.rewindPlasticTask(id, point) })) : undefined;
+      if (point !== undefined && !rewound) return undefined;
+      const back = pending ? await this.act("Couldn't put the files back", () => this.deps.manager.rewindPendingTask(id, pending)) : undefined;
+      if (pending && !back) return undefined;
       this.deps.manager.rewindSession(id, cut?.sessionId ?? null);
       this.deps.forgetContext?.(channel);
       this.deps.store.dispatch({ type: 'history', channel, items: kept });
-      const files = ws.kind !== 'worktree' ? '' : snap ? ' The files are as they were then (how they were just now is kept in git).' : ' The files stay as they are: Beluga has no copy of them from then.';
+      const files =
+        ws.kind !== 'worktree'
+          ? ''
+          : snap
+            ? ' The files are as they were then (how they were just now is kept in git).'
+            : rewound
+              ? ` The files are as they were then${rewound.undone ? ` (what came after is kept in Plastic, on ${rewound.undone})` : ''}.`
+              : back
+                ? pendingBackWords(back)
+                : ' The files stay as they are: Beluga has no copy of them from then.';
       this.deps.store.dispatch({ type: 'system', channel, text: `Went back to before your edited message.${files}${fresh}` });
       this.saver.changed();
       this.deps.askClaude(prompt, channel);
@@ -1660,7 +1789,7 @@ export class WorkspaceController {
     const made = await this.act("Couldn't fork", () =>
       ws.kind === 'chat'
         ? this.deps.manager.forkChat(id, name, { session: cut?.sessionId ?? null, history })
-        : this.deps.manager.fork(id, name, { ...(snap ? { at: snap } : {}), session: cut?.sessionId ?? null, history }),
+        : this.deps.manager.fork(id, name, { ...(snap ? { at: snap } : {}), ...(point !== undefined ? { atCs: point } : {}), ...(pending ? { atPoint: pending } : {}), session: cut?.sessionId ?? null, history }),
     );
     if (!made) return undefined;
     // Claude Code looks for a conversation under the folder it runs in: bring the cut one along.
@@ -1668,7 +1797,17 @@ export class WorkspaceController {
     const to = `${WS_PREFIX}${made.id}`;
     this.loaded.delete(to);
     this.open(made.id);
-    const files = made.kind !== 'worktree' ? '' : snap ? ', with the files as they were then' : ', with its committed files as they are now (Beluga has no copy of them from then)';
+    const laid = pending ? this.deps.manager.takeForkPoint(made.id) : undefined;
+    const files =
+      made.kind !== 'worktree'
+        ? ''
+        : snap || point !== undefined
+          ? ', with the files as they were then'
+          : laid?.kind === 'done'
+            ? `, with the files as they were then${laid.left.length ? `, except ${namesOf(laid.left)}: the branch changed ${laid.left.length === 1 ? 'it' : 'them'} since` : ''}`
+            : pending
+              ? ', with its pending files as they are now (Beluga has no copy of them from then)'
+              : ', with its committed files as they are now (Beluga has no copy of them from then)';
     this.deps.store.dispatch({ type: 'system', channel: to, text: `Forked from “${ws.name}” at your edited message${files}. “${ws.name}” stays as it was.${fresh}` });
     this.deps.toast(`Forked into ${made.name}`, 'success');
     if (made.kind === 'worktree') this.created(made, { from: id, about: prompt });
@@ -1682,6 +1821,9 @@ export class WorkspaceController {
    * Its threads go too, whoever asks (see takeFamily), and the worktrees made by hand in its folder.
    */
   async archive(id: string, _force = false, opts: ArchiveOptions = {}): Promise<boolean> {
+    // A merge of it is going: the archive follows it, so the merge's git never meets a folder going away.
+    const merge = this.merging.get(id);
+    if (merge) return merge.catch(() => undefined).then(() => this.archive(id, _force, opts));
     const running = this.archiving.get(id);
     // Going already, on its own or with the chat above it.
     if (running) return running.then(() => Boolean(this.deps.manager.find(id)?.archived));
@@ -1768,6 +1910,8 @@ export class WorkspaceController {
     this.going(id);
     const phase = (p?: ArchivePhase): void => void this.deps.store.dispatch({ type: 'archiving', id, ...(p ? { phase: p } : {}) });
     let manifest: ArchiveManifest | undefined;
+    /** What became of its branch, when that's worth a line (removed, or couldn't be). */
+    const said: string[] = [];
     const answers = this.answersIn(id);
     await this.endRunsIn(id, 'Stopped: its worktree was archived');
     const done = await this.inLane(ws?.projectRoot || ws?.path || id, () =>
@@ -1777,7 +1921,7 @@ export class WorkspaceController {
           try {
             // Holding the main folder (turns): it goes to the next in line, or back to you, first.
             await this.deps.manager.leaveTurn(id);
-            manifest = await this.deps.manager.archive(id, phase);
+            manifest = await this.deps.manager.archive(id, phase, { pr: Boolean(this.deps.store.getState().prs[id]), say: (line) => void said.push(line) });
           } finally {
             phase();
           }
@@ -1792,7 +1936,7 @@ export class WorkspaceController {
     this.deps.intend({ type: 'close_tab', id });
     // The rows its views fetched go (they're fetched again if it comes back); their scripts stay.
     forgetViews(answers, 'archived');
-    const also = [await this.removeAgentWorktrees(agents), await this.removeHandmade(id, quiet)];
+    const also = [...said, await this.removeAgentWorktrees(agents), await this.removeHandmade(id, quiet)];
     this.emit({ kind: 'archived', id });
     return { manifest, also };
   }
@@ -1987,9 +2131,10 @@ export class WorkspaceController {
 
   /**
    * Bring it back as it was; what was thrown away is made again by the project's setup. The threads
-   * that were archived with it come back too, not those archived before.
+   * that were archived with it come back too, not those archived before. `failed`: told why it
+   * couldn't (the toast says it too).
    */
-  async restore(id: string): Promise<void> {
+  async restore(id: string, failed?: (why: string) => void): Promise<void> {
     // Still being archived (it shows as archived already): restoring now would find nothing to bring back.
     const archiving = this.archiving.get(id);
     if (archiving) {
@@ -1997,34 +2142,41 @@ export class WorkspaceController {
       await archiving.catch(() => false);
       if (!this.deps.manager.find(id)?.archived) return; // it never went: nothing to restore
     }
-    const restored = await this.bringBackFamily(id);
+    const restored = await this.bringBackFamily(id, failed);
     if (restored === undefined) return;
     this.open(id);
     if (restored) this.deps.toast(`${restored === 1 ? 'Its thread is' : `Its ${restored} threads are`} back too.`, 'success');
   }
 
   /** One workspace out of the archive, and the threads that went with it. → how many of those are back; undefined: it stays archived. */
-  private async bringBackFamily(id: string): Promise<number | undefined> {
+  private async bringBackFamily(id: string, failed?: (why: string) => void): Promise<number | undefined> {
     const back = restoreIds(this.deps.manager.list.flatMap((p) => p.workspaces), id);
-    if (!(await this.bringBack(id))) return undefined;
+    if (!(await this.bringBack(id, failed))) return undefined;
     let restored = 0;
     for (const child of back) if (await this.bringBack(child)) restored++;
     return restored;
   }
 
   /** One workspace out of the archive. → whether it is back. */
-  private async bringBack(id: string): Promise<boolean> {
+  private async bringBack(id: string, failed?: (why: string) => void): Promise<boolean> {
     const ws = this.deps.manager.find(id);
     let manifest: ArchiveManifest | undefined;
     // In the repo's lane, like archiving and deleting (git locks its worktrees).
     const done = await this.inLane(ws?.projectRoot || ws?.path || id, () =>
-      this.act("Couldn't restore", async () => {
-        manifest = await this.deps.manager.restore(id);
-        this.deps.manager.setArchivedWith(id, undefined);
-        return true;
-      }),
+      this.act(
+        "Couldn't restore",
+        async () => {
+          manifest = await this.deps.manager.restore(id);
+          this.deps.manager.setArchivedWith(id, undefined);
+          return true;
+        },
+        undefined,
+        failed ? { failed } : {},
+      ),
     );
     if (!done) return false;
+    const now = this.deps.manager.find(id)?.branch;
+    if (ws?.branchRemoved && now && now !== ws.branch) this.deps.toast(`Its branch is ${now} now: ${ws.branch} was taken meanwhile.`, 'info');
     // Back: its threads link to it again, and what they saved for it follows (thread delivery).
     for (const child of this.threadsOf(id)) {
       if (!child.thread?.parentGone) continue;
@@ -2188,10 +2340,13 @@ export class WorkspaceController {
   private async unpushedMark(id: string): Promise<UnpushedMerge | undefined> {
     const ws = this.deps.manager.find(id);
     const upstream = ws && this.deps.manager.list.find((p) => p.id === ws.projectId)?.sync?.upstream;
-    if (!ws || !upstream) return undefined;
+    // A Plastic task's work is checked in on the server: nothing waits for a push.
+    if (!ws || !upstream || ws.plasticTask) return undefined;
     const tip = (await git(ws.path, ['rev-parse', 'HEAD']).catch(() => '')).trim();
     return tip ? { tip, upstream } : undefined;
   }
+  /** Plastic tasks whose agent is solving a merge conflict: merged when that turn ends (mergeSolved). */
+  private readonly mergeWhenSolved = new Set<string>();
 
   /**
    * Push main, from a project (its id) or a worktree's branch button (its id). From a worktree, how
@@ -2216,13 +2371,42 @@ export class WorkspaceController {
     }
   }
 
-  /** Merge into the main folder; on conflicts, hand the job to Claude. */
-  /** Merge a worktree into its main folder. → how it went (undefined: it couldn't be tried; a toast says why). */
-  /** `push`: once merged, main goes to its remote too (Push main: never forced; its own toast says how it went). */
-  async merge(id: string, opts: { readonly push?: boolean } = {}): Promise<MergeResult | undefined> {
+  /** The board task a worktree ships, for its merge message: "MP2-8 Its title". */
+  private taskLabel(id: string): string | undefined {
+    const issue = issueForWorkspace(this.deps.store.getState().board, id);
+    return issue && `${issue.key} ${issue.title}`;
+  }
+
+  /**
+   * Merge a worktree into its main folder. → how it went (undefined: it couldn't be tried; a toast says why, and `failed` is told).
+   * `push`: once merged, main goes to its remote too (Push main: never forced; its own toast says how it went).
+   * `force`: see WorkspaceManager.merge.
+   */
+  async merge(id: string, opts: { readonly push?: boolean; readonly force?: boolean; readonly failed?: (why: string) => void } = {}): Promise<KeptMergeResult | undefined> {
+    // A merge of it going from somewhere else (the UI and an agent at once): one that merges is this one's answer too; one that didn't leaves this one to try.
+    for (let going; (going = this.merging.get(id) as Promise<KeptMergeResult | undefined> | undefined); ) {
+      const done = await going.catch(() => undefined);
+      if (done?.ok) return done;
+      if (this.merging.get(id) === going) this.merging.delete(id);
+    }
     const ws = this.deps.manager.find(id);
     if (!ws) return undefined;
-    const result = await this.act("Couldn't merge", () => this.deps.manager.merge(id));
+    if (this.archiving.has(id)) {
+      const why = `${ws.name} is being archived, so it was not merged`;
+      opts.failed ? opts.failed(`${why}.`) : this.deps.toast(why, 'warn');
+      return undefined;
+    }
+    const job = this.mergeNow(id, ws, opts);
+    this.merging.set(id, job);
+    try {
+      return await job;
+    } finally {
+      if (this.merging.get(id) === job) this.merging.delete(id);
+    }
+  }
+
+  private async mergeNow(id: string, ws: Workspace, opts: { readonly push?: boolean; readonly force?: boolean; readonly failed?: (why: string) => void }): Promise<KeptMergeResult | undefined> {
+    const result = await this.act("Couldn't merge", () => this.deps.manager.merge(id, this.taskLabel(id), opts.force), undefined, opts.failed ? { failed: opts.failed } : {});
     if (!result) return undefined;
     this.deps.store.dispatch({ type: 'conflicts', id, files: !result.ok && result.reason === 'conflict' ? result.files : [] });
     if (result.ok) {
@@ -2231,7 +2415,12 @@ export class WorkspaceController {
       const upstream = this.deps.manager.list.find((p) => p.id === ws.projectId)?.sync?.upstream;
       const push = Boolean(opts.push && upstream);
       const remote = push ? ` Pushing it to ${upstream}…` : upstream ? ` Nothing is pushed: Push ${into} is on the branch button when you’re ready.` : '';
-      this.deps.toast(`Merged ${ws.branch} into ${into} in the main folder.${remote}`, 'success');
+      // A Plastic task merges on the server: its branch's changes are on the branch it began from.
+      const stayed = result.mainFolder && (result.mainFolder.kind === 'skipped' || result.mainFolder.kind === 'failed') ? `. ${result.mainFolder.message}` : '';
+      const project = this.deps.manager.list.find((p) => p.id === ws.projectId);
+      if (result.mainFolder && project) this.mainSync.settle(project, ws.name, result.mainFolder);
+      this.deps.toast(ws.plasticTask ? `Merged ${ws.branch} into ${ws.base} on Plastic${stayed}` : `Merged ${ws.branch} into ${into} in the main folder.${remote}`, 'success');
+      if ('stash' in result && result.stash) this.deps.toast(`Your own changes in the main folder didn’t go back cleanly. They’re safe in the stash “${result.stash}”.`, 'warn');
       // What its remote must have for its task to be Done (BLG-1391).
       const waiting = await this.unpushedMark(id);
       const pushed = push ? await this.mainSync.push(ws.projectId) : undefined;
@@ -2241,7 +2430,8 @@ export class WorkspaceController {
       // Heard after the push, so Merge and Push makes its task Done at once, and a merge kept here holds it In Review.
       this.emit({ kind: 'merged', id, ...(waiting && !went ? { unpushed: waiting } : {}) });
       this.ensureLoaded(id);
-      const mark = { into: went ?? 'the main folder' };
+      // A Plastic task's merge is on the server, into its branch: the line names that branch.
+      const mark = { into: ws.plasticTask ? into : (went ?? 'the main folder') };
       this.deps.store.dispatch({ type: 'system', channel: `${WS_PREFIX}${id}`, text: mergedText(mark), merged: mark });
       return result;
     }
@@ -2249,11 +2439,16 @@ export class WorkspaceController {
       this.deps.toast(`The main folder is on ${result.current}, not ${result.expected}. Switch it to ${result.expected} first.`, 'warn');
       return result;
     }
+    if (result.reason === 'dirty' && result.untracked) {
+      const message = `The main folder has files git doesn’t track that this merge adds (${result.files.slice(0, 3).join(', ')}), and git won’t overwrite them. Delete or move them there, then merge again.`;
+      this.deps.toast(message, 'warn');
+      return { ...result, message };
+    }
     if (result.reason === 'dirty') {
-      this.deps.toast(`The main folder has uncommitted changes (${result.files.slice(0, 3).join(', ')}). Commit or stash them first.`, 'warn');
+      this.deps.toast(`Not merged: your uncommitted changes in the main folder clash with this work (${result.files.slice(0, 3).join(', ')}). Your changes are as they were. Move them to a worktree, or commit them, then merge again.`, 'warn');
       return result;
     }
-    this.deps.toast(`Merge conflict in ${result.files.length} file(s). Click "Solve merge conflict" to let your agent handle it.`, 'warn');
+    this.deps.toast(mergeConflictWords(result.files), 'warn');
     return result;
   }
 
@@ -2262,16 +2457,39 @@ export class WorkspaceController {
     return this.lander.land(id);
   }
 
+  /** Its work is going to the main folder right now (Lander.busy). */
+  landing(id: string): boolean {
+    return this.lander.busy(id);
+  }
+
+  /** Pending changes mode: check in, from the main folder, what this task put there (WorkspaceManager.checkInPending). → whether it was. */
+  async checkInPending(id: string, comment: string): Promise<boolean> {
+    // What can't be put in the main folder says why in the landing's own words (the check-in would only say "put it there first").
+    const ws = this.deps.manager.find(id);
+    const put = ws?.plasticTask?.pendingMode && comment.trim() ? await this.act("Couldn't check in", () => this.deps.manager.land(id, comment, undefined, true)) : undefined;
+    if (put && !put.ok) {
+      const words = landingWords(put, ws?.base ?? 'main', true, true);
+      if (words) return (this.deps.toast(words.text, words.level), false);
+    }
+    const out = await this.act("Couldn't check in", () => this.deps.manager.checkInPending(id, comment, put?.ok === true));
+    if (!out) return false;
+    await this.refresh();
+    if (!out.checkedIn.length) return (this.deps.toast('Nothing of this task is pending in the main folder', 'info'), false);
+    this.deps.toast(`Checked in ${out.checkedIn.length} file${out.checkedIn.length === 1 ? '' : 's'}${out.changeset !== undefined ? ` as cs:${out.changeset}` : ''}`, 'success');
+    this.emit({ kind: 'merged', id });
+    return true;
+  }
+
   /** Straight to main on or off for a worktree: on, what's done so far lands too, unless its agent is working. */
   async setLandOnBase(id: string, on: boolean): Promise<void> {
     const done = await this.act("Couldn't change it", async () => {
-      this.deps.manager.setLandOnBase(id, on);
+      await this.deps.manager.setLandOnBase(id, on);
       return true;
     });
     if (!done) return;
     const ws = this.deps.manager.find(id);
     const into = (ws && this.deps.manager.mergeTarget(ws)) ?? 'main';
-    this.deps.toast(on ? `Straight to ${into}: its work lands on ${into} in the main folder when its agent finishes` : 'Its work stays on its branch', 'success');
+    this.deps.toast(on ? (ws?.plasticTask ? `Straight to ${shortBranch(into)}: its work is checked in and merged into ${into} on Plastic when its agent finishes` : `Straight to ${into}: its work lands on ${into} in the main folder when its agent finishes`) : 'Its work stays on its branch', 'success');
     const working = this.deps.store.getState().log.some((l) => l.type === 'agent' && l.channel === `${WS_PREFIX}${id}` && isRunning(l.status));
     if (on && !working) void this.lander.land(id);
   }
@@ -2420,6 +2638,7 @@ export class WorkspaceController {
     );
     if (!res) return comeBack();
     settle();
+    if (project?.plastic) await this.mainSync.dropReviewWorkspace(project).catch(() => undefined);
     const away = family.away.filter((id) => this.deps.manager.find(id)?.archived).length;
     const kept =
       (worktrees ? ` ${worktrees} worktree${worktrees === 1 ? '' : 's'} archived (nothing lost).` : '') +
@@ -2453,17 +2672,35 @@ export class WorkspaceController {
     return true;
   }
 
-  askClaudeToMerge(id: string, conflicts: readonly string[] = this.deps.store.getState().conflicts[id] ?? []): void {
+  /** Solve merge conflict: its agent resolves them and the merge follows. → undefined when it was asked, else why not (a toast said it). */
+  async askClaudeToMerge(id: string, conflicts: readonly string[] = this.deps.store.getState().conflicts[id] ?? [], dirty?: readonly string[], keep?: KeepSides): Promise<string | undefined> {
     const ws = this.deps.manager.find(id);
-    if (!ws?.branch) return;
+    // A pending changes task has no branch: its folder comes up to the worked-on branch (solvePlastic).
+    if (ws?.plasticTask?.pendingMode) return this.solvePlastic(id, false, keep);
+    // Straight to main with no branch (B2-164): its agent merges the commit its folder is on.
+    const branch = ws?.branch ?? (ws?.landOnBase && !ws.plasticTask ? (await tryGit(ws.path, ['rev-parse', 'HEAD']))?.trim() : undefined);
+    if (!ws || !branch) {
+      const why = 'It has no branch to merge.';
+      this.deps.toast(`Couldn’t ask your agent: ${why}`, 'warn');
+      return why;
+    }
+    if (ws.plasticTask) return this.solvePlastic(id, false, keep);
     const project = this.deps.manager.list.find((p) => p.id === ws.projectId);
-    const list = conflicts.length ? ` Conflicting files: ${conflicts.join(', ')}.` : '';
+    const mainFolder = project?.root ?? ws.projectRoot;
+    const side = gitEnv(mainFolder);
     this.open(id);
     this.deps.askClaude(
-      `Merge branch ${ws.branch} into the main checkout at ${project?.root ?? ws.projectRoot}. ` +
-        `Resolve any conflicts carefully, keeping both sides' intent, then run the tests and commit the merge.${list}`,
+      mergeIntoMainPrompt({
+        branch,
+        mainFolder,
+        conflicts,
+        ...(dirty?.length ? { dirty } : {}),
+        ...(this.plasticOf(ws.projectId) ? { plastic: true } : {}),
+        ...(side.GIT_DIR && side.GIT_WORK_TREE ? { sideGit: { gitDir: side.GIT_DIR, workTree: side.GIT_WORK_TREE } } : {}),
+      }),
       `${WS_PREFIX}${id}`,
     );
+    return undefined;
   }
 
   /**
@@ -2477,6 +2714,62 @@ export class WorkspaceController {
     this.deps.askClaude(failedStepPrompt(step, error, ws.branch), `${WS_PREFIX}${id}`);
   }
 
+  /** A Plastic task's files that aren't text and changed on both sides, for the conflict sheet to ask which side to keep (B2-108). */
+  async binarySides(id: string): Promise<readonly BinarySides[]> {
+    return (await this.act('Couldn’t read the conflict', () => this.deps.manager.binarySides(id))) ?? [];
+  }
+
+  /**
+   * Solve merge conflict for a Plastic task: Beluga brings the branch it merges into into its folder
+   * and writes the conflict markers (manager.bringParentIn); its agent resolves them and checks in,
+   * and Beluga merges when that turn ends (mergeSolved).
+   */
+  private async solvePlastic(id: string, landsItself = false, keep?: KeepSides): Promise<string | undefined> {
+    const ws = this.deps.manager.find(id);
+    const pending = Boolean(ws?.plasticTask?.pendingMode);
+    if (!ws || (!ws.branch && !pending)) return 'It has no branch to merge.';
+    // It checks in and rewrites files in the task's folder: never under a turn that's editing them.
+    if (this.working(id)) {
+      const wait = `Wait for ${ws.name}’s agent to finish its turn, then solve the conflicts`;
+      this.deps.toast(wait, 'warn');
+      return wait;
+    }
+    let why: string | undefined;
+    const conflicts = await this.act('Couldn’t bring the changes in', () => this.deps.manager.bringParentIn(id, keep), undefined, { failed: (w) => (why = w) });
+    if (!conflicts) {
+      // Files that aren't text stopped it: the task shows Resolve Conflicts…, where the owner picks a side of each (B2-108).
+      const sides = keep ? [] : await this.deps.manager.binarySides(id).catch(() => []);
+      if (sides.length) this.deps.store.dispatch({ type: 'conflicts', id, files: sides.map((f) => f.file) });
+      return why ?? 'Couldn’t bring the changes in';
+    }
+    this.deps.store.dispatch({ type: 'conflicts', id, files: [] });
+    if (pending) {
+      // Nothing met: its work goes to the main folder now. Else its agent solves the markers, and the work goes there when that turn ends.
+      if (conflicts.length) (this.open(id), this.deps.askClaude(plasticSolvePrompt({ branch: ws.name, into: ws.base ?? 'main', conflicts, pending: true, ...(keep ? { kept: keep } : {}) }), `${WS_PREFIX}${id}`));
+      else void this.lander.land(id);
+      return undefined;
+    }
+    this.open(id);
+    // Straight to main: its landing merges when the turn ends (land-on-base.ts), so no second merge is asked for.
+    if (!landsItself) this.mergeWhenSolved.add(id);
+    const aside = Boolean(this.deps.manager.find(id)?.carriedAside);
+    this.deps.askClaude(plasticSolvePrompt({ branch: ws.branch!, into: ws.base ?? 'main', conflicts, ...(keep ? { kept: keep } : {}), ...(aside ? { aside } : {}) }), `${WS_PREFIX}${id}`);
+    return undefined;
+  }
+
+  /** Its agent's turn ended after Solve merge conflict on a Plastic task: merge now. It stays asked for while the merge can't be tried (the agent left files pending, with a question). */
+  private async mergeSolved(id: string): Promise<void> {
+    if (!this.mergeWhenSolved.has(id)) return;
+    const ws = this.deps.manager.find(id);
+    if (!ws || ws.archived || (await this.merge(id))) this.mergeWhenSolved.delete(id);
+  }
+
+  /** Shared on Plastic, not on a git remote (branch-state.ts onPlastic). */
+  private plasticOf(projectId: string): boolean {
+    const project = this.deps.manager.list.find((p) => p.id === projectId);
+    return Boolean(project && onPlastic(project));
+  }
+
   /** Shrink the conversation's context: Claude summarizes what matters and continues from there. */
   compact(id: string, instructions = ''): void {
     this.open(id);
@@ -2488,6 +2781,13 @@ export class WorkspaceController {
   askClaudeToReview(id: string): void {
     this.open(id);
     this.deps.askClaude(REVIEW_PROMPT, `${WS_PREFIX}${id}`);
+  }
+
+  /** The project's own last steps (beluga.json planDone "agent"), done by this worktree's agent. */
+  askClaudeToFinish(id: string, steps: string): void {
+    const ws = this.deps.manager.find(id);
+    this.open(id);
+    this.deps.askClaude(`This worktree's work is ready on the branch ${ws?.branch ?? 'here'}. Do what this project does next, as its beluga.json says:\n\n${steps}`, `${WS_PREFIX}${id}`);
   }
 
   /** A workspace's scratch folder and what's in it, newest first (nothing when it's gone). */

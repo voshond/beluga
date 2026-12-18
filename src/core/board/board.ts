@@ -37,6 +37,7 @@ import {
   MAX_PROJECT_CONTEXT,
   PRIORITIES,
   PRIORITY_INFO,
+  type LandState,
   type Priority,
   type Proof,
   SECTION_INFO,
@@ -218,6 +219,7 @@ const SavedIssue = z
   })
   .passthrough();
 
+const STOPPED_STARTING = 'Beluga stopped before its worktree was ready. Start it again.';
 const short = (prefix: string): string => `${prefix}_${randomUUID().replace(/-/g, '').slice(0, 14)}`;
 const oneLine = (text: string, max: number): string => text.replace(/\s+/g, ' ').trim().slice(0, max);
 const cleanLabels = (labels: readonly string[]): string[] => [...new Set(labels.map((l) => oneLine(l, 32).toLowerCase()).filter(Boolean))].slice(0, MAX_LABELS);
@@ -602,6 +604,11 @@ export class Board {
     return this.change(issue, { plan: link }, text ? [this.entry(by, 'plan', text)] : [], Boolean(text));
   }
 
+  /** An agent working a plan's task opened this one (B2-127): it's that task's proposal for the plan. */
+  setProposedBy(ref: string, from: IssuePlan, by: Actor, text: string): Issue {
+    return this.change(this.need(ref), { proposedBy: from }, [this.entry(by, 'plan', text)], true);
+  }
+
   /**
    * The agent (and model) that works the task from its next start (BLG-498); undefined: your
    * default agent. A worktree already working it keeps the agent it opened with.
@@ -659,6 +666,17 @@ export class Board {
   holdForChecks(ref: string): Issue {
     const issue = this.need(ref);
     return issue.needsChecks ? issue : this.change(issue, { needsChecks: true }, [], false);
+  }
+
+  /**
+   * How its own land went (B2-160; undefined: forget it). A change moves updatedAt, so outside
+   * watchers hear of it. A new reason to hold it is a line in its activity (B2-156).
+   */
+  setLand(ref: string, land: LandState | undefined): Issue {
+    const issue = this.need(ref);
+    if (JSON.stringify(issue.land) === JSON.stringify(land)) return issue;
+    const held = land?.state === 'held' && (issue.land?.state !== 'held' || issue.land.why !== land.why);
+    return this.change(issue, { land }, held ? [this.entry({ kind: 'beluga' }, 'note', `kept its work in its worktree, not landed yet: ${land.why}`)] : []);
   }
 
   /**
@@ -878,6 +896,29 @@ export class Board {
     return next === 'keep' ? settled : this.update(settled.id, { status: next }, by);
   }
 
+  /**
+   * An external start was accepted (B2-155): the task shows preparing until its agent starts. One at
+   * a time: a second start while one prepares is refused.
+   */
+  startPreparing(ref: string): Issue {
+    const issue = this.need(ref);
+    if (issue.starting?.state === 'preparing') throw new Error(`${issue.key} is being started already: its worktree is being made`);
+    return this.change(issue, { starting: { state: 'preparing', at: this.now() } }, [], false);
+  }
+
+  /** That start is over: its agent started, or it was refused (no why: nothing shows), or it failed (why, said on the task). */
+  startSettled(ref: string, why?: string): Issue {
+    const issue = this.need(ref);
+    if (why === undefined) return issue.starting ? this.change(issue, { starting: undefined }, [], false) : issue;
+    const text = oneLine(why, 500);
+    return this.change(issue, { starting: { state: 'failed', at: this.now(), why: text, reason: 'error' } }, [this.entry({ kind: 'beluga' }, 'worktree', `couldn’t start: ${text}`)]);
+  }
+
+  /** The worktree's branch was renamed (a Plastic task's, with the task): its tasks follow, so a plan merges it by its new name. */
+  worktreeBranch(workspaceId: string, branch: string): void {
+    for (const issue of this.issues) if (issue.worktrees.at(-1) === workspaceId && issue.branch && issue.branch !== branch) this.change(issue, { branch }, [], false);
+  }
+
   /** The worktree went away (archived or deleted) — or came back. */
   worktreeGone(workspaceId: string, gone: boolean, how: 'archived' | 'deleted' | 'restored'): void {
     for (const issue of this.issues) {
@@ -991,6 +1032,14 @@ export class Board {
     if (!issue.mergedHeld || !isOpen(issue.status) || isArchived(issue)) return issue;
     const done = this.mergedAndGone(issue, 'its work is merged and its worktree is gone');
     return this.shipping(() => this.change(issue, done.patch, done.notes));
+  }
+
+  /** Its worktree's work went to a review (a Plastic code review): its tasks still being worked on move to In Review. */
+  worktreeInReview(workspaceId: string): void {
+    for (const issue of this.issues) {
+      if (!shipsWith(issue, workspaceId) || (issue.status !== 'in_progress' && issue.status !== 'todo')) continue;
+      this.change(issue, { status: 'in_review', rank: this.lastRank('in_review') }, [this.entry({ kind: 'beluga' }, 'status', `its work went to a code review: ${statusText(STATUS_INFO[issue.status].label, STATUS_INFO.in_review.label)}`)]);
+    }
   }
 
   /**
@@ -1327,6 +1376,12 @@ export class Board {
     return kept;
   }
 
+  /** What a Plastic project's finished tasks do: merge into the branch they began from, or go to a Plastic code review. */
+  setFinish(projectId: string, finish: 'merge' | 'review'): void {
+    const { plasticFinish: _old, ...rest } = this.projectFor(projectId);
+    this.meta({ ...this.projects, [projectId]: finish === 'review' ? { ...rest, plasticFinish: 'review' } : rest });
+  }
+
   // ------------------------------------------------------------------ boards (many to many with repos)
 
   /** A board of its own covering a few repos → its id. */
@@ -1604,7 +1659,9 @@ export class Board {
       if (!r.success) dropped.push(item);
       if (!r.success) return [];
       // A draft cut short by a restart: the first line stays the title.
-      const { drafting: _, ...issue } = r.data as unknown as Issue;
+      const { drafting: _, ...loaded } = r.data as unknown as Issue;
+      // A start cut short by a restart (B2-155): it failed, said on the task, not preparing forever.
+      const issue = loaded.starting?.state === 'preparing' ? { ...loaded, starting: { state: 'failed' as const, at: loaded.starting.at, why: STOPPED_STARTING, reason: 'interrupted' as const } } : loaded;
       return [(issue.assignee ? { ...issue, assignee: personOf(issue.assignee as AnyAssignee) } : issue) as Issue];
     });
     // Tasks that don't read any more are kept beside it, not lost.

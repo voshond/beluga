@@ -54,6 +54,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Your name', 'What friends see in the room.', 'profile display name'],
     ['Your picture', 'Friends and people in your groups see it.', 'avatar photo profile image'],
     ['Language', 'The language of Beluga’s windows and menus. Beluga reloads to switch.', 'language locale chinese english translation 语言 中文 简体'],
+    ['Start Beluga when I sign in', 'Beluga starts without its window, so plans go on after a restart.', 'login startup autostart boot restart launch background'],
     ["Friends' requests for your agent", "For people you haven't picked a trust level for.", 'default policy trust sharing allow private'],
   ]),
   group('general', 'Updates', 'Update automatically, check for updates.', 'update upgrade version new release'),
@@ -64,6 +65,7 @@ export const SETTINGS: readonly Entry[] = [
   ...rows('general', 'Writing', [
     ['Send with', 'Return or Command-Return sends a message.', 'enter return send message newline new line keyboard'],
     ['Send during a turn', 'Queue waits for the turn to finish. Steer sends to the current turn.', 'queue steer enter return send message running busy interrupt default'],
+    ['Open files from the chat in', undefined, 'file viewer path click open default app editor external'],
     ['Show times next to messages', undefined, 'timestamps time clock'],
     ["The agent's steps once it answers", 'Fold them away, or keep them showing.', 'fold steps tools collapse expand show steps'],
   ]),
@@ -80,7 +82,10 @@ export const SETTINGS: readonly Entry[] = [
   ]),
   group('appearance', 'Light theme', 'The window’s colours by day.', 'theme day colors colours palette latte'),
   group('appearance', 'Dark theme', 'The window’s colours at night.', 'theme night colors colours palette oled black'),
-  ...rows('appearance', 'Low Power', [['Low Power mode', 'Beluga does less and shows less to save the battery.', 'battery energy save power performance slow']]),
+  ...rows('appearance', 'Low Power', [
+    ['Low Power mode', 'Beluga does less and shows less to save the battery.', 'battery energy save power performance slow'],
+    ['Stay awake while agents work', 'The display still turns off.', 'sleep awake caffeinate lid power idle'],
+  ]),
   ...rows('appearance', 'Layout', [
     ['Text size', 'Bigger and smaller text, everywhere.', 'font size zoom bigger smaller scale'],
     ['Density', 'Comfortable or compact.', 'compact comfortable spacing'],
@@ -350,7 +355,7 @@ export const SETTINGS: readonly Entry[] = [
   ...rows('computers', 'When you quit Beluga', [['Keep Running', 'On for a computer of yours; off stops Beluga fully when you quit.', 'quit background login service stop fully']]),
   group('computers', 'Env files sent without asking', 'Projects whose .env files go to your computers.', 'env dotenv secrets ask again always'),
   ...rows('computers', 'Your settings', [['Your settings on every computer', 'They follow you by themselves; a conflict is said here.', 'sync settings conflicts same everywhere secrets keep in sync']]),
-  group('computers', 'Your computers', 'Add one over SSH or with a code; rename, icon, Update It, Forget, Be Me While My Devices Sleep.', 'add ssh link code fingerprint rename icon forget update health always on you on the network stand in sleep server mac mini identity friends'),
+  group('computers', 'Your computers', 'Add one over SSH or with a code; rename, icon, Update It, Forget, Be Me While My Devices Sleep.', 'add ssh link code fingerprint rename icon forget update health friends network be me while my devices sleep server mac mini identity friends'),
   ...rows('computers', 'Your computers', [['Keep the Same .env Files and Variables', 'Your Macs and PCs with the app keep .env files and your variables in step, with no ask.', 'env dotenv variables secrets sync same devices']]),
   group('phone', 'On the cable', 'A phone plugged into this computer.', 'usb cable adb plugged'),
   group('phone', 'Your phones', 'Paired phones, and Remove.', 'devices paired remove'),

@@ -1,4 +1,5 @@
 import { namingFor } from '../shared/naming.js';
+import { extraWhy } from '../shared/copy-choice.js';
 import { existsSync } from 'node:fs';
 import { chmod, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -22,7 +23,7 @@ import { parseToolReport, toolTrailLine } from '../workspaces/toolbox.js';
 import { folderSize, formatBytes, measureAll, ownSize } from '../workspaces/disk.js';
 import { contentIn, resetTo } from '../workspaces/git.js';
 import { type UpdateOutcome, fetchRemote } from '../workspaces/sync.js';
-import { type MergeMethod, type MergeOptions, type MergeProblem, type PrStepKind, buildPrPrompt, catchUpPrompt, commitSubjects, createPr, disableAutoMerge, prFromCommits, titleOfBranch, resolvePrConflictsPrompt, customPrPrompt, deleteRemoteBranch, ensurePrPromptFile, explainMergeError, findPr, fixChecksPrompt, forgetGh, ghState, gitSetup, hasGh, headCarries, listPrs, useHttpsRemote, mergePr, mergeToBase, prStep, pushForPr, pushToFork, remoteRef, rerunFailed, cancelRun, resetPrPrompt, setPrTarget, unpushedCommits } from '../workspaces/pr.js';
+import { type MergeMethod, type MergeOptions, type MergeProblem, type PrStepKind, buildPrPrompt, catchUpPrompt, commitSubjects, createPr, disableAutoMerge, prFromCommits, titleOfBranch, resolvePrConflictsPrompt, customPrPrompt, deleteRemoteBranch, ensurePrPromptFile, explainMergeError, findPr, fixChecksPrompt, forgetGh, ghState, gitSetup, hasGh, headCarries, listPrs, mergedInCommits, useHttpsRemote, mergeHow, mergePr, mergeToBase, prStep, pushForPr, pushToFork, remoteRef, rerunFailed, cancelRun, resetPrPrompt, setPrTarget, unpushedCommits } from '../workspaces/pr.js';
 import { prTargetOf, pullOfBranch } from '../workspaces/github.js';
 import { failedRunIds, prOnOriginal, prsWithoutGh, runningRunIds } from './branch-state.js';
 import { buildPrSettingsAppend } from '../workspaces/pr-settings.js';
@@ -32,6 +33,11 @@ import { PROJECT_FILES, type ProjectScripts, checkSetup, projectFileName, sameLo
 import { DEFAULT_REVIEW_GUIDE_PROMPT, type ReviewGuideInfo, buildReviewGuideAppend, customReviewGuidePrompt, ensureReviewGuideDir, removeReviewGuide, reviewGuideFile, reviewGuideInfo, reviewGuidePrompt, saveReviewGuidePrompt } from '../workspaces/review-guide.js';
 import { isVenv, leaveOut } from '../workspaces/clone-tree.js';
 import { reuseBanner, setupAfterReuse } from '../workspaces/setup-clone.js';
+import { SETUP_NPM_ENV, setupLogPath, setupScript } from '../workspaces/setup-plan.js';
+import { isPosixShell } from '../shared/shells.js';
+import type { SetupProgress } from '../shared/setup-progress.js';
+import { PROGRESS_MS, type ProjectSetup, SetupRuns, WAIT_MAX_MS, setupRunningWords, setupStatusWords } from './setup-runs.js';
+import { belugaHomeDir } from './shares.js';
 import { type ReuseResult, reuseDependencies, scrubCopiedDeps, undoReuse } from '../workspaces/dep-reuse.js';
 import type { ScriptFix, SetupFix, WorkedOutScripts } from '../agent/setup-fixer.js';
 import type { SetupTools } from '../agent/types.js';
@@ -45,7 +51,7 @@ import type { Effort } from '../shared/settings-schema.js';
 import { lastLogAt } from './triage/facts.js';
 import { triageKey } from './triage/model.js';
 import { addTemplate, loadTemplates, removeTemplate } from './templates.js';
-import type { ModelChoice, PrConversation, PrThread, PullRequest } from './work-store.js';
+import type { ModelChoice, PrConversation, PrThread, PullRequest, SetupRun } from './work-store.js';
 import type { RuntimeStatus } from '../agent/runtime/types.js';
 import { type PrPost, addressCommentsPrompt, postOnPr, prConversation } from '../workspaces/pr-review.js';
 import { type Excerpt, readExcerpt } from '../workspaces/excerpt.js';
@@ -118,6 +124,8 @@ export interface WorkbenchDeps {
   readonly mergePr?: (dir: string, number: number, opts: MergeOptions) => Promise<void>;
   /** How many commits here the branch on GitHub doesn't have yet (injected in tests). */
   readonly unpushedCommits?: (dir: string, branch: string) => Promise<number>;
+  /** Commits a fork's branch merged in from its original (injected in tests; see pr.ts mergedInCommits). */
+  readonly mergedInCommits?: typeof mergedInCommits;
   /** Whether a PR's head holds every commit HEAD has (injected in tests; see pr.ts headCarries). */
   readonly headCarries?: typeof headCarries;
   /** Delete a merged branch on GitHub (injected in tests). */
@@ -130,6 +138,8 @@ export interface WorkbenchDeps {
   /** Push and open a pull request without Claude (tests stand in for gh). */
   readonly createPr?: typeof createPr;
   readonly mergeToBase?: typeof mergeToBase;
+  /** How a merged PR went in, from GitHub (injected in tests; see pr.ts mergeHow). */
+  readonly mergeHow?: typeof mergeHow;
   readonly pushForPr?: typeof pushForPr;
   readonly pushToFork?: typeof pushToFork;
   /** Re-run a workflow run's failed jobs (tests stand in for gh). */
@@ -436,7 +446,12 @@ export class Workbench {
   /** Stops watching the font folders. */
   private unwatchFonts?: () => void;
 
-  constructor(private readonly deps: WorkbenchDeps) {}
+  /** Worktree setups' live progress and logs, and the project setups they wait for (BLG-1457). */
+  private readonly setupRuns: SetupRuns;
+
+  constructor(private readonly deps: WorkbenchDeps) {
+    this.setupRuns = new SetupRuns({ get: (id) => deps.store.getState().setup[id], set: (id, run) => this.setSetup(id, run) });
+  }
 
   private get manager(): WorkspaceManager {
     return this.deps.controller.manager;
@@ -580,6 +595,8 @@ export class Workbench {
   createPr(id: string, extra = '', opts: { readonly auto?: boolean } = {}): void {
     const ws = this.worktree(id);
     if (!ws?.branch) return;
+    const noPr = extraWhy(this.manager.list.find((p) => p.id === ws.projectId), 'pr');
+    if (noPr) return this.deps.toast(`Pull request: ${noPr[0]!.toLowerCase()}${noPr.slice(1)}`, 'warn');
     // cnb.cool and Azure DevOps: Beluga opens it through the host's API, titled from the commits (the agent's way uses gh).
     if (this.onCnb(ws)) {
       void this.quickPr(id);
@@ -620,6 +637,8 @@ export class Workbench {
     };
     const ws = this.worktree(id);
     if (!ws?.branch) return { ok: false, message: 'Pull requests are for worktrees (a branch of their own)' };
+    const noPr = extraWhy(this.manager.list.find((p) => p.id === ws.projectId), 'pr');
+    if (noPr) return fail(`Pull request: ${noPr[0]!.toLowerCase()}${noPr.slice(1)}`);
     if (this.deps.store.getState().gh === false && !this.onCnb(ws)) {
       // Maybe it was installed or logged in to since: ask again before saying it isn't.
       forgetGh();
@@ -721,7 +740,8 @@ export class Workbench {
         const files = result.files.slice(0, 3).join(', ') + (result.files.length > 3 ? '…' : '');
         return warn(`${branch} conflicts with origin/${base} (${files}): nothing was pushed. Create a PR, or ask your agent to bring ${base} in first`);
       }
-      this.sayMerged(id, { into: base });
+      // Pushed to origin: said with the remote's name, so it never reads as main in the main folder.
+      this.sayMerged(id, { into: `origin/${base}` });
       await this.manager.markMerged(id);
       void this.refreshPrs(id);
       // Then main in the main folder (BLG-1201): merged everywhere in one go. When it can't fast-forward,
@@ -949,6 +969,23 @@ export class Workbench {
   }
 
   /**
+   * A PR merged: its line says where (origin/<base>, GitHub's copy) and how (BLG-1451). A rebase or a
+   * squash writes new commits, so the hashes on the base differ from the branch's: said here, nobody guesses.
+   */
+  private async sayPrMerged(ws: Workspace, pr: PullRequest): Promise<void> {
+    const how = this.onCnb(ws) ? undefined : await (this.deps.mergeHow ?? mergeHow)(ws.path, pr.number).catch(() => undefined);
+    this.sayMerged(ws.id, { into: `origin/${this.prBase(ws)}`, number: pr.number, url: pr.url, ...(how ? { method: how.method, commits: how.commits } : {}) });
+  }
+
+  /** Lines still being worked out (sayPrMerged): a look at the PRs ends once they're said. */
+  private readonly saying = new Set<Promise<void>>();
+  private track(said: Promise<void>): void {
+    this.saying.add(said);
+    const done = (): void => void this.saying.delete(said);
+    void said.then(done, done);
+  }
+
+  /**
    * Keep working in a worktree whose PR merged: its PR is done (the next change opens a new one),
    * and the branch starts again from the base. When everything on it is already in the base it
    * just moves there; when it has work since, Claude merges the base in so nothing is lost.
@@ -1024,6 +1061,12 @@ export class Workbench {
     if (this.merging.has(id)) return fail('busy', `PR #${pr.number} is already being merged`);
     this.merging.add(id);
     try {
+      // A fork's sync with its original (BLG-726): squashed, the original's commits never reach the fork, which stays behind.
+      const fork = opts.method === 'squash' ? this.manager.list.find((p) => p.id === ws.projectId)?.fork : undefined;
+      if (fork && (await (this.deps.mergedInCommits ?? mergedInCommits)(ws.path, fork.forkBranch)) > 0) {
+        opts = { ...opts, method: 'merge' };
+        this.deps.toast(`PR #${pr.number} brings in ${fork.owner}/${fork.repo}’s commits, so it merges with a merge commit, not squashed`);
+      }
       // GitHub merges what it has: commits made here since the last push would be left behind, and lost with the worktree. Push them first.
       // The PR's own head too: origin/<branch> can be stale, or not the PR's branch at all.
       const [unpushed, here] = await Promise.all([(this.deps.unpushedCommits ?? unpushedCommits)(ws.path, ws.branch), (this.deps.headCarries ?? headCarries)(ws.path, pr.head)]);
@@ -1478,6 +1521,7 @@ export class Workbench {
     const quiet = !this.prsSeeded && !only;
     for (const ws of list) this.pushed(ws);
     await this.lookUpPrs(list, quiet);
+    await Promise.all([...this.saying]);
     if (!only) {
       this.prsSeeded = true;
       await this.runQueuedPolls();
@@ -1615,7 +1659,7 @@ export class Workbench {
     const lastAt = (key ? state.triage[key]?.lastAt : undefined) ?? lastLogAt(state.log, `ws:${ws.id}`);
     if (pr && mergedLineDue(pr, before, quiet, this.manager.find(ws.id)?.mergeSaid, lastAt)) {
       this.manager.setMergeSaid(ws.id, pr.number);
-      this.sayMerged(ws.id, { into: this.prBase(ws), number: pr.number, url: pr.url });
+      this.track(this.sayPrMerged(ws, pr));
     }
     if (!pr || quiet) return;
     const asked = this.prAsked.delete(ws.id);
@@ -1659,7 +1703,7 @@ export class Workbench {
       }
       child.unref();
     } else if (process.platform === 'darwin') {
-      spawn('open', ['-t', file], { stdio: 'ignore', detached: true })
+      spawn('open', ['-t', file], { windowsHide: true, stdio: 'ignore', detached: true })
         .once('spawn', opened)
         .once('error', openHere)
         .unref();
@@ -1674,7 +1718,7 @@ export class Workbench {
 
   // ------------------------------------------------------- terminal & scripts
 
-  private openSession(key: string, ws: Workspace | { path: string }, command?: string, size = START_SIZE): PtyProcess | undefined {
+  private openSession(key: string, ws: Workspace | { path: string }, command?: string, size = START_SIZE, extra?: { readonly env?: Readonly<Record<string, string>>; readonly title?: string }): PtyProcess | undefined {
     const terminals = this.deps.terminals;
     if (!terminals) return undefined;
     const prefs = this.deps.store.getState().prefs;
@@ -1682,7 +1726,7 @@ export class Workbench {
     const shell = command ? scriptShell(prefs.shell) : prefs.shell;
     const place: EnvPlace = 'id' in ws ? { workspaceId: ws.id } : { dir: ws.path };
     const vars = this.deps.envFor?.(place) ?? {};
-    const env = { ...vars, ...('projectRoot' in ws ? scriptEnv(ws) : {}) };
+    const env = { ...vars, ...('projectRoot' in ws ? scriptEnv(ws) : {}), ...extra?.env };
     const session = terminals.open(key, {
       cwd: ws.path,
       cols: size.cols,
@@ -1690,7 +1734,7 @@ export class Workbench {
       env,
       ...(shell ? { shell } : {}),
       // PowerShell and cmd (Windows) take neither -l nor -c: each shell gets the arguments it knows.
-      ...(command ? { args: commandArgs(shell ?? defaultShell(), command), title: command } : { args: shellArgs({ login: prefs.shellLogin, extra: prefs.shellArgs, shell: shell ?? defaultShell() }) }),
+      ...(command ? { args: commandArgs(shell ?? defaultShell(), command), title: extra?.title ?? command } : { args: shellArgs({ login: prefs.shellLogin, extra: prefs.shellArgs, shell: shell ?? defaultShell() }) }),
     });
     this.deps.store.dispatch({ type: 'terminal', id: key, title: session.title });
     // A setup is over in a moment: only shells and the run command are worth a restart later.
@@ -1871,7 +1915,10 @@ export class Workbench {
     if (this.started.delete(key)) this.envChanged();
     // A setup that was closed before it finished isn't "setting up" anymore.
     const wsId = key.endsWith(':setup') ? key.slice(0, -':setup'.length) : undefined;
-    if (wsId && this.deps.store.getState().setup[wsId]?.status === 'running') this.deps.store.dispatch({ type: 'setup', id: wsId });
+    if (wsId && this.deps.store.getState().setup[wsId]?.status === 'running') {
+      this.setupRuns.finish(wsId, '# closed before it finished');
+      this.setSetup(wsId);
+    }
   }
 
   /** Stop a workspace's shell, setup and run terminals (it's being archived or deleted). */
@@ -1991,13 +2038,13 @@ export class Workbench {
     const wsId = ws.id;
     this.closeTerminal(setupId(wsId));
     const project = this.manager.list.find((p) => p.id === ws.projectId);
-    // Quiet while it runs (the command is in its Terminal tab): one short toast when it's done.
-    this.deps.store.dispatch({ type: 'setup', id: wsId, run: { status: 'running', command } });
+    // Quiet while it runs (its progress is on the worktree's Setup row): one short toast when it's done.
+    this.setSetup(wsId, { status: 'running', command });
     // Installed packages reused from a checkout that has them, so nothing is downloaded again (BLG-1065).
     const { sources, checkouts, name } = this.reuseSources(ws);
     const none: ReuseResult = { reused: [], passed: [] };
     void (fresh ? Promise.resolve(none) : reuseDependencies(ws.path, sources, { checkouts }).catch(() => none)).then((reuse) => {
-      if (!this.manager.find(wsId) && !existsSync(ws.path)) return void this.deps.store.dispatch({ type: 'setup', id: wsId });
+      if (!this.manager.find(wsId) && !existsSync(ws.path)) return void this.setSetup(wsId);
       const banner = reuseBanner(reuse, name);
       let after = command;
       try {
@@ -2005,11 +2052,18 @@ export class Workbench {
       } catch {
         // A package.json it can't read: npm's own install runs, as it would have.
       }
-      const session = this.openSession(setupId(wsId), ws, banner ? `${banner} && ${after}` : after);
-      if (!session) return void this.deps.store.dispatch({ type: 'setup', id: wsId });
+      // Step markers (and sub-package installs at once) where the shell is sh-like: Git Bash on Windows too (BLG-1457).
+      const posix = isPosixShell(scriptShell(this.deps.store.getState().prefs.shell));
+      const { script } = setupScript(after, ws.path, posix);
+      // The tab is titled with the setup as written, not the markers around it.
+      const session = this.openSession(setupId(wsId), ws, banner ? `${banner} && ${script}` : script, START_SIZE, { env: SETUP_NPM_ENV, title: after });
+      if (!session) return void this.setSetup(wsId);
+      // Progress counts the steps as they run here (after reuse), so it matches what the Terminal tab shows.
+      this.setupRuns.track(wsId, after, session, setupLogPath(belugaHomeDir(), wsId));
       this.watchExit(setupId(wsId), session, (code) => {
+        const progress = this.setupRuns.finish(wsId, `# ended ${new Date().toISOString()}: ${endedWords(code, session.exited?.signal)}`);
         if (code === 0) {
-          this.deps.store.dispatch({ type: 'setup', id: wsId, run: { status: 'done', command } });
+          this.setSetup(wsId, { status: 'done', command, ...(progress ? { progress } : {}) });
           this.deps.toast(`${project?.name ?? ws.name}'s worktree is set up${reuse.reused.length ? ', with packages reused from another checkout' : ''}`, 'success');
           return;
         }
@@ -2021,15 +2075,53 @@ export class Workbench {
             .then(() => this.startSetup(ws, command, learn, true));
           return;
         }
-        if (learn && this.deps.fixSetup) return void this.retrySetup(ws, command, code, session.backlog(), session.exited?.signal);
-        this.setupFailed(ws, command, code, session.backlog(), session.exited?.signal);
+        if (learn && this.deps.fixSetup) return void this.retrySetup(ws, command, code, session.backlog(), session.exited?.signal, progress);
+        this.setupFailed(ws, command, code, session.backlog(), session.exited?.signal, progress);
       });
     });
   }
 
-  private setupFailed(ws: Workspace, command: string, code: number | null, output = '', signal?: number): void {
+  /** A worktree's setup state, for every screen; whoever waits on it (setup_status) hears. */
+  private setSetup(wsId: string, run?: SetupRun): void {
+    this.deps.store.dispatch(run ? { type: 'setup', id: wsId, run } : { type: 'setup', id: wsId });
+    this.setupRuns.changed(wsId);
+  }
+
+  /** The whole output of a worktree's setup, from its log on disk (BLG-1457). */
+  setupLog(wsId: string): Promise<string | undefined> {
+    return this.setupRuns.log(wsId);
+  }
+
+  /**
+   * This computer is setting up a project's main folder (it was just made ready here, BLG-1457):
+   * new worktrees of it start at once, and their own setup waits for this one, then reuses it.
+   */
+  holdProjectSetup(projectId: string, setup: ProjectSetup): void {
+    this.setupRuns.holdProject(projectId, setup);
+  }
+
+  /** Until the project's main folder is set up: the worktree's Setup row shows that one's progress. */
+  private async afterProjectSetup(ws: Workspace): Promise<void> {
+    const going = this.setupRuns.projectSetup(ws.projectId);
+    if (!going) return;
+    const show = (): void => {
+      if (this.deps.store.getState().setup[ws.id]?.status === 'running' && !this.deps.store.getState().setup[ws.id]?.waiting) return;
+      const progress = going.progress();
+      this.setSetup(ws.id, { status: 'running', command: going.command() ?? 'setup', waiting: true, ...(progress ? { progress } : {}) });
+    };
+    show();
+    const timer = setInterval(show, PROGRESS_MS);
+    try {
+      await going.done.catch(() => undefined);
+    } finally {
+      clearInterval(timer);
+      if (this.deps.store.getState().setup[ws.id]?.waiting) this.setSetup(ws.id);
+    }
+  }
+
+  private setupFailed(ws: Workspace, command: string, code: number | null, output = '', signal?: number, progress?: SetupProgress): void {
     const ended = endedWords(code, signal);
-    this.deps.store.dispatch({ type: 'setup', id: ws.id, run: { status: 'failed', command, detail: ended } });
+    this.setSetup(ws.id, { status: 'failed', command, detail: ended, ...(progress ? { progress } : {}) });
     this.deps.notify({ kind: 'problems', title: `Setup failed in ${ws.name}`, body: `${command} (${ended}). See its Terminal tab`, channel: `ws:${ws.id}` });
     this.offerFix(ws, 'setup', command, code, output);
   }
@@ -2083,13 +2175,13 @@ export class Workbench {
   }
 
   /** Setup failed: ask what it should be, remember the answer, and run that (once). */
-  private async retrySetup(ws: Workspace, command: string, code: number | null, output: string, signal?: number): Promise<void> {
+  private async retrySetup(ws: Workspace, command: string, code: number | null, output: string, signal?: number, progress?: SetupProgress): Promise<void> {
     this.deps.toast(`Setup failed in ${ws.name}. Looking for the right one…`);
     const fix = await this.deps.fixSetup!(ws.path, command, output);
     const project = this.manager.find(ws.id) && this.manager.list.find((p) => p.id === ws.projectId);
-    if (!project || !fix || ('command' in fix && fix.command === command)) return this.setupFailed(ws, command, code, output, signal);
+    if (!project || !fix || ('command' in fix && fix.command === command)) return this.setupFailed(ws, command, code, output, signal, progress);
     if ('none' in fix) {
-      this.deps.store.dispatch({ type: 'setup', id: ws.id });
+      this.setSetup(ws.id);
       return this.learnSetup(project.id, fix, `${project.name} needs no setup. New worktrees skip it from now on`);
     }
     this.learnSetup(project.id, fix, `Setup for ${project.name} is now \`${fix.command}\` (\`${command}\` failed)`);
@@ -2112,9 +2204,10 @@ export class Workbench {
         this.deps.toast(`${ws.name} is an instant copy with its dependencies already in it, so setup was skipped. Run it from the Inspector if you need it.`, 'info');
       });
     };
-    const looking = this.workOut(ws);
-    if (looking) void looking.then(setup);
-    else setup();
+    // This computer may still be setting up the project's main folder (just made ready here): the
+    // worktree and its agent start now; its own setup waits for that one and reuses it (BLG-1457).
+    const looking = Promise.all([this.workOut(ws), this.afterProjectSetup(ws)]);
+    void looking.then(setup);
   }
 
   /**
@@ -2321,9 +2414,14 @@ export class Workbench {
     if (!ws || ws.kind === 'main' || !project?.root) return undefined;
     const now = this.manager.scripts(project.id).setup;
     const nameable = ws.kind === 'worktree' && !ws.nameSetByUser;
+    const running = setupRunningWords(this.deps.store.getState().setup[wsId], Date.now());
     return {
-      brief: buildSetupAppend(project.name, now?.command, now?.source, this.manager.yourScripts(project.id).setupTrouble) + (nameable ? `\n${buildNameAppend(ws.name)}` : ''),
+      brief: buildSetupAppend(project.name, now?.command, now?.source, this.manager.yourScripts(project.id).setupTrouble, running) + (nameable ? `\n${buildNameAppend(ws.name)}` : ''),
       ...(nameable ? { name: (name: string) => this.nameForRun(wsId, name) } : {}),
+      status: async (wait) => {
+        const still = wait ? await this.setupRuns.wait(wsId, WAIT_MAX_MS) : false;
+        return setupStatusWords(this.deps.store.getState().setup[wsId], Date.now(), still);
+      },
       set: (command, why) => {
         const value = command.trim();
         if (!value) return 'Give the whole setup command.';

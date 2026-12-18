@@ -9,6 +9,8 @@ import { DeviceReach, DeviceSetSync } from '../companion/protocol.js';
 import { type DomainState, isRunning } from '../core/store.js';
 import { Usage } from '../protocol.js';
 import { git } from '../workspaces/git.js';
+import { hasCm, runCm } from '../workspaces/plastic.js';
+import { identityAt } from '../workspaces/plastic-tasks.js';
 import { type KindFound, LINUX_DISTROS, MACHINE_KINDS, kindHereNow } from './kind.js';
 import { AppUpdateProgress } from './app-update.js';
 import { UPDATE_MODES, UpdateAnswer } from './versions.js';
@@ -69,6 +71,8 @@ export const MachineInfo = z.object({
   agentsRunning: z.number().int().min(0),
   runtimes: listOf(RuntimeHealth, 8),
   gh: z.enum(['signed_in', 'signed_out', 'missing']).catch('missing'),
+  /** Whether Plastic's cm is installed there (an older computer leaves it out). */
+  cm: z.boolean().optional().catch(undefined),
   mcp: listOf(z.object({ name: z.string().max(100), from: z.enum(['user', 'project', 'plugin']) }), 64),
   projects: listOf(z.object({ name: z.string().max(200), origin: z.string().max(500).optional() }), 200),
   /** The worktrees with a run going there now (BLG-779), by project and name; `channel` is its conversation there. */
@@ -86,7 +90,7 @@ export type MachineInfo = z.infer<typeof MachineInfo>;
 
 /** The sync frame between your devices, with an app's ask for what a computer has free and its answer (additive). */
 export const MachineSync = DeviceSetSync.extend({
-  /** `net`: asked of your Always On only (BLG-796; an older computer reads no `net` and would drop the frame). */
+  /** `net`: an older app asks it of its Always On (BLG-796); nothing answers it since BLG-1486. */
   // What a newer computer asks that this one doesn't know is left out, never the whole sync.
   want: listOf(z.enum(['info', 'update', 'net', 'setup']), 4).optional(),
   // Each part on its own: one this side can't read is left out, never the whole sync (the roster with it).
@@ -108,8 +112,17 @@ export const MachineSync = DeviceSetSync.extend({
   me: z.object({ name: z.string().trim().min(1).max(64), icon: z.enum(MACHINE_ICONS).optional().catch(undefined) }).optional().catch(undefined),
   /** Your settings, each with when and where it changed (BLG-805, sync.ts reads it: a part it can't read never holds up the rest). */
   settings: z.unknown().optional(),
-  /** Your identity (PEM), from the app that made this computer a peer (BLG-1409): its standby copy, as a pairing hands it. */
+  /**
+   * Your identity (PEM), from the app that made this computer a peer (BLG-1409), as a pairing hands it; or to a
+   * computer without the app you let on your network (BLG-1486): its copy of your account's key.
+   */
   standby: z.string().max(4000).optional().catch(undefined),
+  /**
+   * Your account's list of computers on the friends network, as the sender's network signed it
+   * (BLG-1486, net/mesh/devices.ts): each side takes the other's, so a computer that just joined is
+   * known to the rest by its address there, and a forget reaches them. Checked by the network itself.
+   */
+  netDevices: z.unknown().optional(),
   /**
    * Where the sender dials your other computers and peers (BLG-1430): a device another one added is found by
    * the rest, not only by the one that added it. Kept only for a device of your set not known here yet; the
@@ -118,8 +131,6 @@ export const MachineSync = DeviceSetSync.extend({
   others: listOf(DeviceReach.pick({ address: true, relays: true }).extend({ device: DeviceReach.shape.device.unwrap() }), 32).optional(),
   /** Your projects' .env files between your devices with the app (BLG-1418, env-sync.ts reads it): never to a computer or a phone. */
   envFiles: z.unknown().optional(),
-  /** Your Always On's friends network as it is now (BLG-796), for your app to show while it doesn't run it: friends, groups, invitations. */
-  net: z.object({ enabled: z.literal(true), friends: z.array(z.unknown()).max(5_000), groups: z.array(z.unknown()).max(5_000), invitations: z.array(z.unknown()).max(500), pendingJoins: z.array(z.unknown()).max(500) }).passthrough().optional(),
 });
 export type MachineSync = z.infer<typeof MachineSync>;
 
@@ -131,6 +142,8 @@ export interface InfoDeps {
   readonly gh: () => Promise<MachineInfo['gh']>;
   readonly mcp: (folders: readonly string[]) => ReadonlyArray<{ name: string; from: 'user' | 'project' | 'plugin' }>;
   readonly origin: (root: string) => Promise<string | undefined>;
+  /** Whether cm is installed here. */
+  readonly cm?: () => boolean;
   readonly now: () => number;
   /** What kind of computer this is, once known (worked out once at start). */
   readonly kind?: () => KindFound | undefined;
@@ -171,6 +184,7 @@ export async function collectInfo(deps: InfoDeps): Promise<MachineInfo> {
       return { id: r.id, state: r.state, ...(usage ? { usage: { ...(usage.plan ? { plan: usage.plan } : {}), ...(usage.fiveHour ? { fiveHour: usage.fiveHour } : {}), ...(usage.week ? { week: usage.week } : {}), updatedAt: usage.updatedAt } } : {}) };
     }),
     gh,
+    ...(deps.cm ? { cm: deps.cm() } : {}),
     mcp: mcp.slice(0, 64).map((s) => ({ name: s.name.slice(0, 100), from: s.from })),
     projects: projects.map((p, i) => ({ name: p.name.slice(0, 200), ...(origins[i] ? { origin: origins[i]!.slice(0, 500) } : {}) })),
     work: runningWork(state),
@@ -212,7 +226,7 @@ function kept<T>(fn: (key: string) => Promise<T>, ms: number, now: () => number)
 /** `gh auth status`: signed in, signed out, or no gh at all. */
 export function ghStatus(): Promise<MachineInfo['gh']> {
   return new Promise((resolve) => {
-    execFile('gh', ['auth', 'status'], { timeout: 10_000 }, (err) => {
+    execFile('gh', ['auth', 'status'], { windowsHide: true, timeout: 10_000 }, (err) => {
       if (!err) return resolve('signed_in');
       resolve((err as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'signed_out');
     });
@@ -224,7 +238,8 @@ export function realInfoDeps(state: () => DomainState, self?: { version: string;
   const now = Date.now;
   const runtimes = kept(() => runtimeStatuses().then((all) => all.map((r) => ({ id: r.id, state: r.state }))), SLOW_TTL_MS, now);
   const gh = kept(ghStatus, SLOW_TTL_MS, now);
-  const origin = kept((root) => git(root, ['remote', 'get-url', 'origin'], 5_000).then((s) => s.trim() || undefined), SLOW_TTL_MS, now);
+  // A Plastic project's identity ("plastic:<rep>") stands where the origin does.
+  const origin = kept(async (root) => (await identityAt(runCm, root)) ?? git(root, ['remote', 'get-url', 'origin'], 5_000).then((s) => s.trim() || undefined), SLOW_TTL_MS, now);
   // Once, in the background: it never holds up an answer (the metadata waits 300 ms at most).
   kindHereNow();
   return {
@@ -240,6 +255,7 @@ export function realInfoDeps(state: () => DomainState, self?: { version: string;
     gh: () => gh(''),
     mcp: (folders) => ownerMcpEntries(folders),
     origin,
+    cm: hasCm,
     now,
     nics: () => nicsHere(),
   };

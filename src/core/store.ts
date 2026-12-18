@@ -1,13 +1,16 @@
+import { shortBranch } from '../shared/branch-label.js';
 import type { AgentEventKind, AgentRef, ChatOrigin, FsEntry, MessageVia, PeerInfo } from '../protocol.js';
 import { agentName } from '../shared/agent-label.js';
 import { TASK_RUN_ID, type TaskRunMark, cleanTaskRunMark } from '../shared/task-run-notice.js';
 import { isExternalRequester } from './trust.js';
 import { type AssistantChats, NO_ASSISTANT_CHATS, activeAssistantChannel, assistantChannel } from '../shared/assistant.js';
+import { STEERED_IN } from '../shared/claude-notices.js';
 import type { ConnectionStatus } from '../net/peer-client.js';
 import type { Effort, NotifySettings, Settings, ThemeName, TrustLevel } from './settings.js';
 import type { BranchPins } from './branch-state.js';
 import { ARCHIVE_SETTLED_DAYS_DEFAULT, type AgentPick, BRANCH_PREFIX_DEFAULT, NotifySettings as NotifySchema, INITIATIVE_MODEL_DEFAULT, REFLECTION_MODEL_DEFAULT, REFLECTION_SKILL_MODEL_DEFAULT, SENTINEL_MODEL_DEFAULT, SETTLE_IDLE_DAYS_DEFAULT } from '../shared/settings-schema.js';
 import { FETCH_EVERY_DEFAULT } from '../shared/background-fetch.js';
+import { type MergeHowMethod, mergedHowText } from '../shared/merge-how.js';
 import type { NamingRules } from '../shared/naming.js';
 import { AUTOPILOT_WAIT_DEFAULT } from '../shared/autopilot-wait.js';
 import type { Review } from '../workspaces/git.js';
@@ -80,6 +83,16 @@ export type AgentItemStatus = AgentEventKind | 'interrupted';
 /** A card whose run is still going: waiting its turn or for approval, or working. */
 export const isRunning = (status: AgentItemStatus): boolean =>
   status === 'started' || status === 'text' || status === 'tool' || status === 'sub' || status === 'awaiting_approval' || status === 'queued';
+
+/**
+ * Whether a card's end (done or error, already in `log`) means the agent in `channel` stopped work.
+ * Not when a message steered in was only read by the turn that runs (STEERED_IN), nor while another
+ * card there still runs: that run's own end says it then. Reports of "finished" wait for this.
+ */
+export function workEnded(log: readonly LogItem[], channel: string, requestId: string, text: string): boolean {
+  if (text === STEERED_IN) return false;
+  return !log.some((l) => l.type === 'agent' && l.channel === channel && l.requestId !== requestId && isRunning(l.status));
+}
 
 /** A card that says it's running but has no live run behind it any more: interrupted, its sub-agents done. */
 export function settleRun(item: LogItem): LogItem {
@@ -205,10 +218,17 @@ export interface MergedMark {
   readonly into: string;
   readonly number?: number;
   readonly url?: string;
+  /** How the PR merged, when GitHub said (BLG-1451): a rebase or squash writes new commits, so the hashes on `into` differ. */
+  readonly method?: MergeHowMethod;
+  /** How many of the PR's commits went in. */
+  readonly commits?: number;
 }
 
 /** A merged divider's words, where it's drawn as plain text (the phone, a log). */
-export const mergedText = (m: MergedMark): string => `Above this line was merged into ${m.into}${m.number !== undefined ? ` in PR #${m.number}` : ''}.`;
+export const mergedText = (m: MergedMark): string => {
+  const how = mergedHowText(m);
+  return `Above this line was merged into ${shortBranch(m.into)}${m.number !== undefined ? ` in PR #${m.number}` : ''}${how ? ` (${how})` : ''}.`;
+};
 
 /** What wrote a message Beluga sent as yours (BLG-111): a task starting, a sentinel running, an initiative's page asking its chat. */
 export type WrittenBy = 'task' | 'sentinel' | 'initiative';
@@ -477,10 +497,14 @@ export interface Prefs {
   readonly tunnel: Settings['tunnel'];
   /** Keep the Mac awake while a phone is paired (companion/awake.ts). */
   readonly keepAwake: Settings['keepAwake'];
+  /** Keep the computer awake while an agent works (core/awake-while-working.ts). */
+  readonly awakeWhileWorking: boolean;
   /** Let My Other Devices Run Work Here (BLG-1338): this device's own say, never synced. */
   readonly othersRunHere: boolean;
   /** Your Devices Keep the Same .env Files and Variables (BLG-1418): synced, on by default. */
   readonly sameEnvOnDevices: boolean;
+  /** Computers without the app you let on your friends network too (Be Me While My Devices Sleep, BLG-1440/1486), by device id: synced. */
+  readonly standbyComputers: readonly string[];
   /** Run New Work On (BLG-780): `here`, `best`, or one of your computers by id (src/machines/placement.ts). */
   readonly runOn: Settings['runOn'];
   /** Low Power mode: when Beluga saves power (core/power-saver.ts). */
@@ -812,6 +836,15 @@ export interface MyShare {
   readonly sync?: boolean;
 }
 
+/** Why a Plastic main folder didn't take a merged task's work by itself (B2-146). */
+export interface MainStuck {
+  readonly project: string;
+  /** The task whose merge it was. */
+  readonly task: string;
+  readonly why: string;
+  readonly at: number;
+}
+
 /**
  * Everything Beluga knows that isn't about a screen: the room, people, projects, conversations,
  * approvals… The core (the daemon) owns it and every client sees the same.
@@ -828,6 +861,8 @@ export interface DomainState extends CollabState, WorkState, NetworkSlice, Suppo
   readonly hiddenProjects: readonly string[];
   /** Needs-you items you dismissed without answering, by id (core/dismissed-needs.ts). */
   readonly dismissedNeeds: readonly string[];
+  /** A Plastic main folder that couldn't take a merged task's work by itself (B2-146), by project id: a NeedsYou item until it updates. */
+  readonly mainStuck: Readonly<Record<string, MainStuck>>;
   /** Files with merge conflicts from the last merge attempt, per workspace. */
   readonly conflicts: Readonly<Record<string, readonly string[]>>;
   readonly review?: ReviewDomain;
@@ -1027,6 +1062,7 @@ export type Action =
   /** The needs-you items you dismissed (all of them: on start, and after a Dismiss). */
   | { type: 'needs_dismissed'; ids: readonly string[] }
   | { type: 'task_run_dismiss'; channel: string; id: string }
+  | { type: 'main_stuck'; projectId: string; stuck?: MainStuck }
   /** One chat's category record changed (none: removed). `read`: the conversations whose unread count clears too (you settled it). */
   | { type: 'triage_set'; channel: string; record?: ChatTriage; read?: readonly string[] }
   | CollabAction
@@ -1065,8 +1101,10 @@ export const DEFAULT_PREFS: Prefs = {
   mouse: true,
   tunnel: 'auto',
   keepAwake: 'off',
+  awakeWhileWorking: true,
   othersRunHere: true,
   sameEnvOnDevices: true,
+  standbyComputers: [],
   runOn: 'here',
   lowPower: 'off',
   selfApproval: 'never',
@@ -1144,6 +1182,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     projectOrder: [],
     hiddenProjects: [],
     dismissedNeeds: [],
+    mainStuck: {},
     conflicts: {},
     unread: {},
     seenShares: [],
@@ -1768,7 +1807,6 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'net_call_notes':
     case 'net_missed_calls':
     case 'net_off':
-    case 'net_mirror':
       return { ...state, ...reduceNetwork(state, action) };
     case 'support':
       return { ...state, support: action.support };
@@ -1780,6 +1818,11 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       // BLG-1422: only a task-run notice's row goes; its turn and the task stay as they are.
       const log = state.log.filter((l) => !(l.id === action.id && l.channel === action.channel && l.type === 'system' && l.taskRun));
       return log.length === state.log.length ? state : { ...state, log };
+    }
+    case 'main_stuck': {
+      if (!action.stuck && !state.mainStuck[action.projectId]) return state;
+      const { [action.projectId]: _gone, ...rest } = state.mainStuck;
+      return { ...state, mainStuck: action.stuck ? { ...rest, [action.projectId]: action.stuck } : rest };
     }
     case 'triage_set':
       return reduceTriage(state, action);

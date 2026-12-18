@@ -86,6 +86,8 @@ export function launchBoard(host: BoardHost): () => void {
     askClaude: askForTask(session),
     // A started task's run ended or asks (BLG-1258): Beluga's notice, never a message from you.
     notifyStarter: (prompt, channel, mark) => void session.noticeToOwnClaude(prompt, channel, mark),
+    // A blocked task's last blocker is Done (B2-154): its idle chat gets a turn, the way a message you send does.
+    wake: (prompt, channel, notice) => void session.noticeToOwnClaude(prompt, channel, notice),
     ...(session.draftsTasks ? { draftTask: (text: string, ctx: DraftContext) => session.draftTask(text, ctx) } : {}),
     ...(session.describesProjects ? { describeProject: (dir: string, project: string) => session.describeProject(dir, project) } : {}),
     toast: (text: string) => session.toast(text, 'info'),
@@ -238,6 +240,8 @@ export function launchBoard(host: BoardHost): () => void {
     store,
     dir: host.demo ? null : dir,
     repoOf: async (id) => (host.demo ? (projectOf(id) ? demoRepo(projectOf(id)!.name) : undefined) : session.workspaces?.mainSync.githubRepo(id)),
+    // Friends on the same Plastic repository too.
+    plasticOf: async (id) => (host.demo ? undefined : session.workspaces?.manager.plasticTeamRepo(id)),
     notify: (e) => session.notifier.notify(e),
     toast: (text, level) => session.toast(text, level),
     parts: (team) => {

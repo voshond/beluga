@@ -71,6 +71,14 @@ export default function Ask() {
   const people = useView<PeopleView>('people');
   const [text, setText] = useState(back?.text ?? '');
   useEffect(() => void (sends.draft = undefined), []);
+  // iOS: the keyboard comes once the sheet is up. Focused while the sheet was still being presented, the
+  // keyboard's lift was measured too early and the sheet stayed under the keyboard.
+  const field = useRef<React.ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const t = setTimeout(() => field.current?.focus(), 350);
+    return () => clearTimeout(t);
+  }, []);
   const [photo, setPhoto] = useState<{ name: string; mime: string; b64: string; uri: string } | undefined>();
   const [picking, setPicking] = useState(false);
   const [mode, setMode] = useState<Mode>(() => MODES.find((m) => m.mode === back?.how)?.mode ?? 'worktree');
@@ -95,7 +103,7 @@ export default function Ask() {
     // friends" (views.ts groups those under 'room', 'shared:…' and 'asked').
     for (const p of work?.data.projects ?? []) if (p.id !== 'room' && p.id !== 'asked' && !p.id.startsWith('shared:')) t.push({ kind: 'project', id: p.id, label: p.name, ...(p.icon ? { icon: p.icon } : {}), ...(p.conversations.length ? {} : { empty: true }) });
     for (const c of home?.data.running ?? []) if (c.topic !== mac) t.push({ kind: 'conv', topic: c.topic, label: c.title, ...(c.project ? { project: c.project } : {}), ...(c.icon ? { icon: c.icon } : {}) });
-    // Friends are asked from your Mac (with it closed, from your Always On: BLG-850).
+    // Friends are asked from your Mac (with it closed, from another computer of yours: BLG-850).
     if (!on) for (const p of people?.data.people ?? []) if (p.presence !== 'offline') t.push({ kind: 'friend', id: p.peerId, name: p.name, label: `${p.name}'s agent` });
     return t;
   }, [work, home, people, on]);
@@ -228,10 +236,11 @@ export default function Ask() {
             <View style={{ paddingHorizontal: 20, paddingTop: 10 }}>
               {voiceActive(voice.view) ? (
                 // While it records, the stage is the field: the blob, and the words landing where they'll stay.
-                <VoiceStage voice={voice} before={text} minHeight={92} />
+                <VoiceStage voice={voice} before={text} minHeight={92} maxHeight={200} />
               ) : (
                 <TextInput
-                  autoFocus
+                  ref={field}
+                  autoFocus={Platform.OS !== 'ios'}
                   value={text}
                   onChangeText={setText}
                   multiline

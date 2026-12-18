@@ -1,4 +1,5 @@
 import { THIS_COMPUTER } from '../../../../src/shared/assistant.js';
+import { branchRows } from '../../../../src/shared/branch-label.js';
 import type { BranchRemote } from '../../../../src/workspaces/types.js';
 import type { SelectEntry, SelectOption } from '../components/select-parts.js';
 
@@ -13,8 +14,10 @@ export function branchOptions(branches: readonly string[], base: string | undefi
     ...(remote ? { short: b, keywords: [remote.name, remote.label] } : {}),
     ...(b === base ? { badge: 'default' } : {}),
   });
-  if (!remotes.length) return branches.map((b) => option(b));
+  // This computer's own branches: a Plastic branch by its short name, its full path under it.
+  const local = (list: readonly string[]): Array<SelectOption<string>> => branchRows(list).map((row) => ({ ...row, ...(row.value === base ? { badge: 'default' } : {}) }));
+  if (!remotes.length) return local(branches);
   const remoteOf = (b: string): BranchRemote | undefined => remotes.find((r) => b.startsWith(`${r.name}/`));
   const sections = remotes.map((r) => ({ section: r.label, options: branches.filter((b) => remoteOf(b) === r).map((b) => option(b, r)) }));
-  return [...sections, { section: `On ${THIS_COMPUTER}`, options: branches.filter((b) => !remoteOf(b)).map((b) => option(b)) }];
+  return [...sections, { section: `On ${THIS_COMPUTER}`, options: local(branches.filter((b) => !remoteOf(b))) }];
 }

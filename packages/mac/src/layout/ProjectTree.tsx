@@ -1,4 +1,5 @@
 import { baseName } from '@beluga/shared/os-path.js';
+import { extraWhy } from '@beluga/shared/copy-choice.js';
 import { Fragment, memo, useEffect, useMemo, useRef } from 'react';
 import type { Project } from '@beluga/workspaces/types.js';
 import { worktreeOrigin } from '@beluga/workspaces/origin.js';
@@ -13,8 +14,7 @@ import { useActions } from '../lib/actions.js';
 import { inApp, webServed } from '../lib/boot.js';
 import { newEmptyGroup, useGroupEdit } from '../lib/group-edit.js';
 import { foldsToSave, saveGroupFolds, settleGroupFolds } from '../lib/group-folds.js';
-import { useApi, useApp, useBeluga, useMachine, useUi } from '../lib/beluga.js';
-import { isAsked } from '@beluga/shared/asked-by.js';
+import { useApi, useApp, useBeluga, useUi } from '../lib/beluga.js';
 import { sameDeep } from '../lib/stable.js';
 import { agentName } from '../lib/agent-words.js';
 import { openProjectHome } from '../lib/project-home.js';
@@ -181,9 +181,8 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   const color = useProjectColor(p.root ? p.id : undefined);
   const colorItems: ActionItem[] = p.root ? [projectColorItem(p.id, color)] : [];
   const insideTip = tallyTip(inside);
-  // Work another device asked for is under For Your Other Devices on this computer (BLG-1342).
-  const machine = useMachine();
-  const live = p.workspaces.filter((w) => !w.archived && !holders.has(w.id) && (machine !== undefined || !isAsked(w)));
+  // Work another device asked for stays in its project here, its row marked with a laptop (BLG-1342).
+  const live = p.workspaces.filter((w) => !w.archived && !holders.has(w.id));
   // Not the main checkout (work happens in worktrees); questions asked in its folder stay, as chats.
   // A plan is one row: its conversation and its tasks' worktrees stay off the tree (they're reached
   // from the plan). A finished plan's conversation shows only while you're in it.
@@ -203,7 +202,7 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   const main = live.find((w) => w.kind === 'main');
   const archived = p.workspaces.filter((w) => w.archived);
   const item: Target = { project: p.id };
-  const githubItems = useGitHubMenuItems(p.id, Boolean(p.root));
+  const githubItems = useGitHubMenuItems(p.id, Boolean(p.root), extraWhy(p, 'github'));
   // Friends on the same GitHub repository you teamed up with (core/team).
   const teamItems = useTeamMenuItems(p.id);
   // Archived work stays out of the sidebar: the Overview's Archived list has it.

@@ -2,11 +2,11 @@ import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { PrCheck, PrFork, PullRequest } from '../core/work-store.js';
-import { GIT_IN_ENGLISH, pullHeadRef } from './git.js';
+import { GIT_IN_ENGLISH, gitEnv, pullHeadRef } from './git.js';
 import { type MergeMethod, prTemplateStep } from './pr-settings.js';
 import { buildReviewGuidePrStep } from './review-guide.js';
 import { belugaHome } from './store.js';
-import { belugaEnv } from '../core/beluga-env.js';
+import { belugaEnv, runnable } from '../core/beluga-env.js';
 import { type GitSetup, type GitTroubleKind, classifyGitError, httpsRemoteOf } from '../shared/git-trouble.js';
 import { rememberSshRoute, sshArgsFor, withSshRoutes } from './ssh-routes.js';
 import { type GitHubRepo, PR_TARGET_KEY, ghRepoEnv, gitCommonDir, originRepo, originRepoEnv, prTargetOf, pullOfBranch, repoSlug } from './github.js';
@@ -137,7 +137,7 @@ const QUIET_ENV = { ...GIT_IN_ENGLISH, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISAB
 const run = (cmd: string, args: readonly string[], cwd: string, timeoutMs = 20_000, extraEnv: Readonly<Record<string, string>> = {}): Promise<string> =>
   new Promise((resolve, reject) => {
     // git that reaches a remote goes over SSH where https was found not to work (ssh-routes.ts).
-    execFile(cmd, cmd === 'git' ? [...withSshRoutes(args)] : [...args], { cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...extraEnv, ...QUIET_ENV } }, (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout)));
+    execFile(...runnable(cmd, cmd === 'git' ? withSshRoutes(args) : args), { windowsHide: true, cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...extraEnv, ...QUIET_ENV } }, (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout)));
   });
 
 /** Where Homebrew puts programs: a Mac app started from the Dock gets a PATH without them. */
@@ -174,7 +174,7 @@ export function findTool(name: string, pathEnv = process.env.PATH ?? '', exists:
   const win = platform === 'win32';
   const join = win ? path.win32.join : path.posix.join;
   const dirs = [...pathDirs(pathEnv, platform), ...(win ? windowsBins(env) : HOMEBREW_BINS)];
-  const endings = win && !/\.\w+$/.test(name) ? (pathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e) => e.toLowerCase()) : [''];
+  const endings = win && !/\.\w+$/.test(name) ? (pathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e: string) => e.toLowerCase()) : [''];
   for (const dir of [...new Set(dirs)]) {
     for (const ending of endings) {
       const file = join(dir, `${name}${ending}`);
@@ -563,7 +563,7 @@ async function mergeToBaseOnce(dir: string, head: string, base: string, opts: { 
 /** Run git and keep its exit code and both outputs (merge-tree says "conflicts" with exit 1 on stdout). */
 const gitOut = (args: readonly string[], cwd: string): Promise<{ code: number; stdout: string; stderr: string }> =>
   new Promise((resolve) => {
-    execFile('git', [...args], { cwd, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...QUIET_ENV } }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout, stderr }));
+    execFile('git', [...args], { windowsHide: true, cwd, timeout: 60_000, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...QUIET_ENV, ...gitEnv(cwd) } }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === 'number' ? err.code : -1) : 0, stdout, stderr }));
   });
 
 /** A failed push: git's reason in a line, and all it said (to tell SSH or login trouble from the rest). */
@@ -855,6 +855,46 @@ export async function mergedPrAtHead(dir: string, sha: string, timeoutMs = 6_000
   return out !== undefined && mergedPrHeadIs(out, sha);
 }
 
+/** How a merged pull request reached its base (BLG-1451): the method, and how many of its commits went. */
+export interface MergeHow {
+  readonly method: MergeMethod;
+  readonly commits: number;
+}
+
+/**
+ * How pull request `number` merged, from its commits' subjects (oldest first, as GitHub lists them:
+ * cut at 72 characters with "…") and its merge commit on the base. Two parents is a merge commit; a
+ * subject ending in GitHub's " (#number)" is a squash; the last commit's own subject is a rebase (GitHub
+ * writes each commit again, so the hashes change); anything else is a squash with its title edited.
+ */
+export function mergeHowOf(number: number, subjects: readonly string[], merge: { readonly parents: number; readonly subject: string }): MergeHow | undefined {
+  if (!subjects.length) return undefined;
+  const commits = subjects.length;
+  if (merge.parents > 1) return { method: 'merge', commits };
+  const subject = merge.subject.trim();
+  if (subject.endsWith(`(#${number})`)) return { method: 'squash', commits };
+  const last = subjects[commits - 1]!.trim();
+  const same = last.endsWith('…') ? subject.startsWith(last.slice(0, -1)) : subject === last;
+  return { method: same ? 'rebase' : 'squash', commits };
+}
+
+/** Ask GitHub how pull request `number` merged (BLG-1451): undefined when gh can't tell (no gh, not GitHub, an error). */
+export async function mergeHow(dir: string, number: number, timeoutMs = 15_000): Promise<MergeHow | undefined> {
+  if (cnbRepoOf(dir) || azureRepoOf(dir) || !originRepo(dir) || !(await hasGh())) return undefined;
+  try {
+    const pr = JSON.parse(await runGh(['pr', 'view', String(number), '--json', 'commits,mergeCommit'], dir, timeoutMs)) as { commits?: Array<{ messageHeadline?: unknown }>; mergeCommit?: { oid?: unknown } | null };
+    const oid = pr.mergeCommit?.oid;
+    if (typeof oid !== 'string' || !/^[0-9a-f]{7,64}$/i.test(oid)) return undefined;
+    const subjects = (pr.commits ?? []).map((c) => (typeof c.messageHeadline === 'string' ? c.messageHeadline : ''));
+    const out = await runGh(['api', `repos/{owner}/{repo}/commits/${oid}`, '--jq', '{parents: (.parents | length), subject: (.commit.message | split("\\n")[0])}'], dir, timeoutMs);
+    const merge = JSON.parse(out) as { parents?: unknown; subject?: unknown };
+    if (typeof merge.parents !== 'number' || typeof merge.subject !== 'string') return undefined;
+    return mergeHowOf(number, subjects, { parents: merge.parents, subject: merge.subject });
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * How many commits on HEAD the branch on origin doesn't have (what a merge on GitHub would leave
  * behind). 0 when git can't tell, so a hiccup never stands in the way of a merge.
@@ -862,6 +902,21 @@ export async function mergedPrAtHead(dir: string, sha: string, timeoutMs = 6_000
 export async function unpushedCommits(dir: string, branch: string, remote = 'origin'): Promise<number> {
   try {
     return Number((await run('git', ['rev-list', '--count', `refs/remotes/${remote}/${branch}..HEAD`], dir)).trim()) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * How many commits HEAD merged in from somewhere else that `base` on origin doesn't have (a fork's
+ * sync with its original). Squashed, their changes land but the commits don't, so GitHub keeps
+ * counting the fork as behind and the next sync conflicts with itself. 0 when git can't tell.
+ */
+export async function mergedInCommits(dir: string, base: string, remote = 'origin'): Promise<number> {
+  const count = async (...flags: string[]): Promise<number> => Number((await run('git', ['rev-list', '--count', ...flags, `refs/remotes/${remote}/${base}..HEAD`], dir, 15_000)).trim()) || 0;
+  try {
+    // The branch's own commits are its first-parent line; the rest came in through a merge.
+    return (await count()) - (await count('--first-parent'));
   } catch {
     return 0;
   }

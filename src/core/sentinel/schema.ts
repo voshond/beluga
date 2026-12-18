@@ -50,6 +50,7 @@ export const TriggerSchema = z.discriminatedUnion('kind', [
   // Its organization and project may be filled in later (empty: the page says to).
   z.object({ kind: z.literal('sentry'), org: text(100), project: text(100), what: z.enum(SENTRY_EVENTS) }),
   z.object({ kind: z.literal('webhook'), signature: z.enum(['github']).optional() }),
+  z.object({ kind: z.literal('plastic'), branch: text(200).optional(), minutes: z.number().int().min(1).max(60).optional() }),
 ]);
 
 /** A saved Stripe trigger (Stripe is gone) waits for Run, and a Stripe-signed webhook takes any post, instead of being set aside. */

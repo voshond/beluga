@@ -23,6 +23,8 @@ mod i18n;
 mod media_access;
 mod menu;
 mod native_menu;
+#[cfg(windows)]
+mod page_failed;
 mod popup;
 #[cfg(target_os = "macos")]
 mod power;
@@ -33,6 +35,7 @@ mod rename;
 mod requests;
 mod service;
 mod shared_window;
+mod sign_in;
 mod sounds;
 mod spout;
 mod update_rules;
@@ -378,6 +381,8 @@ pub fn run() {
             native_menu::native_menu,
             daemon_endpoint,
             restart_daemon,
+            sign_in::start_at_sign_in,
+            sign_in::set_start_at_sign_in,
             set_menu_state,
             set_vibrancy,
             set_menu_keys,
@@ -459,6 +464,8 @@ pub fn run() {
             #[cfg(windows)]
             if let Some(window) = app.get_webview_window("main") {
                 drop_paths::install(&window);
+                // A page that stops answering leaves a record (src/page_failed.rs).
+                page_failed::install(&window);
                 // The microphone and camera for calls and dictation (src/media_access.rs).
                 media_access::install(&window);
             }
@@ -533,6 +540,8 @@ pub fn run() {
                 });
             }
             updater::start(app.handle());
+            // Start Beluga when you sign in: on by default (once), and kept pointing at this copy.
+            std::thread::spawn(sign_in::start);
             Ok(())
         })
         .on_page_load(|webview, payload| {

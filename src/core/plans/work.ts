@@ -27,7 +27,7 @@ import { type PilotDeps, PlanPilot } from './pilot.js';
 import { liveFrom, type TaskView } from './progress.js';
 import { type PlanGit, planGitOf } from './plan-git.js';
 import { type Plans, UNTITLED } from './plans.js';
-import { type MilestoneWhere, type NearRepo, type PlanRepoInfo, WRITE_CHAT_PLAN_PROMPT, chatPlanBrief, checkFailedPrompt, checkerBrief, describePlan, earlierPlansText, handbackPrompt, headBrief, milestoneNote, milestoneWhere, planningBrief, reviewerBrief, sizeWords, workerNote } from './prompt.js';
+import { type MilestoneWhere, type NearRepo, type PlanRepoInfo, WRITE_CHAT_PLAN_PROMPT, chatPlanBrief, checkFailedPrompt, checkerBrief, describePlan, earlierPlansText, handbackPrompt, headBrief, milestoneNote, milestoneWhere, planningBrief, proposedPrompt, reviewerBrief, sizeWords, workerNote } from './prompt.js';
 import { THIS_COMPUTER } from '../../shared/assistant.js';
 import { currentAsker } from '../client-context.js';
 
@@ -153,6 +153,9 @@ export interface PlanStart {
   readonly fullAuto?: boolean;
 }
 
+/** What an external agent picks for a plan it starts: the sheet's picks, without Full Autopilot (only a person turns it on). */
+export type AgentPlanOptions = Omit<PlanStart, 'projectId' | 'goal' | 'fullAuto'>;
+
 /**
  * Whether a conversation already runs on `pick` (undefined: your default): its runtime, and its
  * model when the pick names one. A pick naming no model leaves the conversation's own model alone,
@@ -244,6 +247,7 @@ export class PlansWork {
       ...(deps.alive ? { alive: deps.alive } : {}),
       ...(deps.takeOver ? { takeOver: deps.takeOver } : {}),
       ...(deps.promote ? { promote: deps.promote } : {}),
+      ...(deps.controller ? { load: (channel: string) => void (channel.startsWith('ws:') && deps.controller!.ensureLoaded?.(channel.slice(3))) } : {}),
       ...(deps.now ? { now: deps.now } : {}),
       ...(deps.delayMs !== undefined ? { delayMs: deps.delayMs } : {}),
       ...(deps.workers ? { workers: deps.workers } : {}),
@@ -276,6 +280,8 @@ export class PlansWork {
     // A plan across repos: its home reads the other repos' main folders too (read-only: it's a main-folder chat),
     // and a milestone reads the repos of earlier milestones it builds on.
     this.offReads = deps.controller?.setReadAlso?.((id) => [...new Set([...this.homeReads(id), ...this.upstreamReads(id), ...this.helperReads(id)])]);
+    // A task a plan's task agent opened (B2-127): the plan's chat hears of it at once.
+    deps.board.setProposed((issue) => this.proposed(issue));
     // A done plan whose chat was deleted (not archived) has nowhere to be closed from: it closes (BLG-1383).
     this.offWorktree = deps.controller?.onWorktree?.((e) => {
       if (e.kind === 'removed') this.homeGone(`${WS}${e.id}`);
@@ -292,6 +298,22 @@ export class PlansWork {
   }
 
   private readonly offReads: (() => void) | undefined;
+
+  /**
+   * An agent working a plan's task opened a task for something it found (B2-127): the plan's chat is
+   * woken with it once, to add it to the plan with plan_update (applied at once on Autopilot, else the
+   * user approves it) or say why not. Until then its milestone counts it as open (see planView).
+   */
+  private proposed(issue: Issue): void {
+    const from = issue.proposedBy;
+    const plan = from && this.plans.get(from.id);
+    if (!from || !plan?.body || plan.closedAt || plan.movedTo || plan.status === 'done') return;
+    const m = plan.body.milestones.find((x) => x.id === from.milestone);
+    const proposer = allTasks(plan.body).find((t) => t.task.id === from.task)?.task;
+    const by = (proposer?.issueId && this.deps.board.board.get(proposer.issueId)?.key) ?? proposer?.title ?? from.task;
+    this.deps.store.dispatch({ type: 'system', channel: plan.home, text: `${by} proposed ${issue.key} “${issue.title}”${m ? ` for “${m.title}”` : ''}.`, level: 'info' });
+    this.deps.askClaude(proposedPrompt({ key: issue.key, title: issue.title, brief: issue.brief, by, ...(m ? { milestone: { id: m.id, title: m.title } } : {}), autopilot: planAutonomy(plan) === 'autopilot' }), plan.home, false);
+  }
 
   stop(): void {
     this.offReads?.();
@@ -325,11 +347,7 @@ export class PlansWork {
     // Asked over a device link: the plan is that device's, as its conversation is (BLG-1340).
     const askedBy = currentAsker();
     const plan = this.plans.create({ ...this.withDefaults({ projectId, ...(repos.length > 1 ? { repos } : {}), home, goal, ...rest }), ...(askedBy ? { askedBy } : {}) }, this.me());
-    // Its conversation plans on the planner picked, else the agent picked for its work (a new conversation: nothing to hand off).
-    // One this Mac can't run would fail the first turn, so your default plans it and the plan keeps the pick.
-    const planner = roleAgent(plan, 'planner');
-    if (planner && runsHere(this.deps.store.getState().runtimes, planner)) controller.manager.setAgent(chat.id, planner);
-    else if (planner) this.deps.store.dispatch({ type: 'system', channel: home, text: `${agentName(planner)} isn’t set up on ${THIS_COMPUTER}, so your default agent plans this.`, level: 'warn' });
+    this.setPlanner(plan, chat.id);
     if (!opts.quiet) this.deps.intend({ type: 'navigate', view: { kind: 'plan', id: plan.id } });
     this.deps.askClaude(goal, home, true);
     // Named in a moment by a quick model (your message is never its name); Claude's plan_write names it after that.
@@ -437,14 +455,30 @@ export class PlansWork {
   }
 
   /**
-   * A plan an external agent starts: a draft and its own conversation, and no run of your agent. The
-   * agent writes the draft with plan_write, and you approve it.
+   * Its conversation plans on the planner picked, else the agent picked for its work (a new conversation: nothing to hand off).
+   * One this Mac can't run would fail the first turn, so your default plans it and the plan keeps the pick.
    */
-  async createForAgent(projectId: string, goal: string, agent: ExternalActor): Promise<Plan> {
+  private setPlanner(plan: Plan, chatId: string): void {
+    const planner = roleAgent(plan, 'planner');
+    if (planner && runsHere(this.deps.store.getState().runtimes, planner)) this.deps.controller?.manager.setAgent(chatId, planner);
+    else if (planner) this.deps.store.dispatch({ type: 'system', channel: plan.home, text: `${agentName(planner)} isn’t set up on ${THIS_COMPUTER}, so your default agent plans this.`, level: 'warn' });
+  }
+
+  /**
+   * A plan an external agent starts: a draft and its own conversation, and no run of your agent. The
+   * agent writes the draft with plan_write, or sends the goal to the conversation (as itself) for the
+   * planner to cut, and you approve it. `options`: the New Plan sheet's picks, except Full Autopilot (a person's).
+   */
+  async createForAgent(projectId: string, goal: string, agent: ExternalActor, options: AgentPlanOptions = {}): Promise<Plan> {
     const chat = await this.deps.controller?.newChat(projectId, UNTITLED, undefined, { quiet: true });
     if (!chat) throw new Error('Couldn’t start the plan’s conversation');
     this.deps.controller?.manager.setStartedBy(chat.id, agent);
-    return this.plans.create(this.withDefaults({ projectId, home: `${WS}${chat.id}`, goal: goal.trim() }), this.deps.board.agentActor(agent));
+    // Named one by one: nothing else (Full Autopilot) rides in on the object.
+    const { autonomy, testsAt, agent: builder, planner, checker } = options;
+    const picks = { ...(autonomy ? { autonomy } : {}), ...(testsAt ? { testsAt } : {}), ...(builder ? { agent: builder } : {}), ...(planner ? { planner } : {}), ...(checker ? { checker } : {}) };
+    const plan = this.plans.create(this.withDefaults({ projectId, home: `${WS}${chat.id}`, goal: goal.trim(), ...picks }), this.deps.board.agentActor(agent));
+    this.setPlanner(plan, chat.id);
+    return plan;
   }
 
   /** A plan's own conversation goes by the plan's name (in the sidebar too), unless you renamed it. */
@@ -1104,12 +1138,12 @@ export class PlansWork {
       update: refuse,
       start: async () => refuse(),
       message: refuse,
-      gate: (milestone, verdict, notes) => {
+      gate: (milestone, verdict, notes, checked) => {
         const plan = this.plans.need(planId);
         const m = plan.body?.milestones.find((x) => x.id === milestoneId);
         if (!m) throw new Error('That milestone isn’t in the approved plan any more: nothing to record');
         if (findMilestone([m], milestone) !== m) throw new Error(`milestone: you check “${m.title}” only: call plan_gate again with milestone "${m.id}"`);
-        const said = full.gate(m.id, verdict, notes);
+        const said = full.gate(m.id, verdict, notes, checked);
         if (!said.startsWith('Recorded')) return said;
         const first = notes.trim().split('\n')[0]!.slice(0, 200);
         const auto = autonomyOf(plan, m) === 'autopilot';
@@ -1190,13 +1224,13 @@ export class PlansWork {
             reason,
           ),
         ),
-      gate: (milestone, verdict, notes) => {
+      gate: (milestone, verdict, notes, checked) => {
         const plan = plans.need(planId);
         const m = findMilestone(plan.body?.milestones ?? [], milestone);
         if (!m) throw new Error(`milestone: there's no milestone "${milestone.slice(0, 80)}" in the approved plan: use one of its ids (${(plan.body?.milestones ?? []).map((x) => x.id).join(', ')})`);
         // The user passed it while you checked: your verdict isn't needed any more.
         if (plan.runs[m.id]?.passedAt || (plan.merging?.[m.id] && !plan.merging[m.id]!.catchUp)) return 'The user already passed this milestone: nothing to record. Stop checking it and end your turn.';
-        plans.recordCheck(planId, m.id, { by: actor ?? this.claude(), verdict, notes });
+        plans.recordCheck(planId, m.id, { by: actor ?? this.claude(), verdict, notes, ...(checked?.commit ? { commit: checked.commit } : {}), ...(checked?.worktree ? { worktree: checked.worktree } : {}) });
         this.pilot.schedule();
         const auto = autonomyOf(plan, m) === 'autopilot';
         return verdict === 'pass' ? (auto ? 'Recorded: the milestone passes and the plan moves on.' : 'Recorded: the user passes the milestone.') : 'Recorded as failed. Add the fix tasks with plan_update.';

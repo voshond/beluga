@@ -28,9 +28,9 @@ const PILL_ICON: Record<BranchTone, IconName> = { merged: 'merge', ok: 'check', 
 
 export type BranchFold = 'none' | 'pill' | 'all';
 
-const STEP_ICON: Partial<Record<BranchStep['id'], IconName>> = { merge_pr: 'merge', merge: 'merge', merge_push: 'up', land: 'merge', land_on: 'merge', land_off: 'branch', merge_auto: 'clock', cancel_auto: 'x', update_branch: 'refresh', mark_ready: 'check', open_pr: 'pr', continue_after_merge: 'branch', archive: 'archive', delete: 'x', commit: 'commit', pr: 'pr', pr_draft: 'pr', pr_original: 'pr', pr_own: 'pr', push: 'up', push_main: 'up', update_main: 'download', rerun_checks: 'refresh' };
+const STEP_ICON: Partial<Record<BranchStep['id'], IconName>> = { merge_pr: 'merge', merge: 'merge', merge_push: 'up', land: 'merge', land_on: 'merge', land_off: 'branch', checkin_pending: 'commit', finish: 'check', merge_auto: 'clock', cancel_auto: 'x', update_branch: 'refresh', mark_ready: 'check', open_pr: 'pr', continue_after_merge: 'branch', archive: 'archive', delete: 'x', commit: 'commit', pr: 'pr', pr_draft: 'pr', pr_original: 'pr', pr_own: 'pr', push: 'up', push_main: 'up', plastic_review: 'pr', update_main: 'download', rerun_checks: 'refresh' };
 
-const STEP_SHORT: Partial<Record<BranchStep['id'], string>> = { pr: 'Create PR', open_pr: 'Open PR', pr_draft: 'Draft PR', pr_original: 'Create PR', pr_own: 'Own PR', pr_claude: 'Create PR', pr_custom: 'Create PR', merge_pr: 'Merge', merge: 'Merge', merge_push: 'Merge', land: 'Land', land_on: 'Straight', land_off: 'Stay', merge_auto: 'Auto-merge', merge_admin: 'Merge', cancel_auto: 'Cancel', update_branch: 'Update', mark_ready: 'Ready', review_claude: 'Review', fix_checks: 'Fix Checks', investigate_deploy: 'Fix Deploy', resolve_pr: 'Resolve Conflicts', merge_claude: 'Resolve Conflicts', push: 'Push', push_main: 'Push', update_main: 'Update', rerun_checks: 'Re-run' };
+const STEP_SHORT: Partial<Record<BranchStep['id'], string>> = { finish: 'Finish', pr: 'Create PR', open_pr: 'Open PR', pr_draft: 'Draft PR', pr_original: 'Create PR', pr_own: 'Own PR', pr_claude: 'Create PR', pr_custom: 'Create PR', merge_pr: 'Merge', merge: 'Merge', merge_push: 'Merge', land: 'Land', land_on: 'Straight', land_off: 'Stay', merge_auto: 'Auto-merge', merge_admin: 'Merge', cancel_auto: 'Cancel', update_branch: 'Update', mark_ready: 'Ready', review_claude: 'Review', fix_checks: 'Fix Checks', investigate_deploy: 'Fix Deploy', resolve_pr: 'Resolve Conflicts', merge_claude: 'Resolve Conflicts', push: 'Push', push_main: 'Push', plastic_review: 'Review', update_main: 'Update', rerun_checks: 'Re-run' };
 
 /**
  * A step in a word or two, for the folded toolbar: the icon alone didn't say enough ("PR" alone didn't
@@ -186,9 +186,18 @@ export function BranchControl({ wsId, branch: plain, fold = 'none', deployFailed
       case 'land':
         // Straight to main, now: committed into the main folder only (not pushed); a line in its chat says how it went.
         return attempt(step, () => api.workspaces.land(wsId));
+      case 'checkin_pending':
+        // Pending changes mode: the comment is asked, then the task's files in the main folder are checked in; how it went is a toast.
+        return openSheet({ kind: 'checkin_pending', wsId, into: branch.into });
       case 'push_main':
         // Main goes to origin; how it went is a line in its chat, and one that didn't go opens the alert.
         return attempt(step, () => api.git.pushMain(wsId));
+      case 'plastic_review':
+        // A Plastic project's pull request: checked in to its own child branch, reviewed in Plastic; one that didn't go opens the alert.
+        return attempt(step, () => api.git.plasticReview(wsId));
+      case 'finish':
+        // The project's own last step: its tasks move, or its agent is asked; one that didn't go opens the alert.
+        return attempt(step, () => api.workspaces.finish(wsId));
       case 'update_main':
         // After a merge on GitHub: main in the main folder catches up.
         return attempt(step, async () => {
@@ -244,7 +253,8 @@ export function BranchControl({ wsId, branch: plain, fold = 'none', deployFailed
           separate: true,
           onSelect: () => undefined,
           submenu: [
-            { label: 'Stay on Its Branch', hint: `Nothing reaches ${branch.into} until you open a PR or merge it`, checked: !landing, onSelect: () => (landing ? requestAnimationFrame(() => run(landSteps[0]!)) : undefined) },
+            // One with no branch of its own reads "Work on a Branch" (B2-164): the step's own label.
+            { label: landing ? landSteps[0]!.label : 'Stay on Its Branch', hint: `Nothing reaches ${branch.into} until you open a PR or merge it`, checked: !landing, onSelect: () => (landing ? requestAnimationFrame(() => run(landSteps[0]!)) : undefined) },
             { label: `Straight to ${branch.into} on ${THIS_COMPUTER}`, hint: `Each time it finishes, its work is committed to ${branch.into} in your main folder. Nothing is pushed`, checked: landing, onSelect: () => (landing ? undefined : requestAnimationFrame(() => run(landSteps[0]!))) },
           ],
         },

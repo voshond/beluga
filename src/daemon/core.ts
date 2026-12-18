@@ -29,7 +29,7 @@ import { gateNetwork, leaveNetwork, networkEnabled, networkSwitch, networkSwitch
 import { AccountEngine, attachAccount, signedOutAtStart } from '../account/engine.js';
 import { DemoAccounts } from '../account/demo.js';
 import { placeSignedIn } from '../account/second-device.js';
-import { enrolHere, readLeaseOnce, thisComputerName, thisDeviceKey } from '../account/lease-read.js';
+import { enrolHere, readLeaseOnce, readWhereOnce, thisComputerName, thisDeviceKey } from '../account/lease-read.js';
 import { launchBoard } from '../core/board/launch.js';
 import { launchReportBack } from '../core/chat-work/launch.js';
 import { launchDialogues } from '../core/dialogues/launch.js';
@@ -41,6 +41,7 @@ import { launchAssistant } from '../core/assistant/launch.js';
 import { launchThreads, threadsOf } from '../core/threads/launch.js';
 import { launchChat } from '../core/chat/launch.js';
 import { launchFriendAsks } from '../core/friend-asks.js';
+import { launchMoves } from '../core/moves.js';
 import { launchCalls } from '../core/calls/launch.js';
 import { launchGateway } from '../core/gateway/launch.js';
 import { launchFriendShares } from '../core/friend-share/launch.js';
@@ -56,6 +57,7 @@ import { launchSkillProposals } from '../core/skill-proposal-file.js';
 import { launchLeaderboard } from '../core/leaderboard/launch.js';
 import { claudeHome, launchClaudeCode } from '../core/claude-code/launch.js';
 import { launchCompanion } from '../companion/launch.js';
+import { keepAwakeWhileWorking } from '../core/awake-while-working.js';
 import { launchExternal } from '../external/launch.js';
 import { swappableIdentity } from '../core/identity.js';
 import { identitiesAtStart } from '../machines/identity-load.js';
@@ -302,8 +304,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   // The Mac app's first launch: fetch Claude Code now, so it's usually there before the first message (BLG-384).
   if (!demo && config.agent && !belugaEnv('CLAUDE_PATH')) void claudeCodeReady().catch(() => {});
   // Your own key, kept between runs: friends recognize you, and the trust they gave you comes back.
-  // Rooms sign as you even after your identity moved to your Always On (BLG-846: this Mac's standby copy, never its stand-in key);
-  // who this install is on the network can move there and back (BLG-796): the parts that follow it read `you`.
+  // Rooms sign as your account on every computer of yours (BLG-846: its copy of the account's key, never a key of its own);
+  // a sign-in or a copy's choice swaps identity.json while Beluga runs: the parts that follow it read `you`.
   // Signed out (BLG-1345): a one-off key nobody knows, never saved, and nothing of the account starts.
   const signedOut = signedOutAtStart(belugaHome());
   const oneOff = signedOut ? generateIdentity() : undefined;
@@ -436,6 +438,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopChat = (): void => undefined;
   let stopReportBack = (): void => undefined;
   let stopFriendAsks = (): void => undefined;
+  let stopMoves = (): void => undefined;
   let stopCalls = (): void => undefined;
   let stopFriendShares = (): void => undefined;
   let stopBoard = (): void => undefined;
@@ -448,11 +451,15 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopThreads = (): void => undefined;
   let stopCompanion = async (): Promise<void> => undefined;
   let stopExternal = async (): Promise<void> => undefined;
+  let stopAwake = (): void => undefined;
   const start = (): void => {
     session.start();
+    // The computer doesn't sleep while an agent works, unless Settings says so (core/awake-while-working.ts); never in the demo.
+    if (!demo) stopAwake = keepAwakeWhileWorking(store);
     // Signed out (BLG-1345): the switch exists but starts off; signing in turns it on.
     const startNetwork = (): void => {
-      stopNetwork = networkSwitch({ session, store, identity: you.identity, name: saved.displayName ?? config.name, dir: belugaHome(), demo: Boolean(demo), warn: (text) => session.system(text, 'warn') }, signedOut ? { network: false } : saved).stop;
+      // Every computer of yours runs it with the account's key (BLG-1486); an older Beluga of yours that still holds the lease keeps the account's old address.
+      stopNetwork = networkSwitch({ session, store, identity: you.identity, name: saved.displayName ?? config.name, dir: belugaHome(), demo: Boolean(demo), warn: (text) => session.system(text, 'warn'), readLease: readLeaseOnce }, signedOut ? { network: false } : saved).stop;
     };
     const startCompanion = (): void => {
       stopCompanion = launchCompanion({ session, store, identity: you.identity, you, terminals, demo: Boolean(demo), log: (line) => console.warn(line) });
@@ -510,6 +517,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     if (opts.network) stopReportBack = launchReportBack({ session, store });
     // Friend requests over the network: from people you share a channel with, and friends of friends (BLG-1041/1042).
     if (opts.network) stopFriendAsks = launchFriendAsks({ session, store, notify: (e) => session.notifier.notify(e) });
+    // A friend's identity moved to another (BLG-1477): the trust level you chose follows them.
+    if (opts.network) stopMoves = launchMoves({ session, people: session.people });
     // Calls in a conversation with friends: ringing, who's in, and WebRTC setup between windows (core/calls).
     if (opts.network) stopCalls = launchCalls({ session, store, demo: Boolean(demo), identity: you.identity });
     // Projects, worktrees and folders shared with friends over the network, nobody hosting.
@@ -578,8 +587,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
           log: (line) => console.warn(line),
           here: thisComputerName(),
           // Live elsewhere, a file makes this one more device of yours (BLG-1347): it enrols itself as a peer
-          // (machines/enrol-self.ts, BLG-1335) and shows your network through the holder, never a second you.
-          placeFromFile: (identity, roster) => placeSignedIn({ readLease: readLeaseOnce, enrol: enrolHere(belugaHome()), selfDevice: () => thisDeviceKey(belugaHome()) }, identity, roster),
+          // (machines/enrol-self.ts, BLG-1335) and runs your network as one more of your computers (BLG-1486).
+          placeFromFile: (identity, roster) => placeSignedIn({ readLease: readLeaseOnce, readWhere: readWhereOnce, enrol: enrolHere(belugaHome()), selfDevice: () => thisDeviceKey(belugaHome()) }, identity, roster),
         }),
       );
     }
@@ -646,6 +655,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   const stop = async (): Promise<void> => {
     if (closing) return;
     closing = true;
+    stopAwake();
     closeAllTunnels();
     await stopExternal();
     await leaveNetwork(session);
@@ -654,6 +664,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     stopChat();
     stopReportBack();
     stopFriendAsks();
+    stopMoves();
     stopFriendShares();
     stopAssistant();
     stopThreads();

@@ -1,3 +1,4 @@
+import { planInto } from '../../shared/plan-done.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -407,8 +408,9 @@ export class Plans {
     const plan = this.need(id);
     const run = plan.runs[milestone] ?? {};
     if (run.checkAsked === undefined && !run.mergeFailed) return plan;
-    const { checkAsked: _c, check: _k, mergeFailed: _f, ...rest } = run;
-    return this.change(plan, { runs: { ...plan.runs, [milestone]: rest } }, [], false);
+    const { checkAsked: _c, check, mergeFailed: _f, ...rest } = run;
+    // Its check is kept as the earlier one: the next check re-checks only what failed, wasn't checked, or changed since.
+    return this.change(plan, { runs: { ...plan.runs, [milestone]: check ? { ...rest, earlier: check } : rest } }, [], false);
   }
 
   recordCheck(id: string, milestone: string, check: Omit<GateCheck, 'at'>): Plan {
@@ -587,7 +589,7 @@ export class Plans {
   setShipped(id: string, shipped: PlanShipped, repo?: string): Plan {
     const plan = this.need(id);
     if (plan.shipped) return plan;
-    if (!isMultiRepo(plan)) return this.change(plan, { shipped }, [event({ kind: 'beluga' }, 'done', shipped.how === 'pr' ? `merged into main via #${shipped.number}` : 'merged into main here', shipped.at)]);
+    if (!isMultiRepo(plan)) return this.change(plan, { shipped }, [event({ kind: 'beluga' }, 'done', shipped.how === 'pr' ? `merged into main via #${shipped.number}` : `merged ${planInto(plan.branch)}`, shipped.at)]);
     const inRepo = repo ?? plan.projectId;
     if (plan.shippedIn?.[inRepo]) return plan;
     const shippedIn = { ...plan.shippedIn, [inRepo]: shipped };

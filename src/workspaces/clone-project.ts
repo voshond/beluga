@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { tryGit } from './git.js';
+import { gitEnv, tryGit } from './git.js';
 
 const progress = new Map<string, string>();
 
@@ -18,7 +18,7 @@ export const cloneProject = async (remote: string, target: string): Promise<stri
   progress.set(dir, 'Starting clone…');
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn('git', ['clone', '--progress', '--', url, dir], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes' } });
+      const child = spawn('git', ['clone', '--progress', '--', url, dir], { windowsHide: true, env: { ...process.env, ...gitEnv(dir), GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes' } });
       let output = '';
       child.stderr.on('data', (chunk: Buffer) => {
         output = (output + chunk.toString()).slice(-8192);

@@ -154,11 +154,13 @@ export const Settings = z.object({
   tunnel: z.enum(['auto', 'p2p', 'cloudflared', 'ngrok', 'none']).default('auto'),
   /** Keep the Mac from sleeping while a phone is paired, so it stays reachable (companion/awake.ts): never, on power only, or always. */
   keepAwake: z.enum(KEEP_AWAKE).default('off'),
+  /** Keep the computer from sleeping while an agent works (core/awake-while-working.ts). */
+  awakeWhileWorking: z.boolean().catch(true).default(true),
   /** Let My Other Devices Run Work Here (BLG-1338): your other Macs and PCs may start work on this one. This device's own, never synced. */
   othersRunHere: z.boolean().default(true),
   /** Your Devices Keep the Same .env Files and Variables (BLG-1418): your Macs and PCs with the app sync them, no ask. Synced. */
   sameEnvOnDevices: z.boolean().default(true),
-  /** Computers without the app that may be you on the network while your Macs and PCs sleep (BLG-1440), by device id. Synced. */
+  /** Computers without the app you let on your friends network too (Be Me While My Devices Sleep, BLG-1440/1486), by device id. Synced. */
   standbyComputers: z.array(z.string().regex(/^[0-9a-f]{16}$/)).max(32).default([]),
   /** Low Power mode: Beluga does less and shows less to save the battery (core/power-saver.ts). */
   lowPower: z.enum(LOW_POWER).default('off'),
@@ -284,7 +286,7 @@ export const Settings = z.object({
   chatClaude: z.enum(['everyone', 'trusted', 'off']).default('everyone'),
   /** Who sees how much of your plans (Claude Code, Codex…) you have left, on your profile: people you trust, every friend, or no one (BLG-597). */
   shareUsage: z.enum(['trusted', 'everyone', 'off']).default('trusted'),
-  /** Tell friends when you've seen their direct messages (BLG-798: Seen, sent only from a screen of yours, never by your Always On itself). */
+  /** Tell friends when you've seen their direct messages (BLG-798: Seen, sent only from a screen of yours, never by a computer of yours on its own). */
   readReceipts: z.boolean().default(true),
   /** Friends of your friends may find you by name in Add a Friend, through your friends (BLG-1042). */
   findable: z.boolean().default(true),

@@ -84,7 +84,8 @@ export const ClientFrame = z.discriminatedUnion('t', [
   z.object({ t: z.literal('phone_watch'), device: id, fps: z.number().int().min(1).max(30).optional(), max: z.number().int().min(240).max(2000).optional(), video: z.boolean().optional() }),
   z.object({ t: z.literal('phone_unwatch'), device: id }),
   z.object({ t: z.literal('resync') }),
-  z.object({ t: z.literal('ping') }),
+  // `id` (BLG-1467): its pong says it back, so a ping lost to a dropped link can't shift the ones after it.
+  z.object({ t: z.literal('ping'), id: id.optional() }),
 ]);
 export type ClientFrame = z.input<typeof ClientFrame>;
 
@@ -109,7 +110,7 @@ export type DaemonFrame =
   // Run a command, send a file or take a screenshot on a client device, once its person approves.
   | DeviceRequestFrame
   | { readonly t: 'clients'; readonly count: number }
-  | { readonly t: 'pong' }
+  | { readonly t: 'pong'; readonly id?: string }
   // `update` (BLG-775): which side to update when a computer and your app speak different versions.
   | { readonly t: 'bye'; readonly reason: string; readonly update?: 'computer' | 'app' };
 

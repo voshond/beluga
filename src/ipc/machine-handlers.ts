@@ -5,7 +5,6 @@ import { placeNewWork } from '../machines/placement.js';
 import { chosenAgent } from '../core/settings.js';
 import { machinesOf, needMachines } from '../machines/registry.js';
 import type { Machines } from '../machines/machines.js';
-import { needAlwaysOn } from '../machines/always-on.js';
 import { keepRunningDeps, keepRunningStatus, setKeepRunning } from '../machines/keep-running.js';
 import { serviceEnv } from '../cli/service.js';
 import { copyViewOf, hardwareMarkHere, keepHere } from '../machines/copy-check.js';
@@ -19,6 +18,7 @@ import { setupWatchOf } from '../machines/setup-registry.js';
 import { runOnHere } from '../machines/run-on.js';
 import { envHere, needEnvSend, receiveEnv } from '../machines/env-send.js';
 import { checkDrop, downloadThere, readPieceHere, receivePiece, sendPiece } from '../machines/uploads.js';
+import { placeFolder, walkFolder } from '../machines/upload-folders.js';
 import { editorHere } from '../machines/open.js';
 import { PREVIEW_PX, previewHere } from '../machines/previews.js';
 import { execHere } from '../machines/exec.js';
@@ -124,7 +124,7 @@ export const MACHINE_HANDLERS = {
   },
   'machines.devices': (s) => needMachines(s).devicesInSet(),
   'machines.forget': (s, id) => needMachines(s).forget(id),
-  'machines.ready.start': (s, origin, name) => readyingOf(s, () => machinesOf(s)?.hereName() ?? os.hostname()).start(origin, name),
+  'machines.ready.start': (s, origin, name, plastic) => readyingOf(s, () => machinesOf(s)?.hereName() ?? os.hostname()).start(origin, name, plastic),
   'machines.ready.status': (s, id) => readyingOf(s).status(id) ?? null,
   'machines.ready.install': (s, id) => readyingOf(s).install(id),
   'machines.setup.start': (s, id) => setupWatchOf(s).start(id),
@@ -138,6 +138,9 @@ export const MACHINE_HANDLERS = {
   'machines.upload.put': (s, id, piece) => receivePiece(s, id, piece),
   'machines.upload.send': (s, id, n, file, off, opts) => sendPiece((method, args) => needMachines(s).door.call(id, method, args), n, file, off, opts?.env ? { env: true } : {}),
   'machines.upload.check': (_s, files) => Promise.all(files.map((f) => checkDrop(f))),
+  'machines.upload.walk': (_s, dir) => walkFolder(dir),
+  'machines.upload.folder': async (s, id, name, files) => (await needMachines(s).door.call(id, 'machines.upload.place', [name, files])) as { path: string },
+  'machines.upload.place': (_s, name, files) => placeFolder(name, files),
   'machines.download.piece': (_s, file, off) => readPieceHere(file, off),
   'machines.exec': (s, command, opts) => execHere({ command, ...(opts?.cwd ? { cwd: opts.cwd } : {}), ...(opts?.timeoutSec ? { timeoutSec: opts.timeoutSec } : {}) }, { store: s.store }),
   'machines.ask': (s, ask) => askHere(ask, askDeps(s)),
@@ -164,8 +167,7 @@ export const MACHINE_HANDLERS = {
   'machines.secrets': (s, id, on) => needMachines(s).keepSecrets(id, on),
   'machines.settingsSync': (s) => needMachines(s).settingsSync(),
   'machines.settingsSync.clear': (s) => needMachines(s).clearSettingsConflicts(),
-  'machines.standIn': (s, id, allow) => needAlwaysOn(s).allowStandIn(id, allow),
-  'machines.alwaysOn.status': (s) => needAlwaysOn(s).view(),
+  'machines.standIn': (s, id, allow) => needMachines(s).allowStandIn(id, allow),
   'machines.outbox': (s, id, channel) => needMachines(s).outbox.list(id, channel),
   'machines.outbox.add': (s, id, call) => leaveForMachine(needMachines(s), id, call.method, call.args),
   'machines.outbox.cancel': (s, id) => needMachines(s).outbox.cancel(id),

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 import type { View } from '@beluga/core/store.js';
 import type { SocketClient } from '@beluga/ipc/socket-client.js';
 import type { MachineView } from '@beluga/machines/machines.js';
-import type { ReadyRun } from '@beluga/machines/ready-model.js';
+import type { PlasticReady, ReadyRun } from '@beluga/machines/ready-model.js';
 import { readyLine } from '@beluga/machines/ready-model.js';
 import { type Route, projectThere, routeWork } from '@beluga/machines/route.js';
 import { toast, type UiStore, useBeluga } from '../lib/beluga.js';
@@ -10,6 +10,7 @@ import { useActions } from '../lib/actions.js';
 import { thisComputer, upFirst } from '../lib/os-words.js';
 import { runsOnFor } from '../chat/RunsOn.js';
 import { runtimeIn } from '../chat/my-agent.js';
+import { carryImages } from './carry-images.js';
 import { ensureMachine, machineClientOf } from './pane-clients.js';
 import { onMachine, paneOf, sameView } from './pane-model.js';
 import { currentMachines, refreshMachines } from './use-machines.js';
@@ -123,14 +124,23 @@ export async function reachNow(home: SocketClient, machine: MachineView, runtime
 /** The project's id on that computer: there already, or made ready there (each step shown). */
 async function projectOn(id: string, client: SocketClient, machine: MachineView, project: { readonly id: string; readonly name: string }, d: StartDeps): Promise<string> {
   const origin = ((await d.home.call('projects.origin', project.id).catch(() => null)) as string | null) ?? undefined;
-  return projectReadyOn(client, machine, { name: project.name, ...(origin ? { origin } : {}) }, (run) => patchStart(id, { phase: 'ready', run, client }));
+  const plastic = origin?.startsWith('plastic:') ? await plasticReady(d.home, project.id) : undefined;
+  return projectReadyOn(client, machine, { name: project.name, ...(origin ? { origin } : {}), ...(plastic ? { plastic } : {}) }, (run) => patchStart(id, { phase: 'ready', run, client }));
+}
+
+/** A Plastic project's branch here, and whether its tasks leave the art out: the other computer's workspace is made the same. */
+export async function plasticReady(home: SocketClient, projectId: string): Promise<PlasticReady | undefined> {
+  const p = home.store.getState().projects.find((x) => x.id === projectId);
+  if (!p?.base) return undefined;
+  const choice = (await home.call('projects.copyChoice', projectId).catch(() => null)) as { use?: string } | null;
+  return { branch: p.base, ...(choice?.use === 'lean' ? { codeOnly: true } : {}) };
 }
 
 /**
  * A project (by its git origin, else its name) on a computer: there already, or got ready there
  * from its origin, each step of that run told to `onRun` → its id there. Move To uses it too (BLG-806).
  */
-export async function projectReadyOn(client: SocketClient, machine: MachineView, project: { readonly name: string; readonly origin?: string }, onRun?: (run: ReadyRun) => void): Promise<string> {
+export async function projectReadyOn(client: SocketClient, machine: MachineView, project: { readonly name: string; readonly origin?: string; readonly plastic?: PlasticReady }, onRun?: (run: ReadyRun) => void): Promise<string> {
   const { origin } = project;
   // There already: the project with the same origin (as the computer reports its projects), else the same name.
   const named = projectThere(machine, project) ?? project.name;
@@ -138,7 +148,7 @@ export async function projectReadyOn(client: SocketClient, machine: MachineView,
   if (known) return known.id;
   // Not there: the computer gets it ready from its origin.
   if (!origin) throw new Error(`${project.name} has no git origin here to get it from, so ${machine.name} can’t get it`);
-  let run = (await client.call('machines.ready.start', origin, project.name)) as ReadyRun;
+  let run = (await client.call('machines.ready.start', origin, project.name, ...(project.plastic ? [project.plastic] : []))) as ReadyRun;
   onRun?.(run);
   let heard = Date.now();
   while (run.state !== 'done') {
@@ -159,11 +169,12 @@ export async function projectReadyOn(client: SocketClient, machine: MachineView,
   return run.projectId;
 }
 
-/** Make it with the computer's client → its page there. */
-async function make(client: SocketClient, projectId: string | undefined, what: WorkToStart): Promise<View> {
+/** Make it with the computer's client → its page there. Pictures pasted on this Mac go there first (carry-images.ts). */
+async function make(home: SocketClient, client: SocketClient, projectId: string | undefined, what: WorkToStart): Promise<View> {
   switch (what.kind) {
     case 'worktree': {
-      const id = (await client.call('workspaces.startWorktree', projectId!, what.text, what.opts as never)) as string | undefined;
+      const text = await carryImages(home, client, what.text);
+      const id = (await client.call('workspaces.startWorktree', projectId!, text, what.opts as never)) as string | undefined;
       if (!id) throw new Error('The worktree wasn’t made there');
       return { kind: 'workspace', id, tab: 'chat' };
     }
@@ -171,8 +182,9 @@ async function make(client: SocketClient, projectId: string | undefined, what: W
       // In the project there, or (none) in the computer's own chats, outside any project.
       const space = projectId ?? 'chats';
       const before = new Set(client.store.getState().projects.flatMap((p) => p.workspaces.map((w) => w.id)));
-      const [, , , opts] = chatStartArgs(space, what.text, what.pick);
-      await (opts ? client.call('workspaces.startChat', space, what.text, null, opts) : client.call('workspaces.startChat', space, what.text));
+      const text = await carryImages(home, client, what.text);
+      const [, , , opts] = chatStartArgs(space, text, what.pick);
+      await (opts ? client.call('workspaces.startChat', space, text, null, opts) : client.call('workspaces.startChat', space, text));
       // The computer shows its new chat on the screen that asked; else the chat that wasn't there before.
       const shown = client.store.getState().view;
       if (shown.kind === 'workspace' && !before.has(shown.id)) return shown;
@@ -214,7 +226,7 @@ async function sendQueued(client: SocketClient, home: SocketClient, page: View, 
   }
   for (const text of queued) {
     try {
-      await client.call('session.submit', text, { channel: `ws:${page.id}` });
+      await client.call('session.submit', await carryImages(home, client, text), { channel: `ws:${page.id}` });
     } catch (err) {
       toast(home, `Couldn’t send a waiting message: ${err instanceof Error ? err.message : String(err)}`, 'error');
       return;
@@ -242,7 +254,7 @@ export async function startThere(d: StartDeps, machine: MachineView, project: { 
     patchStart(id, { client });
     const projectId = project ? await projectOn(id, client, machine, project, d) : undefined;
     patchStart(id, { phase: 'starting' });
-    const page = await make(client, projectId, what);
+    const page = await make(d.home, client, projectId, what);
     if (page.kind === 'workspace') noteStarted(machine.id, `ws:${page.id}`);
     const now = startOf(id);
     const queued = now?.queued ?? [];

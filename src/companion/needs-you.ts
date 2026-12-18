@@ -1,6 +1,7 @@
 import { isExternalRequester } from '../core/trust.js';
 import type { Approval, DomainState, MemoryProposal, SkillProposal, ToolboxSuggestion, TransferAsk } from '../core/store.js';
 import { transmitLabel } from '../shared/transfer-policy.js';
+import { alwaysChoices } from '../core/approval-choices.js';
 import { OFFER_DETAIL, knockWords, offerWords } from '../core/team/model.js';
 import { teamEnvDetail, teamEnvWords, teamOfferWords, teamShareDetail, teamShareWords, wantedKeys } from '../shared/team-env.js';
 import type { PendingQuestion } from '../core/collab-store.js';
@@ -74,10 +75,10 @@ function approvalItem(state: DomainState, a: Approval): NeedsYou {
     actions: a.transfer ? transferActions(a, a.transfer) : [
       { label: a.kind === 'chain' ? 'Continue' : a.once ? 'Allow once' : 'Approve', tone: 'main', method: 'host.answerApproval', args: ['yes', a.id] },
       { label: a.kind === 'chain' ? 'Stop' : 'Decline', tone: 'danger', method: 'host.answerApproval', args: ['no', a.id] },
-      // A friend's request for a secret is asked each time: no Always.
-      ...(a.once ? [] : [{ label: 'Always', tone: 'plain' as const, method: 'host.answerApproval', args: ['always', a.id] }]),
-      // Your agent's Chrome in a project: Always for that project (a .env card keeps its Always on the Mac).
-      ...(a.once && a.project && a.kind === 'tool' ? [{ label: `Always for ${clip(a.project, 60)}`, tone: 'plain' as const, method: 'host.answerApproval', args: ['project', a.id] }] : []),
+      // The Mac's Always (B2-137), in the phone's words; a .env card keeps its Always for the project on the Mac.
+      ...alwaysChoices({ ...a, ...(a.project ? { project: clip(a.project, 60) } : {}) })
+        .filter((c) => a.kind !== 'secret' || c.answer === 'always')
+        .map((c) => ({ label: c.answer === 'always' ? 'Always' : c.label, tone: 'plain' as const, method: 'host.answerApproval', args: [c.answer, a.id] })),
     ],
   };
 }
@@ -210,7 +211,7 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
       id: `plan:${plan.id}:stalled:${taskId}`,
       kind: 'decision',
       // What it said last is usually what it waits on you for: shown first, with what to do.
-      title: clip(w.said ? `“${titles.get(taskId) ?? 'A task'}” needs you` : `“${titles.get(taskId) ?? 'A task'}” ${w.answered ? 'stopped on your answer' : 'stopped twice'}: resume it?`, 500),
+      title: clip(w.said ? `“${titles.get(taskId) ?? 'A task'}” needs you` : `“${titles.get(taskId) ?? 'A task'}” ${w.answered ? 'stopped on your answer' : w.cutOff ? 'was cut off when Beluga stopped' : 'stopped twice'}: resume it?`, 500),
       // Claude's own words: no code on the phone, as its answers (stripCode).
       detail: clip(w.said ? `It says: “${plainLine(w.said, 300)}” Do what it asks, then Resume it.` : w.reason, 64_000),
       ...at,
@@ -747,6 +748,19 @@ function memoryProposalItems(state: DomainState): NeedsYou[] {
   });
 }
 
+/** A Plastic main folder that couldn't take a merged task's work by itself (B2-146): why, until it updates. */
+function mainStuckItems(state: DomainState): NeedsYou[] {
+  return Object.entries(state.mainStuck ?? {}).map(([projectId, s]) => ({
+    id: `main-stuck:${projectId}:${s.at}`,
+    kind: 'request' as const,
+    title: clip(`${s.project}: the main folder didn’t update after ${s.task} merged`, 500),
+    detail: clip(s.why, 64_000),
+    from: clip(s.project, 100),
+    askedAt: s.at,
+    actions: [{ label: 'Got It', tone: 'main' as const, method: 'needs.dismiss', args: [`main-stuck:${projectId}:${s.at}`] }],
+  }));
+}
+
 /** Everything waiting for you, in no order and uncut (needsYou sorts and keeps 50), minus what you dismissed. */
 export function allNeeds(state: DomainState): NeedsYou[] {
   const dismissed = state.dismissedNeeds ?? [];
@@ -779,6 +793,7 @@ export function waitingNeeds(state: DomainState): NeedsYou[] {
     ...skillProposalItems(state),
     ...memoryProposalItems(state),
     ...promptItems(state.prompts),
+    ...mainStuckItems(state),
   ];
 }
 

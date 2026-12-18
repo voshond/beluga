@@ -1,3 +1,4 @@
+import { planInto } from '../../../../src/shared/plan-done.js';
 import type { BoardState } from '../../../../src/core/board/model.js';
 import type { Actor } from '../../../../src/core/board/model.js';
 import { AUTONOMY_INFO, type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanBody, type PlanEvent, type PlanMilestone, type PlanPr, type PlansState, diffBodies, draftRepoPlan, isMultiRepo, milestoneDeps, milestoneRepos, planBranchFor, planRepos, planTitle, prRef, proposedRepos, reviewState, shownBody, startsByItself } from '../../../../src/core/plans/model.js';
@@ -807,7 +808,7 @@ function shipHeadline(plan: Plan, branch: string, pr: PlanPr | undefined, done: 
   const n = pr ? `#${pr.number}` : 'the pull request';
   switch (a.kind) {
     case 'local':
-      return { who: 'you', text: `Every milestone passed: merge ${branch} into main here` };
+      return { who: 'you', text: `Every milestone passed: merge ${branch} ${planInto(branch)}` };
     case 'status':
       return { who: 'you', text: `Every milestone passed: move the plan’s tasks to ${a.status === 'done' ? 'Done' : 'In Review'}` };
     case 'agent':

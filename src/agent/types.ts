@@ -1,5 +1,7 @@
+import type { MergeHowMethod } from '../shared/merge-how.js';
 import type { ChatRef } from '../shared/chat-ref.js';
 import type { LeanPlace, TurnPlace } from './lean-prompt.js';
+import type { CarriedPlace, PlasticTaskPlace } from './prompt.js';
 import type { ChatAnswerRequest } from '../core/chat/claude-prompt.js';
 import type { ScriptFix, SetupFix, WorkedOutScripts } from './setup-fixer.js';
 import type { DraftContext, TaskDraft } from './task-drafter.js';
@@ -58,6 +60,11 @@ export interface AgentRunInput {
    * this computer only: kept beside the chat, never sent anywhere (see core/step-book.ts).
    */
   readonly onStep?: (record: StepRecord) => void;
+  /**
+   * The run closed at its time limit with background commands of the main conversation still
+   * running (B2-161): what each was for. Closing the run stops them, so their result never comes.
+   */
+  readonly onShellsStopped?: (jobs: readonly string[]) => void;
   /** Model for this run (an alias like "sonnet" or a full id); unset: the default. */
   readonly model?: string;
   readonly effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
@@ -348,7 +355,8 @@ export interface PlanTools {
   get(): string;
   write(body: import('../core/plans/edit.js').BodyInput): string;
   update(ops: readonly import('../core/plans/edit.js').PlanOp[], reason?: string): string;
-  gate(milestone: string, verdict: 'pass' | 'fail', notes: string): string;
+  /** `checked`: the commit it checked and the worktree it checked in (kept for a re-check after a fail). */
+  gate(milestone: string, verdict: 'pass' | 'fail', notes: string, checked?: { readonly commit?: string; readonly worktree?: string }): string;
   /** The draft's reviewer records what it found (see core/plans/draft-review.ts). */
   review?(findings: readonly import('../core/plans/model.js').ReviewFinding[]): string;
   start(task: string): Promise<string>;
@@ -489,6 +497,8 @@ export interface SetupTools {
   readonly brief: string;
   set(command: string, why: string): string;
   name?(name: string): Promise<string>;
+  /** How this worktree's setup is going, in words; `wait`: until it ends (or a few minutes pass). */
+  status?(wait: boolean): Promise<string>;
 }
 
 /**
@@ -632,7 +642,7 @@ export interface AgentPlace {
   /** `stays`: a read-only thread (core/threads) stays read-only: it cannot move itself into a worktree. */
   readonly askOnly?: { readonly project: string; readonly stays?: boolean };
   /** With askOnly, for one run: Claude brings the default branch up to date (git syncing only; see sync-main.ts). */
-  readonly syncMain?: { readonly branch: string; readonly upstream: string };
+  readonly syncMain?: { readonly branch: string; readonly upstream: string; readonly plastic?: boolean; readonly native?: boolean };
   /** With askOnly: a hidden worktree Claude may edit to fix a conflict there (see policy.ts). */
   readonly fixup?: string;
   /**
@@ -644,8 +654,16 @@ export interface AgentPlace {
   readonly shipped?: { readonly number: number; readonly url?: string; readonly into: string };
   /** Its pull request is open (BLG-840): the run pushes its commits there (see prompt.ts buildCommitAppend). */
   readonly openPr?: OpenPr;
+  /** Its pull request merged and nothing was opened since (BLG-1451): where and how, so Claude never guesses. */
+  readonly mergedPr?: MergedPr;
   /** Straight to main (no open PR): when its turn ends, Beluga lands its commits on this branch in the main folder. */
   readonly landsOn?: string;
+  /** Its project is shared on Plastic, not on a git remote: no pull requests, main is checked in to Plastic from Beluga. */
+  readonly plastic?: true;
+  /** A Plastic project's task (no git): it checks in to its own branch (prompt.ts buildPlasticTaskAppend). */
+  readonly plasticTask?: PlasticTaskPlace;
+  /** Local changes that came along as it started (B2-57): named to the agent, which commits or checks in only what its task needs. */
+  readonly carried?: CarriedPlace;
   /** How its pull request titles are written (the project's naming rule, else Settings'; BLG-1033). */
   readonly prTitleRule?: string;
   /** A fork of a friend's worktree (BLG-1017): what came with it, and what stayed on their computer (its `.beluga/fork.json`). */
@@ -676,6 +694,14 @@ export interface OpenPr {
   readonly push: boolean;
   /** Someone's fork's pull request, checked out here (BLG-756): nothing here can push to it. */
   readonly fork?: boolean;
+}
+
+/** A worktree's merged pull request, for its run (BLG-1451). `method` unset: GitHub didn't say. */
+export interface MergedPr {
+  readonly number: number;
+  readonly into: string;
+  readonly method?: MergeHowMethod;
+  readonly commits?: number;
 }
 
 export interface SubAgentEvent {
