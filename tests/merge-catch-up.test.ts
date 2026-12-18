@@ -29,6 +29,9 @@ beforeEach(() => {
   mkdirSync(repo);
   execFileSync('git', ['init', '--bare', '-q', '-b', 'main', origin]);
   git(repo, 'init', '-q', '-b', 'main');
+  // The squash commit is Beluga's, with the repo's identity: Linux (CI) has none to guess from the host name.
+  git(repo, 'config', 'user.email', 't@t');
+  git(repo, 'config', 'user.name', 'T');
   commitIn(repo, 'a.txt', 'one\n', 'init');
   git(repo, 'remote', 'add', 'origin', origin);
   git(repo, 'push', '-q', '-u', 'origin', 'main');
