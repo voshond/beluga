@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { THREAD_LIMIT_ROWS } from '../src/shared/threads.js';
+import { EDITABLE_PROMPTS } from '../src/shared/editable-prompts.js';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PANES, SETTINGS } from '../packages/mac/src/dialogs/settings-index.js';
@@ -144,7 +145,7 @@ const PANE_SOURCES: Record<string, string> = {
   general: [s('General', 'PictureRow', 'SignInRow'), fn(read('dialogs/UpdateSettings.tsx'), 'UpdateSettingsGroup')].join('\n'),
   account: read('dialogs/AccountSettings.tsx'),
   appearance: [s('Appearance'), read('dialogs/ThemePicker.tsx'), read('dialogs/ArchiveSettledRow.tsx')].join('\n'),
-  claude: [s('AgentPane', 'AgentsGroup'), ...['LaunchFlagsSettings', 'McpSettings', 'LocalModelsSettings', 'AcpAgentsSettings', 'ContextSettings', 'UsageLimitSettings', 'UsageSourceSettings', 'SubscriptionsSettings', 'ParallelSettings', 'ChatLimitSettings', 'AutopilotWaitSettings', 'HeavyWorkSettings'].map((f) => read(`dialogs/${f}.tsx`)), fn(read('dialogs/AgentThreadsSettings.tsx'), 'AgentThreadsSettings'), fn(read('dialogs/AgentThreadsSettings.tsx'), 'ThreadLimitsSettings'), ...THREAD_LIMIT_ROWS.map(({ label }) => `'${label}'`), `'${takeTurnsLabel()}'`].join('\n'),
+  claude: [s('AgentPane', 'AgentsGroup'), ...['LaunchFlagsSettings', 'McpSettings', 'LocalModelsSettings', 'AcpAgentsSettings', 'ContextSettings', 'UsageLimitSettings', 'UsageSourceSettings', 'SubscriptionsSettings', 'ParallelSettings', 'ChatLimitSettings', 'AutopilotWaitSettings', 'HeavyWorkSettings'].map((f) => read(`dialogs/${f}.tsx`)), fn(read('dialogs/AgentThreadsSettings.tsx'), 'AgentThreadsSettings'), fn(read('dialogs/AgentThreadsSettings.tsx'), 'ThreadLimitsSettings'), ...THREAD_LIMIT_ROWS.map(({ label }) => `'${label}'`), `'${takeTurnsLabel()}'`, read('dialogs/PromptsSettings.tsx'), ...EDITABLE_PROMPTS.map((p) => `'${p.name}'`)].join('\n'),
   skills: ['MachineNoteSettings', 'SharedSkillsSettings', 'AgentsDocSettings', 'BuiltInInstructions'].map((f) => read(`dialogs/agent-setup/${f}.tsx`)).join('\n'),
   starters: read('dialogs/StartersSettings.tsx'),
   notifications: ['dialogs/NotificationSettings.tsx', 'dialogs/sound/SoundSettings.tsx', 'dialogs/sound/TestNotification.tsx'].map(read).join('\n'),

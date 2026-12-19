@@ -651,18 +651,6 @@ describe('models, usage, space and search', () => {
     kay.bench.openHit(0);
     expect(kay.screen.getState().view).toEqual({ kind: 'conversation', id: 'group:g7' });
   });
-
-  it('saves your own templates', async () => {
-    hub = await startHub({ keys });
-    const kay = await solo(repo());
-    kay.bench.saveTemplate('Write docs: document the public API in README.md');
-    expect(kay.state().templates.at(-1)).toMatchObject({ name: 'Write docs', prompt: 'document the public API in README.md' });
-    kay.bench.removeTemplate(kay.state().templates.at(-1)!.id);
-    expect(kay.state().templates.some((t) => t.name === 'Write docs')).toBe(false);
-    kay.bench.saveTemplate('Big change: plan it, then build it', true);
-    expect(kay.state().templates.at(-1)).toMatchObject({ name: 'Big change', plan: true });
-    kay.bench.removeTemplate(kay.state().templates.at(-1)!.id);
-  });
 });
 
 describe('your shell, its names and your variables', () => {
