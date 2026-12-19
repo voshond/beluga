@@ -146,6 +146,7 @@ const PANE_SOURCES: Record<string, string> = {
   appearance: [s('Appearance'), read('dialogs/ThemePicker.tsx'), read('dialogs/ArchiveSettledRow.tsx')].join('\n'),
   claude: [s('AgentPane', 'AgentsGroup'), ...['LaunchFlagsSettings', 'McpSettings', 'LocalModelsSettings', 'AcpAgentsSettings', 'ContextSettings', 'UsageLimitSettings', 'UsageSourceSettings', 'SubscriptionsSettings', 'ParallelSettings', 'ChatLimitSettings', 'AutopilotWaitSettings', 'HeavyWorkSettings'].map((f) => read(`dialogs/${f}.tsx`)), fn(read('dialogs/AgentThreadsSettings.tsx'), 'AgentThreadsSettings'), fn(read('dialogs/AgentThreadsSettings.tsx'), 'ThreadLimitsSettings'), ...THREAD_LIMIT_ROWS.map(({ label }) => `'${label}'`), `'${takeTurnsLabel()}'`].join('\n'),
   skills: ['MachineNoteSettings', 'SharedSkillsSettings', 'AgentsDocSettings', 'BuiltInInstructions'].map((f) => read(`dialogs/agent-setup/${f}.tsx`)).join('\n'),
+  starters: read('dialogs/StartersSettings.tsx'),
   notifications: ['dialogs/NotificationSettings.tsx', 'dialogs/sound/SoundSettings.tsx', 'dialogs/sound/TestNotification.tsx'].map(read).join('\n'),
   // Its toolbar buttons' rows are made from HIDEABLE_BUTTONS, and so are their entries.
   workspaces: [s('Workspaces', 'HiddenProjectsGroup', 'BranchPrefixRow', 'PrTitleRow', 'FetchEveryRow', 'DoneButtonRow', 'ShipButtonRow'), read('dialogs/ProjectsHomeRow.tsx'), ...HIDEABLE_BUTTONS.map(([, label]) => `'${label}'`)].join('\n'),
@@ -156,6 +157,7 @@ const PANE_SOURCES: Record<string, string> = {
   people: [s('People'), read('network/NetworkSettings.tsx'), read('gateway/AccessSettings.tsx'), read('gateway/ChromeAccessSettings.tsx')].join('\n'),
   phone: read('phone/Phone.tsx'),
   external: read('dialogs/ExternalAgentsSettings.tsx'),
+  slack: read('dialogs/SlackSettings.tsx'),
   computers: read('dialogs/MachinesSettings.tsx'),
   voice: read('dialogs/VoiceSettings.tsx'),
   keyboard: read('dialogs/KeyboardSettings.tsx'),

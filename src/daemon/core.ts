@@ -35,6 +35,7 @@ import { launchReportBack } from '../core/chat-work/launch.js';
 import { launchDialogues } from '../core/dialogues/launch.js';
 import { launchSentinel } from '../core/sentinel/launch.js';
 import { launchInitiatives } from '../core/initiatives/launch.js';
+import { launchSlack } from '../core/slack/launch.js';
 import { launchTriage, sendAutomatic } from '../core/triage/launch.js';
 import { AutoContinue } from '../core/auto-continue.js';
 import { launchAssistant } from '../core/assistant/launch.js';
@@ -445,6 +446,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopDialogues = (): void => undefined;
   let stopSentinel = (): void => undefined;
   let stopInitiatives = (): void => undefined;
+  let stopSlack = (): void => undefined;
   let stopTriage = (): void => undefined;
   let stopAutoContinue = (): void => undefined;
   let stopAssistant = (): void => undefined;
@@ -540,6 +542,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     // Tools an older detection saved under a worktree's folder show in their project's Toolbox again.
     toolbox.adoptStrays();
     attachToolbox(session, toolbox);
+    // The Slack bot: a mention of @Beluga in your team's Slack starts work on your computer used last (docs/slack.md).
+    if (opts.network) stopSlack = launchSlack({ session, store, demo: Boolean(demo) });
     // A run that stopped on your usage limit is told to continue once the limit resets (shared/auto-continue.ts).
     if (opts.network) {
       // A child thread (core/threads) a stop reached is not sent on; one it sends on owes that turn to its parent.
@@ -669,6 +673,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     stopAssistant();
     stopThreads();
     stopInitiatives();
+    stopSlack();
     stopSentinel();
     stopTriage();
     stopAutoContinue();

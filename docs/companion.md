@@ -329,6 +329,9 @@ would do there (`PhoneComputer.notReady`, "gh and Claude") and how a Set Up goin
 is a Needs You item of kind `setup`, with the page to open on the phone and gh's code (`NeedsYou.link`),
 Claude's code sent back with `machines.setup.paste`, and Stop (`machines.setup.stop`). An older phone
 shows the detail, which says the link and the code; an older Mac sends none of these.
+1.79 (upstream's 1.73, B2-169): a task a plan made says In Plan in the phone's task list and on its page
+(`TaskSummary.inPlan`, from the board's In Plan label, which Beluga alone sets). The phone only shows it. An
+older Mac leaves it out, and an older phone drops it.
 - `chats` and `chat:<conversation>`: friends' DMs and channels.
 - `people`: friends, presence, their usage and what they let your agent do.
 

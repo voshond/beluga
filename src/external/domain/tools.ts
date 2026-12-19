@@ -441,11 +441,11 @@ export const GATED_TOOLS = [
   'workbench_share_scripts',
   'workbench_edit_pr_prompt',
   'workbench_reset_pr_prompt',
+  'workbench_edit_prompt',
+  'workbench_reset_prompt',
   'workbench_measure_disk',
   'workbench_check_agents',
   'workbench_search',
-  'workbench_save_template',
-  'workbench_remove_template',
   'terminals_global',
   'env_test_database',
   'env_test_bigquery',
@@ -468,6 +468,11 @@ export const GATED_TOOLS = [
   'network_set_enabled',
   'network_presence_set',
   'network_avatar_set',
+  'slack_manifest',
+  'slack_disconnect',
+  'slack_set_projects',
+  'slack_channels',
+  'slack_set_replies',
   'support_answer',
   'claude_code_steps',
   'claude_code_step',
@@ -1019,11 +1024,11 @@ export const TOOL_ACCESS: ToolAccess<ExternalTool> = {
   workbench_share_scripts: 'gated',
   workbench_edit_pr_prompt: 'gated',
   workbench_reset_pr_prompt: 'gated',
+  workbench_edit_prompt: 'gated',
+  workbench_reset_prompt: 'gated',
   workbench_measure_disk: 'gated',
   workbench_check_agents: 'gated',
   workbench_search: 'gated',
-  workbench_save_template: 'gated',
-  workbench_remove_template: 'gated',
   terminals_global: 'gated',
   env_test_database: 'gated',
   env_test_bigquery: 'gated',
@@ -1046,6 +1051,11 @@ export const TOOL_ACCESS: ToolAccess<ExternalTool> = {
   network_set_enabled: 'gated',
   network_presence_set: 'gated',
   network_avatar_set: 'gated',
+  slack_manifest: 'gated',
+  slack_disconnect: 'gated',
+  slack_set_projects: 'gated',
+  slack_channels: 'gated',
+  slack_set_replies: 'gated',
   support_answer: 'gated',
   claude_code_steps: 'gated',
   claude_code_step: 'gated',
@@ -1245,6 +1255,8 @@ export const NOT_EXPOSED: Readonly<Record<string, 'chat_only' | 'checker_only'>>
   resolve_question: 'chat_only',
   // An initiative's Define Success pass tries its queries read-only (BLG-141): external agents use sentinel_try_source.
   try_source: 'chat_only',
+  thread_archive: 'chat_only',
+  thread_delete: 'chat_only',
   // Your own agent's direct message to a friend, marked as written by it: an external agent has dm_send, under its grant.
   message_person: 'chat_only',
   // The chat tools act on your own chats (chat links). External agents are refused them.
@@ -1254,6 +1266,12 @@ export const NOT_EXPOSED: Readonly<Record<string, 'chat_only' | 'checker_only'>>
   send_to_chat: 'chat_only',
   wait_for_chat: 'chat_only',
   settle_chat: 'chat_only',
+  // Beluga controlling itself from your own agent's chat (core/chat-links/self-control.ts): Full Autopilot is
+  // only a person's to turn on for an external agent (external/coverage.ts). merge_worktree is an external tool
+  // of its own, under its grant, so it is not named here.
+  set_autopilot: 'chat_only',
+  // Your own runs archive and delete tasks without a card. An external agent has task_archive and task_remove, under its grant.
+  task_delete: 'chat_only',
   // Your own MCP servers, and a sign-in to one opened in your browser (BLG-353): for your own agent's runs only.
   mcp_servers: 'chat_only',
   mcp_sign_in: 'chat_only',

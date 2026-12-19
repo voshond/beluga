@@ -15,7 +15,6 @@ import { ProjectSettingsSheet } from './ProjectSettingsSheet.js';
 import { ToolboxSheet } from './ToolboxSheet.js';
 import { PullRequestSheet } from './PullRequestSheet.js';
 import { RemoteWorktreeSheet } from './RemoteWorktreeSheet.js';
-import { TemplatesSheet } from './TemplatesSheet.js';
 
 /**
  * Menus the Mac app shows its own way: a confirmation is an alert, an invite is a form, a person is a popover… A menu kind
@@ -46,7 +45,6 @@ export const NATIVE_MENUS: NativeMenus = {
   scripts: ProjectSettingsSheet,
   toolbox: ToolboxSheet,
   pr: PullRequestSheet,
-  templates: TemplatesSheet,
   remote_ws: RemoteWorktreeSheet,
   model: ModelSheet,
   welcome: WelcomeSheet,

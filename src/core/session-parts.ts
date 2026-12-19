@@ -10,6 +10,7 @@ import { runtimeChoices } from '../shared/agent-runtimes.js';
 import type { SessionOptions, Session } from './session.js';
 import { appContextsOf } from '../mcp-apps/contexts.js';
 import { threadsOf } from './threads/launch.js';
+import { selfControlFor } from './chat-links/self-control.js';
 import { needTriage } from './triage/launch.js';
 import type { ModelChoice } from './work-store.js';
 import { WorkspaceController } from './workspace-controller.js';
@@ -339,9 +340,9 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       sentinelChat: (channel, from) => sentinelOf(session)?.chatPlace(channel, from),
       initiativeChat: (channel, from, opts) => initiativesOf(session)?.chatRun(channel, from, opts),
       initiativeModel: (channel) => initiativesOf(session)?.chats.modelOf(channel),
-      confirmTool: (toolName, input) => sentinelOf(session)?.confirmWords(toolName, input),
       plans: (channel, from, said, chain) => plansOf(session)?.forRun(channel, from, said, chain),
       threads: (channel) => threadsOf(session)?.forRun(channel),
+      ...selfControlParts(session, workspaces),
       settleAfterRun: (channel, by) => needTriage(session).settleAfterRun(channel, by),
       threadChoice: (way) => session.setPrefs(way === 'thread' ? { agentThreads: true } : { threadOffer: 'move' }),
       appContext: (channel) => appContextsOf(session).take(channel),
@@ -532,3 +533,12 @@ const runsWell = (command: readonly string[] | undefined, env: Readonly<Record<s
     if (!command) return resolve(false);
     execFile(command[0]!, command.slice(1), { windowsHide: true, env, timeout: SIGN_OUT_MS, shell: /\.(cmd|bat)$/i.test(command[0]!) }, (err) => resolve(!err));
   });
+
+/** Beluga controls itself: your own agent merges, sets Full Autopilot and restores a chat it messages, as you do in the app. */
+function selfControlParts(session: Session, ctl: WorkspaceController | undefined): Pick<ConstructorParameters<typeof AgentHost>[0], 'selfControl' | 'restoreChat'> {
+  if (!ctl) return {};
+  return {
+    selfControl: (channel) => selfControlFor(channel, { state: () => session.store.getState(), selfId: () => session.selfId, merge: (id, o) => ctl.merge(id, o), setAutopilot: (c, on) => session.setAutopilot(c, on) }),
+    restoreChat: (id) => ctl.restoreForMessage(id),
+  };
+}

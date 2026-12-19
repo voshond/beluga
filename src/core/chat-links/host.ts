@@ -48,6 +48,10 @@ export interface HostChatLinksDeps {
   readonly searchSources?: () => readonly SearchSource[];
   /** Load a chat's saved conversation. */
   readonly load: (channel: string) => void;
+  /** Bring an archived chat of yours back for a message to it (service.ts). */
+  readonly restore?: ChatSendDeps['restore'];
+  /** A chat's saved conversation, read without loading it (search_chats). */
+  readonly history?: (channel: string) => readonly LogItem[] | undefined;
   /** How many messages from chats wait at this chat. */
   readonly queuedFromChats: (channel: string) => number;
   /** Put a message from another of your chats in its chat (the host's lanes). */
@@ -84,6 +88,7 @@ export class HostChatLinks {
       agentIn: (channel) => this.agentIn(channel),
       terminalDriving: (channel) => deps.terminalDriving?.(channel) ?? false,
       load: deps.load,
+      ...(deps.restore ? { restore: deps.restore } : {}),
       system: (channel, text, level) => deps.store.dispatch({ type: 'system', channel, level, text }),
       askChain: deps.askChain,
       cancelChain: deps.cancelChain,

@@ -24,6 +24,7 @@ import type { Bitmap } from '../image/bitmap.js';
 import { type CollabAction, type CollabState, initialCollab, reduceCollab } from './collab-store.js';
 import { type SearchState, type WorkAction, type WorkState, initialWork, reduceWork } from './work-store.js';
 import { type NetworkAction, type NetworkSlice, initialNetwork, reduceNetwork } from './network-store.js';
+import { type SlackAction, type SlackSlice, initialSlack, reduceSlack } from './slack/model.js';
 import { type SupportAction, type SupportSlice, initialSupport } from './support-store.js';
 import { type ClaudeCodeAction, type ClaudeCodeSlice, initialClaudeCode, reduceClaudeCode } from './claude-code/model.js';
 import { type GatewayAction, type GatewaySlice, initialGateway, reduceGateway } from './gateway/model.js';
@@ -222,6 +223,8 @@ export interface MergedMark {
   readonly method?: MergeHowMethod;
   /** How many of the PR's commits went in. */
   readonly commits?: number;
+  /** Push main took an already merged worktree to `into`: the Mac adds it to the merged line above, not a line of its own. */
+  readonly pushed?: true;
 }
 
 /** A merged divider's words, where it's drawn as plain text (the phone, a log). */
@@ -488,7 +491,7 @@ export interface Toast {
   readonly level: 'info' | 'success' | 'warn' | 'error';
 }
 
-export type Overlay = 'help' | 'settings' | 'welcome' | 'clear' | 'model' | 'inbox' | 'templates' | 'handoff' | 'add_friend';
+export type Overlay = 'help' | 'settings' | 'welcome' | 'clear' | 'model' | 'inbox' | 'handoff' | 'add_friend';
 
 /** Preferences mirrored from ~/.beluga/settings.json (every key here is a settings key). */
 export interface Prefs {
@@ -613,6 +616,8 @@ export interface Prefs {
   readonly chatPlans: boolean;
   /** How your agents write their prose (shared/writing-style.ts): what each run is told. */
   readonly writingStyle: Settings['writingStyle'];
+  /** Starter prompts (shared/starters.ts): what goes with the first message of each new chat or worktree. */
+  readonly starters: Settings['starters'];
   /** Experimental features that are on (shared/experiments.ts), off until you turn each on. */
   readonly experiments: readonly string[];
   readonly subagents: Settings['subagents'];
@@ -849,7 +854,7 @@ export interface MainStuck {
  * Everything Beluga knows that isn't about a screen: the room, people, projects, conversations,
  * approvals… The core (the daemon) owns it and every client sees the same.
  */
-export interface DomainState extends CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice {
+export interface DomainState extends CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice {
   readonly room: string;
   readonly projects: readonly Project[];
   /** The first scan of the projects is done: a workspace that isn't in `projects` now is really gone. */
@@ -1068,6 +1073,7 @@ export type Action =
   | CollabAction
   | WorkAction
   | NetworkAction
+  | SlackAction
   | ClaudeCodeAction
   | GatewayAction
   | FriendShareAction
@@ -1153,6 +1159,7 @@ export const DEFAULT_PREFS: Prefs = {
   panelWrap: true,
   chatPlans: false,
   writingStyle: WRITING_STYLE_DEFAULT,
+  starters: [],
   experiments: [],
   subagents: 'full',
   hiddenButtons: [],
@@ -1222,6 +1229,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     ...initialCollab,
     ...initialWork,
     ...initialNetwork,
+    ...initialSlack,
     ...initialSupport,
     ...initialClaudeCode,
     ...initialGateway,
@@ -1777,7 +1785,6 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'pr':
     case 'setup':
     case 'search':
-    case 'templates':
     case 'terminal':
     case 'terminal_exit':
     case 'terminal_report':
@@ -1830,6 +1837,9 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       const { [action.channel]: _gone, ...rest } = state.btw ?? {};
       return { ...state, btw: action.btw ? { ...rest, [action.channel]: action.btw } : rest };
     }
+    case 'slack':
+    case 'slack_mention':
+      return { ...state, ...reduceSlack(state, action) };
     case 'claude_code':
     case 'codex_sessions':
       return ccFinished(state, { ...state, ...reduceClaudeCode(state, action) });

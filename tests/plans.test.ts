@@ -697,7 +697,7 @@ describe('running a plan', () => {
       const said = await tools.start(id);
       expect(said, id).toContain('Don’t call plan_start_task for it again');
     }
-    expect(await tools.start('auth')).toMatch(/already started \(idle\): nothing to do/);
+    expect(await tools.start('auth')).toMatch(/already started \(stopped without finishing \(Beluga wakes it once\)\): nothing to do/);
     expect(await tools.start('receipts')).toMatch(/can’t start yet: .*Beluga starts it by itself/);
     expect(await tools.start('refund-api')).toMatch(/can’t start yet: .*Beluga starts it by itself/);
     // Nothing was started twice.
@@ -706,8 +706,8 @@ describe('running a plan', () => {
     t.board.update(issue(t, 'Auth on payment routes').id, { status: 'done' }, t.me);
     await tick(5);
     expect(await tools.start('auth')).toMatch(/is done: nothing to start/);
-    // Still refused, saying why and not to try again: the user's task, or one that isn't there.
-    await expect(tools.start('keys')).rejects.toThrow(/the user’s.*Don’t call plan_start_task/);
+    // The user's task is said like any other; only one that isn't there is refused.
+    expect(await tools.start('keys')).toMatch(/can’t start yet: .*Don’t call plan_start_task/);
     await expect(tools.start('nope')).rejects.toThrow(/no task "nope" in this plan \(its tasks: auth, retries/);
   });
 

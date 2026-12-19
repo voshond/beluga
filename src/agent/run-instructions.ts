@@ -19,6 +19,9 @@ import { prTitleRuleText } from '../shared/naming.js';
 import { WRITING_STYLE_DEFAULT, buildWritingStyleAppend } from '../shared/writing-style.js';
 import { buildChatLinkAppend, buildViewAppend } from './view-prompt.js';
 import { buildAgentUiAppend } from './agent-ui-prompt.js';
+import { customPrompt } from '../workspaces/prompts.js';
+
+const ownInstructions = (): string | undefined => customPrompt('own-instructions');
 
 type PieceContext = {
   readonly input: AgentRunInput;
@@ -53,7 +56,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
   { id: 'views', label: 'Views', when: 'Every run', source: 'src/agent/view-prompt.ts', text: (c) => buildViewAppend(Boolean(c.input.terminal)), sample: () => buildViewAppend() },
   { id: 'writing', label: 'Writing style', when: 'Every run, unless Writing style is Off', source: 'src/shared/writing-style.ts', text: (c) => c.input.writingBrief ?? '', sample: () => buildWritingStyleAppend(WRITING_STYLE_DEFAULT) },
   { id: 'chat-link', label: 'This chat’s address', when: 'Runs in a chat, with chat links on', source: 'src/agent/view-prompt.ts', text: (c) => (c.input.chatLink ? buildChatLinkAppend(c.input.chatLink) : '') },
-  { id: 'chat-send', label: 'Messages to other chats', when: 'Your own runs, with chat links on', source: 'src/agent/prompt.ts', text: (c) => (c.input.chatTools && !c.input.askChats && !c.input.chatTools.readsOnly ? buildChatSendAppend() : ''), sample: () => buildChatSendAppend() },
+  { id: 'chat-send', label: 'Messages to other chats', when: 'Your own runs, with chat links on', source: 'src/agent/prompt.ts', text: (c) => (c.input.chatTools && !c.input.askChats && !c.input.chatTools.readsOnly ? buildChatSendAppend({ selfControl: Boolean(c.input.chatTools.merge) }) : ''), sample: () => buildChatSendAppend() },
   { id: 'chat-recall', label: 'Past conversations', when: 'Your own runs, with chat links on', source: 'src/agent/prompt.ts', text: (c) => (c.input.chatTools ? buildChatRecallAppend() : ''), sample: () => buildChatRecallAppend() },
   { id: 'task', label: 'Task brief', when: 'Runs with the task board (a worktree doing a task, a main folder)', source: 'src/core/board/prompt.ts', text: (c) => c.input.taskBrief ?? '' },
   { id: 'routing', label: 'Routed task run', when: 'A worktree doing a task, with Routed task runs on (Settings › Experimental)', source: 'src/core/board/routing.ts', text: (c) => c.input.routing?.brief ?? '' },
@@ -120,7 +123,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
     sample: () => buildServedAppend('i9arch'),
   },
   { id: 'keep', label: 'Processes that keep running', when: 'Worktree runs', source: 'src/agent/prompt.ts', text: (c) => (c.worktree ? buildKeepAppend(c.agent) : ''), sample: () => buildKeepAppend() },
-  { id: 'commit', label: 'Commit before ending', when: 'Worktree runs (not a plan’s, not in a main folder)', source: 'src/agent/prompt.ts', text: (c) => (c.worktree && !c.input.planBrief && !c.askOnly ? buildCommitAppend(c.input.place?.openPr, c.input.place?.landsOn, c.input.place?.shipped ? undefined : c.input.place?.mergedPr, c.input.place?.plastic, c.input.place?.plasticTask, c.input.place?.carried) : ''), sample: () => buildCommitAppend() },
+  { id: 'commit', label: 'Commit before ending', when: 'Worktree runs (not a plan’s, not in a main folder)', source: 'src/agent/prompt.ts', text: (c) => (c.worktree && !c.input.planBrief && !c.askOnly ? buildCommitAppend(c.input.place?.openPr, c.input.place?.landsOn, c.input.place?.shipped ? undefined : (c.input.place?.mergedPr ?? c.input.place?.mergedHere), c.input.place?.plastic, c.input.place?.plasticTask, c.input.place?.carried) : ''), sample: () => buildCommitAppend() },
   {
     id: 'pr-title',
     label: 'Pull request title rule',
@@ -173,6 +176,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
   },
   { id: 'terminal', label: 'Terminal view', when: 'The agent’s own terminal in Beluga', source: 'src/agent/terminal-prompt.ts', text: (c) => (c.input.terminal ? buildTerminalAppend() : ''), sample: () => buildTerminalAppend() },
   { id: 'remote-client', label: 'Driven from another computer', when: 'Runs your app started from another computer', source: 'src/agent/run-instructions.ts', text: (c) => (c.input.env?.BELUGA_REMOTE_CLIENT ? buildRemoteClientAppend() : ''), sample: () => buildRemoteClientAppend() },
+  { id: 'own-instructions', label: 'Your own instructions', when: 'Every run, after the rest (Settings › Agent › Prompts)', source: 'Settings › Agent › Prompts', text: () => buildOwnInstructionsAppend(ownInstructions()), sample: () => buildOwnInstructionsAppend('Answer in plain words.') },
 ];
 
 /** Your login shell as the system has it (Codex runs commands in that one, not $SHELL); $SHELL when it can't say. */
@@ -192,6 +196,11 @@ export function runInstructions(input: AgentRunInput, ownerName: string, agent?:
   const askOnly = Boolean(input.place?.askOnly);
   const ctx: PieceContext = { input, ownerName, ...(agent ? { agent } : {}), askOnly, worktree: Boolean(input.env?.KLAUD_WORKTREE), shell };
   return INSTRUCTION_PIECES.map((piece) => piece.text(ctx)).join('');
+}
+
+/** Your own instructions (Settings › Agent › Prompts, BLG-1509): last, after Beluga's. Empty: nothing. */
+export function buildOwnInstructionsAppend(text: string | undefined): string {
+  return text?.trim() ? `\n\nYour owner's own instructions for every run (they wrote these in Settings › Agent › Prompts):\n${text.trim()}` : '';
 }
 
 /**
