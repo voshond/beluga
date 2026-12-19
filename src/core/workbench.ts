@@ -1667,7 +1667,7 @@ export class Workbench {
 
   /** Where each editable prompt stands (Settings › Agent › Prompts). */
   refreshPrompts(): void {
-    this.deps.store.dispatch({ type: 'prompts', prompts: promptStates() });
+    this.deps.store.dispatch({ type: 'editable_prompts', prompts: promptStates() });
   }
 
   /** Open your PR instructions in your editor (created with the built-in text the first time). */

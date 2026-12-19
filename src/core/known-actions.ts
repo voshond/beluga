@@ -135,7 +135,7 @@ const KNOWN = {
   power_saving: true,
   pr: true,
   pr_custom: true,
-  prompts: true,
+  editable_prompts: true,
   prefs: true,
   projects: true,
   projects_loaded: true,

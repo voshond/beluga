@@ -5,7 +5,7 @@ import { type AgentRef, type BodyInput, type BodyOf, CLAUDE_AGENT, type ChatOrig
 import { type ChatRef, isAddressableChannel, parseChatRef } from '../../shared/chat-ref.js';
 import { oneLine } from '../gateway/model.js';
 import type { SearchSource } from '../search.js';
-import type { Store } from '../store.js';
+import type { LogItem, Store } from '../store.js';
 import { peerSendAccess } from './access.js';
 import { chatMessageAsker, chatMessagePrompt, withoutSkillMentions } from './message-prompt.js';
 import { type SourceReaders, originSeenBy, originSeenByAll } from './private-title.js';

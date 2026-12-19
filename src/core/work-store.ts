@@ -254,7 +254,7 @@ export interface WorkState {
   /** You customized the pull request instructions. */
   readonly prCustom: boolean;
   /** Each editable prompt: built-in, or your copy (stale: the built-in text changed since) (BLG-1509). */
-  readonly prompts: readonly PromptState[];
+  readonly editablePrompts: readonly PromptState[];
   /** The GitHub CLI is installed and signed in (undefined: not checked yet). */
   readonly gh?: boolean;
   /** People you picked a trust level for in earlier sessions. */
@@ -295,7 +295,7 @@ export type WorkAction =
   | { type: 'font_choices'; fonts: readonly string[] }
   | { type: 'env_keys'; keys: EnvKeys }
   | { type: 'pr_custom'; custom: boolean }
-  | { type: 'prompts'; prompts: readonly PromptState[] }
+  | { type: 'editable_prompts'; prompts: readonly PromptState[] }
   | { type: 'gh'; ok: boolean }
   | { type: 'remembered'; people: Settings['people'] };
 
@@ -329,7 +329,7 @@ export const initialWork: WorkState = {
   fontChoices: [],
   envKeys: NO_ENV_KEYS,
   prCustom: false,
-  prompts: [],
+  editablePrompts: [],
   remembered: {},
 };
 
@@ -376,8 +376,8 @@ export function reduceWork(state: WorkState, action: WorkAction): WorkState {
       return { ...state, search: { ...state.search, ...action.search } };
     case 'pr_custom':
       return { ...state, prCustom: action.custom };
-    case 'prompts':
-      return { ...state, prompts: action.prompts, prCustom: action.prompts.some((p) => p.id === 'pull-request' && p.custom) };
+    case 'editable_prompts':
+      return { ...state, editablePrompts: action.prompts, prCustom: action.prompts.some((p) => p.id === 'pull-request' && p.custom) };
     case 'gh':
       return { ...state, gh: action.ok };
     case 'remembered':

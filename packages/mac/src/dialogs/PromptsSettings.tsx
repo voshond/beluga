@@ -12,7 +12,7 @@ function promptDetail(prompt: EditablePrompt, state: PromptState | undefined): s
 /** Settings › Agent › Prompts (BLG-1509): each prompt Beluga sends, editable, with Reset back to the built-in text. */
 export function PromptsGroup() {
   const api = useApi();
-  const prompts = useApp((st) => st.prompts);
+  const prompts = useApp((st) => st.editablePrompts);
   return (
     <Group title="Prompts">
       {EDITABLE_PROMPTS.map((prompt) => {
