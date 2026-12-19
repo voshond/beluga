@@ -130,6 +130,7 @@ export const PHONE: Record<Method, Side> = {
   'files.readImage': 'mac',
   'files.readImageFile': 'mac',
   'files.version': 'mac',
+  'files.localImage': 'mac',
   'files.read': 'mac',
   'files.readRange': 'mac',
 
@@ -268,14 +269,14 @@ export const PHONE: Record<Method, Side> = {
   'workbench.refreshPrs': 'mac',
   'workbench.editPrPrompt': 'mac',
   'workbench.resetPrPrompt': 'mac',
+  'workbench.editPrompt': 'mac',
+  'workbench.resetPrompt': 'mac',
   'workbench.measureDisk': 'mac',
   // Setting up your agents (onboarding, Settings › Agent): the Mac's.
   'workbench.checkAgents': 'mac',
   'workbench.agentSignIn': 'mac',
   'workbench.search': 'mac',
   'workbench.openHit': 'mac',
-  'workbench.saveTemplate': 'mac',
-  'workbench.removeTemplate': 'mac',
   'terminals.shell': 'mac',
   'terminals.global': 'mac',
   'terminals.sshHosts': 'mac',
@@ -383,6 +384,7 @@ export const PHONE: Record<Method, Side> = {
   'network.groups.decline': 'phone',
   'network.presence.set': 'phone',
   'network.presence.get': 'phone',
+  'network.presence.used': 'mac',
   // Setting your picture is the Mac's (Settings); the phone can show everyone's.
   'network.avatar.set': 'mac',
   'network.avatar.get': 'phone',
@@ -400,6 +402,16 @@ export const PHONE: Record<Method, Side> = {
   'network.messages.edit': 'phone',
   'network.messages.react': 'phone',
   'network.clear': 'phone',
+
+  'slack.manifest': 'mac',
+  'slack.setup': 'mac',
+  'slack.connectLink': 'mac',
+  'slack.answerLink': 'mac',
+  'slack.disconnect': 'mac',
+  'slack.setProjects': 'mac',
+  'slack.pause': 'mac',
+  'slack.channels': 'mac',
+  'slack.setReplies': 'mac',
 
   // ---- supporting Beluga: the star ask is the Mac's (it opens GitHub there)
   'support.answer': 'mac',

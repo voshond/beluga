@@ -1,4 +1,5 @@
 import { type RuntimeChoice, runtimeChoices } from '../shared/agent-runtimes.js';
+import type { PromptState } from '../shared/editable-prompts.js';
 import type { NoticeKind, NoticeTag } from './notify.js';
 import type { ArchivePhase } from '../workspaces/archive.js';
 import type { ToolReport } from '../workspaces/toolbox.js';
@@ -195,15 +196,6 @@ export interface SearchState {
   readonly searched: number;
 }
 
-/** A saved way to start a task. */
-export interface Template {
-  readonly id: string;
-  readonly name: string;
-  readonly prompt: string;
-  /** Plan first. */
-  readonly plan?: boolean;
-  readonly builtIn?: boolean;
-}
 
 /** Who drives a conversation from its terminal (BLG-534). */
 export interface AgentTermState {
@@ -237,7 +229,6 @@ export interface WorkState {
   readonly prs: Readonly<Record<string, PullRequest>>;
   readonly setup: Readonly<Record<string, SetupRun>>;
   readonly search: SearchState;
-  readonly templates: readonly Template[];
   /** Terminal programs running or kept after they ended (id → its title). */
   readonly terminals: Readonly<Record<string, string>>;
   /** Terminal programs that ended (id → exit code; null: killed or couldn't start). */
@@ -262,6 +253,8 @@ export interface WorkState {
   readonly envKeys: EnvKeys;
   /** You customized the pull request instructions. */
   readonly prCustom: boolean;
+  /** Each editable prompt: built-in, or your copy (stale: the built-in text changed since) (BLG-1509). */
+  readonly editablePrompts: readonly PromptState[];
   /** The GitHub CLI is installed and signed in (undefined: not checked yet). */
   readonly gh?: boolean;
   /** People you picked a trust level for in earlier sessions. */
@@ -287,7 +280,6 @@ export type WorkAction =
   | { type: 'pr'; id: string; pr?: PullRequest }
   | { type: 'setup'; id: string; run?: SetupRun }
   | { type: 'search'; search: Partial<SearchState> }
-  | { type: 'templates'; templates: readonly Template[] }
   | { type: 'terminal'; id: string; title?: string }
   | { type: 'terminal_exit'; id: string; code: number | null }
   | { type: 'terminal_report'; id: string; report: ToolReport }
@@ -303,6 +295,7 @@ export type WorkAction =
   | { type: 'font_choices'; fonts: readonly string[] }
   | { type: 'env_keys'; keys: EnvKeys }
   | { type: 'pr_custom'; custom: boolean }
+  | { type: 'editable_prompts'; prompts: readonly PromptState[] }
   | { type: 'gh'; ok: boolean }
   | { type: 'remembered'; people: Settings['people'] };
 
@@ -324,7 +317,6 @@ export const initialWork: WorkState = {
   prs: {},
   setup: {},
   search: { query: '', hits: [], searched: 0 },
-  templates: [],
   terminals: {},
   termExits: {},
   termReports: {},
@@ -337,6 +329,7 @@ export const initialWork: WorkState = {
   fontChoices: [],
   envKeys: NO_ENV_KEYS,
   prCustom: false,
+  editablePrompts: [],
   remembered: {},
 };
 
@@ -381,10 +374,10 @@ export function reduceWork(state: WorkState, action: WorkAction): WorkState {
       return { ...state, setup: action.run ? { ...state.setup, [action.id]: action.run } : without(state.setup, action.id) };
     case 'search':
       return { ...state, search: { ...state.search, ...action.search } };
-    case 'templates':
-      return { ...state, templates: action.templates };
     case 'pr_custom':
       return { ...state, prCustom: action.custom };
+    case 'editable_prompts':
+      return { ...state, editablePrompts: action.prompts, prCustom: action.prompts.some((p) => p.id === 'pull-request' && p.custom) };
     case 'gh':
       return { ...state, gh: action.ok };
     case 'remembered':

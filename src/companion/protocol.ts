@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 78 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 79 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -202,6 +202,7 @@ export const COMPANION_PROTO = { major: 1, minor: 78 } as const;
  * refuses the method, and the phone says the computer is away, as before.
  * 1.78 (BLG-1442): `machines.look` from the phone: rename one of your computers, or pick its icon, from
  * its section in Work. An older Mac refuses the method, and the phone offers no Rename.
+ * 1.79 (upstream's 1.73, B2-169): `TaskSummary.inPlan`: a task a plan made says In Plan. An older Mac leaves it out; an older phone drops it.
  */
 export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78 } as const;
 
@@ -1054,6 +1055,8 @@ export const TaskSummary = z.object({
    * ticked nor explained, so it stays out of review; `merged`: its work merged, so it stays out of Done.
    */
   needsChecks: z.object({ open: z.number().int().min(1), merged: z.literal(true).optional() }).optional(),
+  /** 1.79 (upstream's 1.73, B2-169): a plan made it (the board's In Plan label, Beluga's own): shown, never changed. */
+  inPlan: z.literal(true).optional(),
   updatedAt: ts,
 });
 export type TaskSummary = z.infer<typeof TaskSummary>;

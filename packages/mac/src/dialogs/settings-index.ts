@@ -1,4 +1,5 @@
 import type { IconName } from '../components/Icon.js';
+import { EDITABLE_PROMPTS } from '@beluga/shared/editable-prompts.js';
 import { ASSISTANT_TITLE } from '../../../../src/shared/assistant.js';
 import { takeTurnsLabel, thisComputer, trayName } from '../lib/os-words.js';
 import type { PaneInfo, SettingEntry, SettingsPane } from '../lib/settings-search.js';
@@ -13,6 +14,7 @@ export const PANES: ReadonlyArray<PaneInfo<SettingsPane> & { icon: IconName; key
   { id: 'appearance', label: 'Appearance', icon: 'eye', keywords: 'look themes colors colours display' },
   { id: 'claude', label: 'Agent', icon: 'spark', keywords: 'claude codex model ai' },
   { id: 'skills', label: 'Skills & instructions', icon: 'book', keywords: 'skills agents.md claude.md instructions prompt machine ssh nas' },
+  { id: 'starters', label: 'Starter Prompts', icon: 'fileText', keywords: 'prompt prompts system prompt first message instructions rules every chat worktree project always send' },
   { id: 'notifications', label: 'Notifications', icon: 'bell', keywords: 'alerts sounds' },
   { id: 'workspaces', label: 'Workspaces', icon: 'branch', keywords: 'worktrees projects git' },
   { id: 'terminal', label: 'Terminal', icon: 'terminal', keywords: 'shell console xterm' },
@@ -28,6 +30,7 @@ export const PANES: ReadonlyArray<PaneInfo<SettingsPane> & { icon: IconName; key
   { id: 'advanced', label: 'Advanced', icon: 'wrench', keywords: 'web access browser honcho memory user model' },
   { id: 'experimental', label: 'Experimental', icon: 'flask', keywords: 'labs beta early preview features try' },
   { id: 'about', label: 'About', icon: 'globe', keywords: 'version logs support' },
+  { id: 'slack', label: 'Slack', icon: 'slack', keywords: 'slack bot mention team workspace channel app' },
 ];
 
 type Entry = SettingEntry<SettingsPane>;
@@ -85,6 +88,11 @@ export const SETTINGS: readonly Entry[] = [
   ...rows('appearance', 'Low Power', [
     ['Low Power mode', 'Beluga does less and shows less to save the battery.', 'battery energy save power performance slow'],
     ['Stay awake while agents work', 'The display still turns off.', 'sleep awake caffeinate lid power idle'],
+  ]),
+  ...rows('appearance', 'Chats side by side', [
+    ['Project colour on headers', 'Each chat’s header takes a faint tint of its project’s colour.', 'split side by side panes header tint color colour project'],
+    ['Chats without the focus', 'As they are, a little greyed, or greyed.', 'split side by side panes dim grey gray greyed focus'],
+    ['Headers', 'Compact or roomy.', 'split side by side panes header compact roomy height'],
   ]),
   ...rows('appearance', 'Layout', [
     ['Text size', 'Bigger and smaller text, everywhere.', 'font size zoom bigger smaller scale'],
@@ -167,10 +175,11 @@ export const SETTINGS: readonly Entry[] = [
     ['Show the Scratch tab', 'Watch that folder live in the right panel.', 'scratch tab panel'],
   ]),
   ...rows('claude', 'Chat plans', [['A chat can run its own plan', 'The chat writes and runs a plan in its Plan tab.', 'plan chat close earlier plans tab']]),
-  ...rows('claude', 'Pull requests and templates', [
-    ['Pull request instructions', 'How your agent writes pull requests.', 'pr prompt github'],
-    ['Templates', 'Ways to start a task.', 'task templates start'],
-  ]),
+  ...rows('claude', 'Prompts', EDITABLE_PROMPTS.map((p): [string, string, string] => [p.name, p.detail, `prompt prompts instructions system edit reset ${p.id.replaceAll('-', ' ')}`])),
+
+  // Starter Prompts (BLG-1510): a group per place; projects' are made from your projects.
+  group('starters', 'Everywhere', 'Prompts for every new chat and worktree, in every project.', 'starter prompt all projects global system prompt'),
+  group('starters', 'Chats', 'Prompts for new chats outside a project.', 'starter prompt chat'),
 
   // Skills & instructions
   ...rows('skills', 'About this machine', [['Tell your agents about this computer', 'Added to every run you start here, never a friend’s.', 'machine ssh nas keys deploy access server local context']]),
@@ -343,6 +352,22 @@ export const SETTINGS: readonly Entry[] = [
   ...rows('external', 'Connected agents', [['Stop all agents', 'Ends their runs now. Their grants stay.', 'stop all']]),
   group('external', 'Activity', 'What agents did, and who decided.', 'audit log activity'),
   ...rows('external', 'Activity', [['Show', 'All, allowed, asked or refused.', 'filter']]),
+
+  // Slack
+  ...rows('slack', 'Set up Slack', [
+    ['Create the Slack app', 'Slack opens with Beluga’s app filled in. One app per team.', 'slack app manifest create bot new'],
+    ['Paste its two tokens', 'The Bot User OAuth Token and the App-Level Token.', 'slack token xoxb xapp bot app level oauth connect'],
+  ]),
+  ...rows('slack', 'Join from Slack', [['Have a Connect link from Slack?', 'Mention @Beluga in Slack: it sends you one.', 'slack connect link join teammate mention']]),
+  ...rows('slack', 'Connected', [
+    ['Slack workspace', 'Listening, standing by, or what went wrong.', 'slack team status listening standby disconnect'],
+    ['Mentions', 'On, or paused on all your computers for a while.', 'slack pause stop off disable temporarily resume mentions access'],
+    ['You in Slack', 'Linked from your first mention or direct message.', 'slack user me link dm'],
+  ]),
+  ...rows('slack', 'Where mentions go', [['Default project', 'For a mention that names no project.', 'slack channel project mention default']]),
+  group('slack', 'Update the Slack app', 'The team’s app needs a newer manifest for reactions, images and files.', 'slack update manifest permissions scopes reinstall files reactions'),
+  group('slack', 'Recent mentions', 'The last mentions this Beluga took.', 'slack mentions history recent'),
+  group('slack', 'Connect to Slack?', 'Confirm a Connect link a teammate’s Beluga sent you.', 'slack connect confirm link teammate'),
 
   // Phone
   group('computers', 'Where new work runs', 'This computer, one of yours, or the least busy.', 'run new work machine best available'),

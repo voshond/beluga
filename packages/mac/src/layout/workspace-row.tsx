@@ -21,6 +21,7 @@ import { scheduleMark } from '../chat/schedule-model.js';
 import { inSections, isPrStep, toolbarActions } from './toolbar-actions.js';
 import { askBeforeWork } from '../lib/work-confirm.js';
 import { chatLinkItems } from '../lib/chat-links.js';
+import { slackRepliesItems } from '../lib/slack-replies.js';
 import { isPlanAction, runPlanAction } from '../lib/plan-task.js';
 import { ExtrasName, Row, type RowExtras } from './sidebar-parts.js';
 import type { RowColor } from '../lib/row-colors.js';
@@ -37,6 +38,8 @@ import { useWorkspaceColor } from './row-color-view.js';
 import { lookBackItem } from '../lib/look-back.js';
 import { lookBackOffered } from '../lib/look-back-model.js';
 import { useAskedHere } from '../machines/AskedBy.js';
+import { openChatBeside } from './split/split-actions.js';
+import { besideOffered } from './split/split-model.js';
 import s from './Sidebar.module.css';
 import o from './other-worktrees.module.css';
 
@@ -50,10 +53,14 @@ export function workspaceItems(state: AppState, ws: Workspace, run: ReturnType<t
   const sections = inSections([...(primary ? [primary] : []), ...icons, ...more.flat()]);
   return [
     { label: 'Open', icon: 'chevronRight', onSelect: () => run({ type: 'open_ws', id: ws.id }) },
+    // Beside the chat on screen (BLG-1498); ⌥-click on the row does the same.
+    ...(besideOffered(state.view, ws.id) ? [{ label: 'Open Beside', icon: 'splitView' as const, keys: '⌥ Click', onSelect: () => openChatBeside(client, { run }, { kind: 'workspace', id: ws.id, tab: 'chat' }) }] : []),
     // Remind Me Later (and, with the categories on, Settle and the rest).
     ...triageItems(state, `ws:${ws.id}`, run, client),
     ...(renamable(ws) && rename ? [{ label: 'Rename…', icon: 'pencil' as const, onSelect: rename }] : []),
     ...(ws.kind === 'main' ? [] : chatLinkItems(state, client, `ws:${ws.id}`)),
+    // A chat started from Slack: whether it answers in the thread.
+    ...slackRepliesItems(state, client, `ws:${ws.id}`),
     ...(ws.kind === 'chat' && regenerate ? [{ label: regenerate.pending ? 'Regenerating title…' : 'Regenerate title', icon: 'refresh' as const, disabled: regenerate.pending, onSelect: regenerate.run }] : []),
     // Its colour in the sidebar (a project's, unless it has its own).
     ...(color ? [color] : []),
@@ -245,6 +252,11 @@ export const WorkspaceRow = memo(function WorkspaceRow({ ws, indent, fold, extra
               {ws.startedByAgent ? (
                 <span className={s.agentCount} title={`Started by ${ws.startedByAgent.name}, an external agent`} data-driven-by={ws.startedByAgent.id}>
                   <Icon name="plug" size={11} />
+                </span>
+              ) : null}
+              {ws.fromSlack ? (
+                <span className={s.agentCount} title={`Started from Slack, in ${ws.fromSlack.where}`} aria-label="From Slack" data-from-slack="">
+                  <Icon name="hash" size={11} />
                 </span>
               ) : null}
               {asked ? (

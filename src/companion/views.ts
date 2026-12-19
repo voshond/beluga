@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { splitStarters } from '../shared/starters.js';
 import { STILLS_DIR, STILL_SCHEME } from '../shared/preview/ref.js';
 import { SCRATCH_DIR } from '../shared/scratch-dir.js';
 import { dialogueHeader } from '../core/dialogues/view.js';
@@ -11,6 +12,7 @@ import { waitingNote } from '../core/friend-share-people.js';
 import { criteria, tally } from '../core/board/criteria.js';
 import { OFFER_DETAIL, offerWords, waitingOn, waitingWords, workingOn, workingWords } from '../core/team/model.js';
 import { type Issue, STATUS_INFO, findIssue, stageName, stageOf, stagesOf, actorName, activityText, assigneeName, boardName, boardOf, byStatus, isArchived, isEpic, isOwnBoard, isStartable, isVisiting, issueById, progressOf as boardProgress, reposOf, showsOn } from '../core/board/model.js';
+import { hasPlanLabel } from '../core/board/labels.js';
 import type { CcAgent } from '../core/claude-code/model.js';
 import type { PendingQuestion } from '../core/collab-store.js';
 import { heldNews } from '../core/threads/family.js';
@@ -24,7 +26,7 @@ import { verifyProgress } from '../core/plans/verify-progress.js';
 import { planOwnerOf } from '../core/plans/owner.js';
 import { boardOptions, branchState, notOnPr, worktreeTasks } from '../core/branch-state.js';
 import { worktreeSharedWith } from '../ui/worktree-share.js';
-import { type RunSummary, type Sentinel, type SentinelState, activeSentinelChat, chatSchedules, firstLine, isLive, isSentinelChat, lastRunOf, pausedWords, runsOf, scheduleSentence, sentinelById, sentinelChatTitle } from '../core/sentinel/model.js';
+import { type RunSummary, type Sentinel, type SentinelState, activeSentinelChat, awayWords, chatSchedules, firstLine, isLive, isSentinelChat, lastRunOf, pausedWords, runsOf, scheduleSentence, sentinelById, sentinelChatTitle } from '../core/sentinel/model.js';
 import { type Dashboard, type Tile, metricOf, outputLook, tileColumns, tileCompare, tileMetrics, tileOutput, tileStateIn, tileTitle } from '../core/sentinel/dashboard-model.js';
 import { documentMime, isDocumentKind, storageName, storageSources } from '../core/sentinel/columns.js';
 import { sentinelGraph } from '../core/sentinel/workflow.js';
@@ -542,6 +544,12 @@ function taskRunView(state: DomainState, mark: TaskRunMark): NonNullable<TurnVie
   };
 }
 
+/** A first message with starter prompts (BLG-1510): your words, then the prompts by name (the Mac opens them; the phone says which went). */
+function withStartersNamed(text: string): string {
+  const { words, starters } = splitStarters(text);
+  return starters.length ? `${words}\n\n_With ${starters.length === 1 ? 'a starter prompt' : `${starters.length} starter prompts`}: ${starters.map((x) => x.title).join(', ')}_` : text;
+}
+
 function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[], cc: ReadonlyMap<string, CcAgent> = new Map(), steer?: SteeredMessage, pictures: (prose: ProseView) => ProseView = (p) => p, appSteps?: ViewContext['appSteps']): TurnView | undefined {
   const me = myId(state);
   // A task-run notice saved as your message before BLG-1258: Beluga's line, not yours.
@@ -549,7 +557,7 @@ function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[
   if (oldNotice) return { id: item.id, who: 'system', name: 'Beluga', prose: proseOf(taskRunText(oldNotice)), ts: item.ts };
   if (item.type === 'chat') {
     const who = item.byAgent ? 'claude' : item.from === me ? 'you' : 'friend';
-    const prose = who === 'claude' ? pictures(proseOf(item.text)) : proseOf(item.text);
+    const prose = who === 'claude' ? pictures(proseOf(item.text)) : proseOf(withStartersNamed(item.text));
     const edit = who === 'you' && !steer && !item.via && !item.fromApp ? editOf(state, item.channel, item.text, prose) : undefined;
     const reactions = reactableChannel(item.channel) ? chipsView(state, chatReactions(item), me) : undefined;
     return { id: item.id, who, name: clip(who === 'you' ? myName(state) : item.name, 100), ...(who === 'claude' ? { agent: item.agent ?? CLAUDE_AGENT } : {}), ...(item.via ? { via: clip(item.via.name, 80) } : item.fromApp ? { via: clip(`the ${item.fromApp} app`, 80) } : {}), prose, ts: item.ts, ...(steer && who === 'you' ? { steer: { request: clip(steer.request, 200), waiting: steer.waiting } } : {}), ...(edit ? { edit } : {}), ...(reactableChannel(item.channel) ? { reactable: true } : {}), ...(reactions ? { reactions } : {}) };
@@ -679,7 +687,7 @@ function summaryOf(state: DomainState, conv: Conversation, waiting: ReadonlySet<
   const lastAgent = agents.at(-1);
   // A note about a steered message ("reads this after its current step") isn't the last thing said.
   const last = [...items].reverse().find((l) => (l.type === 'chat' || (l.type === 'agent' && !steerWaiting(l) && l.text !== STEERED_IN && l.text !== TAKEN_BACK)) && (l.type === 'chat' ? l.text : l.text || l.prompt));
-  const lastText = last?.type === 'chat' ? last.text : last?.type === 'agent' ? last.text || last.prompt || '' : '';
+  const lastText = last?.type === 'chat' ? splitStarters(last.text).words : last?.type === 'agent' ? last.text || last.prompt || '' : '';
   // A chat's threads have no row, here or on the Mac: what they need shows on the chat's.
   const held = conv.channel.startsWith('ws:') ? heldIn(state, conv.channel.slice(3)) : [];
   const asks = waiting.has(topic) || held.some((id) => waiting.has(`conv:ws:${id}`));
@@ -1312,6 +1320,7 @@ function taskSummary(state: DomainState, i: Issue, listedOn?: string): TaskSumma
     ...(stage !== STATUS_INFO[i.status].label ? { stage: clip(stage, 40) } : {}),
     ...(i.private ? { private: true as const } : {}),
     ...(held ? { needsChecks: held } : {}),
+    ...(hasPlanLabel(i.labels) ? { inPlan: true as const } : {}),
     updatedAt: Math.round(i.updatedAt),
   };
 }
@@ -1422,7 +1431,7 @@ function sentinelSummary(state: DomainState, s: SentinelState, sn: Sentinel): Se
     sentence: clip(scheduleSentence(sn.trigger, (id) => sentinelById(s, id)?.name), 300),
     paused: sn.paused,
     ...(pausedWords(sn) ? { pausedWhy: clip(pausedWords(sn)!, 300) } : {}),
-    ...(!sn.paused && s.troubles?.[sn.id] ? { trouble: clip(s.troubles[sn.id]!, 300) } : {}),
+    ...(sn.away ? { trouble: clip(awayWords(sn.away), 300) } : !sn.paused && s.troubles?.[sn.id] ? { trouble: clip(s.troubles[sn.id]!, 300) } : {}),
     ...(last ? { last: { state: last.state, headline: firstLine(last.headline, 300), at: Math.round(last.endedAt ?? last.startedAt) } } : {}),
     ...(next !== undefined && !sn.paused ? { nextAt: Math.round(next) } : {}),
     live: s.runs.some((r) => r.sentinelId === sn.id && isLive(r.state)),

@@ -286,14 +286,15 @@ export interface SentinelTools {
    * source runs it once first (BLG-304): saved only when it works, answered with a preview.
    */
   create(draft: import('../core/sentinel/tool-draft.js').ToolDraft): string | Promise<string>;
-  /** Runs one that's on (never a paused one). */
+  /** Runs it now. A paused one only from your own chats (it stays paused); never from a sentinel run or an external agent. */
   run(ref: string): string;
   /** Test its sources once, paused or not, without turning it on; what they find is kept → a preview. */
   test(ref: string): Promise<string>;
   /** Run a view source once, read-only, to look before writing a sentinel's query (the schema, a try) → its first rows. */
   trySource(source: unknown, project?: string): Promise<string>;
-  /** Pause-only: turning a sentinel on is the user's (the Mac or the phone), never Claude's. */
   pause(ref: string): string;
+  /** Turns a paused one on: your own agent in your chats only, never a sentinel run or an external agent. */
+  resume(ref: string): string;
   /** The whole sentinel, as material. */
   get(ref: string): string;
   /** Change it (a change to what it can do pauses one that was on); a source it adds or changes runs once first. */
@@ -402,8 +403,13 @@ export interface PlanRunInput {
 export interface ThreadTools {
   start(input: ThreadStartInput): Promise<string>;
   status(input: { readonly id?: string; readonly waitSec?: number }): Promise<string>;
-  message(input: { readonly id: string; readonly text: string; readonly mode?: 'queue' | 'steer' }): string;
+  /** A promise when the thread was archived: Beluga restores it first. */
+  message(input: { readonly id: string; readonly text: string; readonly mode?: 'queue' | 'steer' }): string | Promise<string>;
   stop(input: { readonly id: string; readonly reason?: string }): string;
+  /** Archive a thread under this chat, with the threads under it (lossless). */
+  archive(input: { readonly id: string }): Promise<string>;
+  /** Delete a thread under this chat for good, with the threads under it. `discard`: also when that loses work. */
+  remove(input: { readonly id: string; readonly discard?: boolean }): Promise<string>;
 }
 
 export interface ThreadStartInput {
@@ -480,6 +486,10 @@ export interface BoardTools {
   note(key: string | undefined, text: string): string;
   relate(key: string | undefined, relation: 'blocked_by' | 'blocks' | 'related', other: string, remove?: boolean): string;
   attachProof(key: string | undefined, proof: { readonly kind: 'image' | 'url' | 'file' | 'graph' | 'text'; readonly title: string; readonly path?: string; readonly url?: string; readonly body?: string }): string;
+  /** To the Archive (a Done or Canceled task). Your own runs only: never a friend's, an external agent's or a sentinel run's. */
+  archive?(key: string): string;
+  /** Delete a task for good. Your own runs only, as archive. */
+  remove?(key: string): string;
 }
 
 /** What a friend's task may look at on this Mac (see agent/task-tools.ts). */
@@ -656,6 +666,8 @@ export interface AgentPlace {
   readonly openPr?: OpenPr;
   /** Its pull request merged and nothing was opened since (BLG-1451): where and how, so Claude never guesses. */
   readonly mergedPr?: MergedPr;
+  /** Its work is already in main with no pull request (Merge into main, or by hand; BLG-1517): where, so Claude never says it isn't. */
+  readonly mergedHere?: MergedHere;
   /** Straight to main (no open PR): when its turn ends, Beluga lands its commits on this branch in the main folder. */
   readonly landsOn?: string;
   /** Its project is shared on Plastic, not on a git remote: no pull requests, main is checked in to Plastic from Beluga. */
@@ -702,6 +714,16 @@ export interface MergedPr {
   readonly into: string;
   readonly method?: MergeHowMethod;
   readonly commits?: number;
+}
+
+/** A worktree merged into main without a pull request (BLG-1517). */
+export interface MergedHere {
+  /** The branch it went into in the main folder ("main"). */
+  readonly into: string;
+  /** The remote branch that has it too ("origin/main"); unset: only in the main folder. */
+  readonly remote?: string;
+  /** Where it is pushed to when it isn't there yet ("origin/main"). */
+  readonly upstream?: string;
 }
 
 export interface SubAgentEvent {
@@ -955,6 +977,10 @@ export interface ChatTools {
   read(ref: string, opts: { readonly view?: 'messages' | 'activity'; readonly after?: string; readonly around?: string; readonly limit?: number }): string;
   /** Past messages from the chats this run may read, the best one per chat (core/chat-links/recall.ts): each hit with its chat, when, and the lines around it. */
   search(query: string, opts: { readonly state?: 'idle' | 'working' | 'archived'; readonly limit?: number; readonly order?: 'relevance' | 'newest' | 'oldest'; readonly after?: string; readonly before?: string }): string;
+  /** Merge a worktree of yours (a chat ref, a worktree id or name; none: this run's own) into its main folder. Your own runs only (core/chat-links/self-control.ts). */
+  merge?(ref: string | undefined, opts: { readonly push?: boolean }): Promise<string>;
+  /** Full Autopilot on or off in a chat of yours (none: this run's own). Your own runs only. */
+  autopilot?(on: boolean, ref?: string): string;
 }
 
 /** A preview checked before it's shown (preview/check.ts): whether it draws, in words, and where its picture is. */
