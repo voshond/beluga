@@ -52,6 +52,9 @@ function repo(): string {
   const dir = path.join(base, 'code', 'app');
   mkdirSync(dir, { recursive: true });
   git(dir, 'init', '-b', 'main');
+  // The app's own commits in this folder (a merge's) need an identity, which CI has none of.
+  git(dir, 'config', 'user.email', 't@t');
+  git(dir, 'config', 'user.name', 'T');
   writeFileSync(path.join(dir, 'README.md'), '# app\n');
   git(dir, 'add', '.');
   git(dir, 'commit', '-m', 'init');
