@@ -29,6 +29,7 @@ import { fileManager } from '../lib/os-words.js';
 import { ThreadsSection } from '../threads/ThreadsSection.js';
 import { UsageBreakdown, UsageToggle } from './UsageBreakdown.js';
 import { Panel } from './inspector-parts.js';
+import { WorktreesSection } from './WorktreesSection.js';
 import { SetupField } from './SetupField.js';
 import { ChatSchedules, useAssistantChannel } from '../chat/ChatSchedules.js';
 import { ApprovalActions } from '../chat/ApprovalActions.js';
@@ -184,6 +185,7 @@ function WorkspaceDetails({ id }: { id: string }) {
   return (
     <>
       <ThreadsSection id={id} />
+      <WorktreesSection id={id} />
       <Panel title="This workspace">
         <Field label="State">
           <span className={s[`tone_${st.tone}`]}>{st.label}</span>

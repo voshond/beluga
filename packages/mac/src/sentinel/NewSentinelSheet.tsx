@@ -11,6 +11,7 @@ import { MAC_SCOPE, describedName, iconOf, recipeWhen } from './sentinel-model.j
 import { useSentinelActions } from './use-sentinel.js';
 import s from './sentinel.module.css';
 import { ASSISTANT_TITLE, THIS_COMPUTER } from '@beluga/shared/assistant.js';
+import { useRunsWithHere } from '../factory/item/use-factory-item.js';
 
 type Way = 'describe' | 'recipe' | 'build';
 
@@ -30,6 +31,7 @@ const WAYS: ReadonlyArray<{ readonly value: Way; readonly label: string; readonl
 export function NewSentinelSheet({ projectId, way: first = 'describe', onMade, close }: { projectId?: string; way?: Way; onMade?: (id: string) => void; close: () => void }) {
   const a = useSentinelActions();
   const startDeps = useStartDeps();
+  const runsWithHere = useRunsWithHere();
   const all = useApp((st) => st.projects);
   const inView = useApp(projectOfView);
   const projects = useMemo(() => all.filter((p) => p.root && !p.error), [all]);
@@ -60,7 +62,7 @@ export function NewSentinelSheet({ projectId, way: first = 'describe', onMade, c
   };
   const make = async (draft: SentinelDraft): Promise<string | void> => {
     if (there({ kind: 'sentinel', draft: { ...draft } })) return;
-    const made = await a.act(() => a.create({ ...draft, projectId: where }));
+    const made = await a.act(() => a.create({ ...draft, projectId: where }, runsWithHere().runsWith));
     if (!made) return 'Couldn’t make it: see the message above';
     onMade?.(made.id);
     close();
@@ -71,7 +73,7 @@ export function NewSentinelSheet({ projectId, way: first = 'describe', onMade, c
     const text = words.trim();
     if (!text) return;
     if (there({ kind: 'sentinel', draft: { name: describedName(text), trigger: { kind: 'manual' }, steps: [] }, ask: text })) return;
-    const made = await a.act(() => a.create({ name: describedName(text), projectId: where, trigger: { kind: 'manual' }, steps: [] }));
+    const made = await a.act(() => a.create({ name: describedName(text), projectId: where, trigger: { kind: 'manual' }, steps: [] }, runsWithHere().runsWith));
     if (!made) return 'Couldn’t make it: see the message above';
     onMade?.(made.id);
     close();
@@ -83,7 +85,7 @@ export function NewSentinelSheet({ projectId, way: first = 'describe', onMade, c
     if (busy) return;
     if (there({ kind: 'sentinel', draft: { ...r.sentinel }, ...(r.then ? { then: { draft: { ...r.then.sentinel }, on: r.then.on } } : {}) })) return;
     setBusy(r.id);
-    const made = await a.act(() => a.create({ ...r.sentinel, projectId: where }));
+    const made = await a.act(() => a.create({ ...r.sentinel, projectId: where }, runsWithHere().runsWith));
     if (made && r.then) await a.act(() => a.create({ ...r.then!.sentinel, projectId: where, trigger: { kind: 'after', sentinelId: made.id, on: r.then!.on } }));
     setBusy(undefined);
     if (!made) return;

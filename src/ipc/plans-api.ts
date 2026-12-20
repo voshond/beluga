@@ -3,6 +3,7 @@ import { AgentRef } from '../protocol.js';
 import { AgentPick } from '../shared/settings-schema.js';
 import { AUTONOMIES, MAX_PARALLEL, MAX_PLAN_REPOS, PLAN_ROLES, TESTS_AT } from '../core/plans/model.js';
 import { PRIORITIES } from '../core/board/model.js';
+import { RunsWith } from '../shared/factory.js';
 
 /**
  * Plans in the API (see api.ts): the Mac app's Plans view and plan pages. You act as yourself;
@@ -33,8 +34,8 @@ const move = z.object({ id: z.string().regex(/^[0-9a-f]{16}$/).optional(), name:
 /** Your changes to a plan (the same ops Claude has). */
 export const PlanOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('retitle'), title: z.string().max(200).optional(), goal: z.string().max(4000).optional() }),
-  z.object({ op: z.literal('add_milestone'), milestone: z.object({ id: ref.optional(), title: z.string().min(1).max(200), goal: z.string().max(4000).optional(), criteria: lines.optional(), tasks: z.array(task).optional(), dependsOn: z.array(ref).optional(), repos: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional() }), after: ref.optional() }),
-  z.object({ op: z.literal('update_milestone'), id: ref, title: z.string().max(200).optional(), goal: z.string().max(4000).optional(), criteria: lines.optional(), autonomy: autonomy.nullable().optional(), dependsOn: z.array(ref).nullable().optional(), repos: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).nullable().optional() }),
+  z.object({ op: z.literal('add_milestone'), milestone: z.object({ id: ref.optional(), title: z.string().min(1).max(200), goal: z.string().max(4000).optional(), criteria: lines.optional(), tasks: z.array(task).optional(), dependsOn: z.array(ref).optional(), repos: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional(), agent: AgentRef.optional(), runsOn: z.string().min(1).max(200).optional() }), after: ref.optional() }),
+  z.object({ op: z.literal('update_milestone'), id: ref, title: z.string().max(200).optional(), goal: z.string().max(4000).optional(), criteria: lines.optional(), autonomy: autonomy.nullable().optional(), dependsOn: z.array(ref).nullable().optional(), repos: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).nullable().optional(), agent: AgentRef.nullable().optional(), runsOn: z.string().min(1).max(200).nullable().optional() }),
   z.object({ op: z.literal('remove_milestone'), id: ref }),
   z.object({ op: z.literal('add_task'), milestone: ref, task, after: ref.optional() }),
   z.object({ op: z.literal('update_task'), id: ref, patch: task.partial() }),
@@ -50,7 +51,8 @@ export const PLANS_API = {
   // `agent`: who works its milestones and tasks (BLG-497); none: your default. `planner` / `checker`: who plans it
   // and who checks it when not that agent (BLG-982). `fullAuto`: Full Autopilot, a stand-in answers for you (BLG-981).
   // No `projectId` (or `chats`): no project; the plan gets a new folder of its own, added as a project (BLG-37).
-  'plans.create': { args: z.tuple([z.object({ projectId: z.string().min(1).max(200).optional(), projectIds: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional(), goal: z.string().min(1), autonomy: autonomy.optional(), testsAt: z.enum(TESTS_AT).optional(), maxParallel: z.number().int().min(1).max(MAX_PARALLEL).optional(), agent: AgentPick.optional(), planner: AgentRef.optional(), checker: AgentRef.optional(), fullAuto: z.boolean().optional() })]) },
+  // `runsWith`: on a factory, what its work runs with (BLG-1572).
+  'plans.create': { args: z.tuple([z.object({ projectId: z.string().min(1).max(200).optional(), projectIds: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional(), goal: z.string().min(1), autonomy: autonomy.optional(), testsAt: z.enum(TESTS_AT).optional(), maxParallel: z.number().int().min(1).max(MAX_PARALLEL).optional(), agent: AgentPick.optional(), planner: AgentRef.optional(), checker: AgentRef.optional(), fullAuto: z.boolean().optional(), runsWith: RunsWith.optional() })]) },
   // Plan in this conversation (the composer's Plan with Tasks) → the plan.
   'plans.here': { args: z.tuple([z.string().min(1).max(200), autonomy.optional()]) },
   // The draft goes on the board (a new plan, or changes to one). Refused while it has open questions (BLG-8), unless `anyway`.
@@ -76,7 +78,8 @@ export const PLANS_API = {
   // Milestones and tasks already at work keep theirs → what happened, in words.
   'plans.setWorkAgent': { args: z.tuple([id, AgentPick.nullish()]) },
   // Who plays a part of the plan (BLG-982): planner, builder (= setWorkAgent) or checker; null: back to the builder's → in words.
-  'plans.setRoleAgent': { args: z.tuple([id, z.enum(PLAN_ROLES), AgentPick.nullish()]) },
+  // With a milestone (BLG-1558, builder only): that milestone's own builder; null: back to the plan's.
+  'plans.setRoleAgent': { args: z.tuple([id, z.enum(PLAN_ROLES), AgentPick.nullish(), ref.optional()]) },
   // Full Autopilot on or off (BLG-981): on, Autopilot and a stand-in agent answers what would wait on you → the plan.
   'plans.setFullAuto': { args: z.tuple([id, z.boolean()]) },
   'plans.tidyUp': { args: z.tuple([id, z.boolean()]) },

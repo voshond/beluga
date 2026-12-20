@@ -7,10 +7,11 @@ import { teamEnvDetail, teamEnvWords, teamOfferWords, teamShareDetail, teamShare
 import type { PendingQuestion } from '../core/collab-store.js';
 import type { TaskView as GwTask } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
-import { type Plan, isMultiRepo, planBranchFor, planPrFor, planTitle, prRef, reviewState, shipOrder, shippedIn } from '../core/plans/model.js';
+import { type Plan, isMultiRepo, planBranchFor, planPrFor, planTitle, prRef, reviewState, shipOrder, shippedIn, stuckLine } from '../core/plans/model.js';
 import { firstLine, sentinelById } from '../core/sentinel/model.js';
 import { type PlanView as PlanProgress, planView } from '../core/plans/progress.js';
 import { type NeedsYou, Topic } from './protocol.js';
+import { factoryNeeds } from '../factory/needs.js';
 import { questionSteps } from './question-steps.js';
 import { plainLine, stripCode } from './strip.js';
 import { promptItems } from './prompt-needs.js';
@@ -223,11 +224,12 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
     .map(([unitId, r]): NeedsYou => ({
       id: `plan:${plan.id}:rescue:${unitId}`,
       kind: 'stuck',
-      title: clip(`Stuck${titles.has(unitId) ? ` on “${titles.get(unitId)}”` : ''}`, 500),
-      detail: clip(r.tried.length ? `Beluga tried: ${r.tried.join('; ')}` : 'Beluga couldn’t move it on by itself', 64_000),
+      title: clip(stuckLine({ body: progress.body, rescue: { [unitId]: r } })?.text ?? 'Stuck', 500),
+      detail: clip(`${r.tried.length ? `Beluga tried: ${r.tried.join('; ')}` : 'Beluga couldn’t move it on by itself'}. ${stuckLine({ body: progress.body, rescue: { [unitId]: r } })?.todo ?? ''}`.trim(), 64_000),
       ...at,
       askedAt: r.at,
-      actions: [],
+      // Nobody checks it: Check Again is the way on, from the phone too.
+      actions: r.kind === 'checking' && titles.has(unitId) ? [{ label: 'Check Again', tone: 'main', method: 'plans.recheck', args: [plan.id, unitId] }] : [],
     }));
   // A merge conflict Claude couldn't fix (a milestone into the plan's branch, or main into it for its PR): ask it again.
   const merging = Object.entries(plan.merging ?? {}).filter(([, m]) => m.conflict?.stuck);
@@ -794,6 +796,7 @@ export function waitingNeeds(state: DomainState): NeedsYou[] {
     ...memoryProposalItems(state),
     ...promptItems(state.prompts),
     ...mainStuckItems(state),
+    ...factoryNeeds(state.factories),
   ];
 }
 

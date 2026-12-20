@@ -1,3 +1,4 @@
+import type { AgentRef } from '../../protocol.js';
 import { ESTIMATES, PRIORITIES, type Priority } from '../board/model.js';
 import { AUTONOMIES, type Autonomy, MAX_PLAN_REPOS, type PlanBody, type PlanDecision, type PlanDecisionEntry, decisionText, type PlanMilestone, type PlanRepoChange, type PlanTask, allTasks, reposWith, runOf } from './model.js';
 
@@ -62,6 +63,10 @@ export interface MilestoneInput {
   readonly dependsOn?: readonly string[];
   /** The repos it works in (project ids of the plan's); left out, the plan's primary. */
   readonly repos?: readonly string[];
+  /** Its own builder (BLG-1558): the agent and model its worktree starts on; left out, the plan's. */
+  readonly agent?: AgentRef;
+  /** Where it's built (BLG-1559): here, a computer's or factory's id, or best; left out, here. */
+  readonly runsOn?: string;
 }
 
 export interface BodyInput {
@@ -103,7 +108,7 @@ export interface DecisionInput {
 export type PlanOp =
   | { readonly op: 'retitle'; readonly title?: string; readonly goal?: string }
   | { readonly op: 'add_milestone'; readonly milestone: MilestoneInput; readonly after?: string }
-  | { readonly op: 'update_milestone'; readonly id: string; readonly title?: string; readonly goal?: string; readonly criteria?: readonly string[] | string; readonly autonomy?: Autonomy | null; readonly dependsOn?: readonly string[] | null; readonly repos?: readonly string[] | null }
+  | { readonly op: 'update_milestone'; readonly id: string; readonly title?: string; readonly goal?: string; readonly criteria?: readonly string[] | string; readonly autonomy?: Autonomy | null; readonly dependsOn?: readonly string[] | null; readonly repos?: readonly string[] | null; readonly agent?: AgentRef | null; readonly runsOn?: string | null }
   | { readonly op: 'remove_milestone'; readonly id: string }
   | { readonly op: 'add_task'; readonly milestone: string; readonly task: TaskInput; readonly after?: string }
   | { readonly op: 'update_task'; readonly id: string; readonly patch: Partial<TaskInput> }
@@ -228,8 +233,19 @@ function milestone(input: MilestoneInput, id: string, tasks: readonly PlanTask[]
     ...(input.autonomy && AUTONOMIES.includes(input.autonomy) ? { autonomy: input.autonomy } : {}),
     ...(input.dependsOn ? { dependsOn: [...new Set(input.dependsOn.map((d) => d.trim()).filter(Boolean))] } : {}),
     ...(repos.length ? { repos } : {}),
+    ...(input.agent?.runtime ? { agent: builderOf(input.agent) } : {}),
+    ...(runsOnOf(input.runsOn) ? { runsOn: runsOnOf(input.runsOn)! } : {}),
   };
 }
+
+/** Where a milestone runs, as kept: none for here. */
+const runsOnOf = (r: string | undefined): string | undefined => {
+  const t = r?.trim().slice(0, 200);
+  return t && t !== 'here' ? t : undefined;
+};
+
+/** A builder as kept: its runtime, label and model only (effort is left to Settings). */
+export const builderOf = (a: AgentRef): AgentRef => ({ runtime: a.runtime, label: a.label || a.runtime, ...(a.model ? { model: a.model } : {}) });
 
 /**
  * A whole plan from Claude: ids made where missing (from titles), and tasks Claude named before
@@ -253,7 +269,10 @@ export function normalizeBody(input: BodyInput, previous?: readonly (PlanBody | 
       held.set(`t:${tid}`, `“${oneLine(t.title ?? '', 120)}”, in milestone “${oneLine(m.title ?? '', 120)}”`);
       return task(t, tid, known.get(tid));
     });
-    return milestone(m, id, tasks);
+    // Its builder and where it runs, picked before and not named now, stay (BLG-1558, BLG-1559).
+    const before = previous?.flatMap((b) => b?.milestones ?? []).find((x) => x.id === id);
+    const kept = { ...(!m.agent && before?.agent ? { agent: before.agent } : {}), ...(m.runsOn === undefined && before?.runsOn ? { runsOn: before.runsOn } : {}) };
+    return milestone({ ...m, ...kept }, id, tasks);
   });
   const goal = block(input.goal, MAX_GOAL) ?? '';
   // Decisions are the plan's: a whole new plan that says none keeps the ones it had.
@@ -446,6 +465,8 @@ function applyOp(body: PlanBody, op: PlanOp, repos: readonly string[] | undefine
           ...(op.autonomy === null ? {} : (op.autonomy ?? m.autonomy) ? { autonomy: (op.autonomy ?? m.autonomy)! } : {}),
           ...(op.dependsOn === null ? {} : (op.dependsOn ?? m.dependsOn) ? { dependsOn: (op.dependsOn ?? m.dependsOn)! } : {}),
           ...(op.repos === null ? {} : (op.repos ?? m.repos) ? { repos: (op.repos ?? m.repos)! } : {}),
+          ...(op.agent === null ? {} : (op.agent ?? m.agent) ? { agent: (op.agent ?? m.agent)! } : {}),
+          ...(op.runsOn === null ? {} : (op.runsOn ?? m.runsOn) ? { runsOn: (op.runsOn ?? m.runsOn)! } : {}),
         },
         m.id,
         m.tasks,

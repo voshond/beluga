@@ -1,4 +1,6 @@
 import '@xyflow/react/dist/base.css';
+import { MilestoneBuilderChip } from './AgentRoles.js';
+import { MilestoneRunsOnChip } from './MilestoneRunsOn.js';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Background, BackgroundVariant, BaseEdge, type Edge, EdgeLabelRenderer, type EdgeProps, Handle, type Node, type NodeProps, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, useStore } from '@xyflow/react';
 import { AUTONOMY_INFO, draftRepoPlan, isMultiRepo, milestoneRepos, planRepos } from '@beluga/core/plans/model.js';
@@ -716,6 +718,8 @@ const MilestoneNode = memo(function MilestoneNode({ data }: NodeProps<Node<Miles
             {m.milestone.autonomy ? <span className={p.msAuto}>{AUTONOMY_INFO[m.autonomy].label}</span> : null}
             {/* Its lane names its repo: the chip only for a milestone whose work lands in several. */}
             {milestoneRepos(draftRepoPlan(data.plan), m.milestone).length > 1 ? <RepoChip plan={data.plan} milestone={m.milestone} /> : null}
+            <MilestoneBuilderChip m={m.milestone} />
+            <MilestoneRunsOnChip m={m.milestone} away={m.run.away} />
             {data.starting ? (
               <span className={c.starting} role="status">
                 <Working />

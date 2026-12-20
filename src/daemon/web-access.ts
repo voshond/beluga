@@ -68,6 +68,8 @@ export interface PublicLink {
   readonly link: JoinLink;
 }
 
+const isLoopbackHost = (host: string | undefined): boolean => !host || host === 'localhost' || /^127\./.test(host) || host === '::1';
+
 export interface WebAccessOptions {
   readonly door: WebSocketDoor;
   readonly root?: string;
@@ -80,6 +82,8 @@ export interface WebAccessOptions {
   readonly publicReach?: PublicReachOptions;
   /** How Tailscale is asked (tests use a fake binary). */
   readonly tailscaleReach?: TailscaleReachOptions;
+  /** A factory locked to its company's Tailscale (BLG-1582): why browsers off the tailnet are refused now, or undefined. */
+  readonly offTailnetRefused?: () => string | undefined;
 }
 
 export class WebAccess {
@@ -129,6 +133,8 @@ export class WebAccess {
 
   private async open(args: WebArgs): Promise<string> {
     checkBind(args);
+    const refused = this.opts.offTailnetRefused?.();
+    if (refused && !isLoopbackHost(args.host)) throw new Error(refused);
     await this.server?.close();
     this.server = undefined;
     const server = new WebServer({
@@ -154,7 +160,7 @@ export class WebAccess {
     if (!args.insecureHttp) this.remember();
     this.opts.log?.(`web UI on ${this.url}${server.root ? '' : ' (not built)'}`);
     // A public link follows the port it points at.
-    if (this.publicWanted) void this.public.start(this.args.port).catch((err: unknown) => this.opts.log?.(`web: public link: ${err instanceof Error ? err.message : String(err)}`));
+    if (this.publicWanted && !this.opts.offTailnetRefused?.()) void this.public.start(this.args.port).catch((err: unknown) => this.opts.log?.(`web: public link: ${err instanceof Error ? err.message : String(err)}`));
     if (this.tailscaleWanted) void this.tailscale.start(this.args.port).catch((err: unknown) => this.opts.log?.(`web: tailscale: ${err instanceof Error ? err.message : String(err)}`));
     return this.url;
   }
@@ -197,6 +203,8 @@ export class WebAccess {
    * until turned off.
    */
   async goPublic(): Promise<PublicLink> {
+    const refused = this.opts.offTailnetRefused?.();
+    if (refused) throw new Error(refused);
     await this.start();
     const port = this.loopbackPort('The public link');
     this.publicWanted = true;

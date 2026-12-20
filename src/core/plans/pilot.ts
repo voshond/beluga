@@ -1,16 +1,18 @@
 import { planInto } from '../../shared/plan-done.js';
 import { outsideActingAgent } from '../acting-agent.js';
 import type { AgentRef } from '../../protocol.js';
+import { agentName } from '../../shared/agent-label.js';
 import type { CombineResult } from '../../workspaces/git.js';
 import { type Actor, type BoardState, type Issue, answersTo } from '../board/model.js';
 import type { BoardWork } from '../board/work.js';
 import type { Action, Store } from '../store.js';
 import { openMilestone } from './apply.js';
 import { openMilestoneEpic } from './epics.js';
-import { type MilestoneAlong, type Plan, type PlanMerge, type PlanMilestone, type PlanPr, allTasks, isMultiRepo, milestoneRepos, openMilestones, planAutonomy, planBranchFor, planBranchName, planPrFor, planRepos, prRef, shipOrder, shippedIn, startsByItself } from './model.js';
+import { type MilestoneAlong, type Plan, type PlanMerge, type PlanMilestone, type PlanPr, type PlanRescue, allTasks, isMultiRepo, milestoneAgent, milestoneOfTask, milestoneRepos, openMilestones, planAutonomy, planBranchFor, planBranchName, planPrFor, planRepos, prRef, shipOrder, shippedIn, startsByItself, stuckLine } from './model.js';
 import type { PlanGit } from './plan-git.js';
 import { CLOSED, type Plans } from './plans.js';
 import { agentMoves } from './agent-sync.js';
+import { type AwayBrief, type AwayWork, type MilestonePlace, type MilestonePlaces, RemoteMilestones, awayCheckWords, awayPromptWords } from './remote-milestone.js';
 import { FINISHED, type MilestoneView, type PlanView, type TaskState, type TaskView, agentTasks, agentsAtWork, liveFrom, planView, startable, tidyOffer, waitingOnYou } from './progress.js';
 import { checkFailedPrompt, checkNudgePrompt, checkPrompt, taskStateWords, criteriaNeedCheck, fixupPrompt, mainFixupPrompt, mergeFixupPrompt, milestoneNextPrompt, milestonePrompt, milestoneWhere, checkedBranch, recapPrompt, type RepoCheck, repoChecks, stuckPrompt } from './prompt.js';
 import { hhmm } from '../../shared/clock.js';
@@ -101,6 +103,8 @@ export interface PilotDeps {
   readonly structure?: (plan: Plan) => void;
   /** How long a plan may sit quiet with Claude's work left before Beluga moves it along (default RESCUE_MS). */
   readonly rescueMs?: number;
+  /** Milestones built on another computer or a factory (BLG-1559): where they can run, and what reaches there. None: every milestone runs here. */
+  readonly away?: { readonly places: MilestonePlaces; readonly work: AwayWork; readonly pollMs?: number };
 }
 
 /** How many times the head Claude is asked to fix one task's combining conflict before it waits for you. */
@@ -145,7 +149,10 @@ const WAKES = new Set(['board_issue', 'board_remove', 'plan_put', 'agent_event',
 const EVENT_MS = 1000;
 /** A run that's under way (or waiting to be). */
 const RUNNING = new Set(['queued', 'awaiting_approval', 'started', 'answered']);
-const milestoneName = (plan: Plan, id: string): string => plan.body?.milestones.find((m) => m.id === id)?.title ?? id;
+/** A worktree branch's name from its words, as a local milestone's would be. */
+const awaySlug = (name: string): string => name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/, '') || 'milestone';
+const milestoneOf = (plan: Plan, id: string): PlanMilestone | undefined => plan.body?.milestones.find((m) => m.id === id);
+const milestoneName = (plan: Plan, id: string): string => milestoneOf(plan, id)?.title ?? id;
 const WS_PREFIX = 'ws:';
 const firstLine = (err: unknown): string => (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '';
 
@@ -299,6 +306,8 @@ export class PlanPilot {
   private readonly sentOn = new Map<string, { readonly sig: string; readonly after?: string; readonly count: number; readonly told?: boolean }>();
   /** Milestones whose Claude got tasks since it was last sent on (they're new to it). */
   private readonly handed = new Set<string>();
+  /** Milestones said to run here though they name another computer, as they work in several repos. */
+  private readonly saidAcross = new Set<string>();
   /** Tasks for you already passed to the forYou hook (`plan:task`). */
   private readonly toldYou = new Set<string>();
   /** The head Claude's check of a milestone under way (`plan:milestone` → its request). */
@@ -314,7 +323,11 @@ export class PlanPilot {
   /** Plans whose epics were made or caught up this session. */
   private readonly structured = new Set<string>();
 
+  /** Milestones built elsewhere (BLG-1559). */
+  private readonly remote?: RemoteMilestones;
+
   constructor(private readonly deps: PilotDeps) {
+    if (deps.away) this.remote = new RemoteMilestones({ plans: deps.plans, board: deps.work, places: deps.away.places, work: deps.away.work, ...(deps.now ? { now: deps.now } : {}), ...(deps.away.pollMs !== undefined ? { pollMs: deps.away.pollMs } : {}), changed: () => this.schedule() });
     this.watchdog = new TaskWatchdog({
       store: deps.store,
       plans: deps.plans,
@@ -636,6 +649,8 @@ export class PlanPilot {
     if (this.deps.git && this.branchesToMake(plan).length) return;
     const view = this.byMilestone ? this.syncAgents(plan) : this.view(plan);
     this.noteFinished(plan, view);
+    // A milestone built elsewhere and merged here: its worktree there goes now (BLG-1559).
+    this.remote?.tidy(plan, view);
     if (!view.open.length) return;
     // Every open milestone runs side by side; the limit on tasks (or milestones at work) at once is the whole plan's.
     for (const m of view.open) this.open(plan, m.milestone.id);
@@ -666,6 +681,11 @@ export class PlanPilot {
     const now = this.deps.now?.() ?? Date.now();
     const units: Array<{ readonly id: string; readonly m?: MilestoneView; readonly kind: StallKind }> = [];
     for (const m of view.open) {
+      // Built on another computer (BLG-1559): waiting for it, or its agent there, isn't stuck here.
+      if (this.remote?.holds(plan, m.milestone.id)) {
+        this.quietSince.delete(`${plan.id}:${m.milestone.id}`);
+        continue;
+      }
       const kind = stallOf(view, m);
       // Waiting for a free place under the plan's limit is queued, not stuck: it starts when one frees up.
       if (kind === 'working' && this.waitsForRoom(plan, view, m)) this.quietSince.delete(`${plan.id}:${m.milestone.id}`);
@@ -708,8 +728,11 @@ export class PlanPilot {
         this.deps.plans.note(plan.id, 'note', `${what} went quiet: ${did}`, { kind: 'beluga' });
         continue;
       }
-      rescue = { ...rescue, [unit.id]: { sig, kind: unit.kind, tries, total, at: now, tried, yours: true } };
-      const text = `Stuck on ${what}. Beluga tried: ${tried.join('; ') || 'nothing it could'}. It needs you now: open the plan's conversation${unit.m ? ', or Pass Anyway' : ''}.`;
+      const given: PlanRescue = { sig, kind: unit.kind, tries, total, at: now, tried, yours: true };
+      rescue = { ...rescue, [unit.id]: given };
+      // The same words as its page, row and NeedsYou card (stuckLine), with what was tried: said once, in its conversation too.
+      const line = stuckLine({ body: plan.body, rescue: { [unit.id]: given } });
+      const text = `${line?.text ?? `Stuck on ${what}`}. Beluga tried: ${tried.join('; ') || 'nothing it could'}. It needs you now: ${line ? line.todo.charAt(0).toLowerCase() + line.todo.slice(1) : 'open the plan’s conversation'}.`;
       this.deps.plans.note(plan.id, 'problem', text, { kind: 'beluga' });
       this.deps.system(plan.home, text);
     }
@@ -906,6 +929,11 @@ export class PlanPilot {
     for (const m of view.open) {
       const key = `${plan.id}:${m.milestone.id}`;
       if (m.state !== 'running' || this.launching.has(key)) continue;
+      // Built on another computer or a factory (BLG-1559): started, followed and brought home there.
+      if (this.remote?.handles(plan, m) && !this.acrossRepos(plan, m)) {
+        if (startsByItself(plan, m.autonomy)) this.remote.step(plan, m, (place) => this.awayBrief(plan.id, m.milestone.id, place));
+        continue;
+      }
       const todo = agentTasks(m).filter((t) => !FINISHED.has(t.state));
       const agent = m.agent;
       // Not begun anywhere (one already under way in a worktree of its own stays there).
@@ -990,6 +1018,37 @@ export class PlanPilot {
   }
 
   /**
+   * A milestone in several repos can't be built on another computer (its worktrees there would be one
+   * per repo): it runs here, and says so once (BLG-1559 with BLG-34).
+   */
+  private acrossRepos(plan: Plan, m: MilestoneView): boolean {
+    if (plan.runs[m.milestone.id]?.away || milestoneRepos(plan, m.milestone).length < 2) return false;
+    const key = `${plan.id}:${m.milestone.id}`;
+    if (!this.saidAcross.has(key)) {
+      this.saidAcross.add(key);
+      this.deps.plans.note(plan.id, 'note', `“${m.milestone.title}” works in several repos, so it runs here, not on ${m.milestone.runsOn}`, { kind: 'beluga' });
+    }
+    return true;
+  }
+
+  /** What a milestone built elsewhere takes there (BLG-1559): its tasks in order, its branch from the plan's as it is now, its builder and brief. */
+  private async awayBrief(planId: string, milestoneId: string, place: MilestonePlace): Promise<AwayBrief> {
+    const plan = this.deps.plans.need(planId);
+    const view = this.view(plan);
+    const m = view.milestones.find((x) => x.milestone.id === milestoneId);
+    if (!m) throw new Error('That milestone isn’t in the approved plan');
+    const tasks = agentTasks(m).filter((t) => (t.state === 'ready' || t.state === 'blocked') && t.issue);
+    const first = tasks.find((t) => t.state === 'ready');
+    if (!first?.issue) throw new Error(`Nothing of “${m.milestone.title}” can start yet`);
+    const ordered = [first, ...tasks.filter((t) => t !== first)];
+    const base = planBranchFor(plan, first.issue.projectId) ?? plan.branch ?? 'HEAD';
+    const name = `${first.issue.key} ${m.milestone.title}`;
+    const agent = milestoneAgent(plan, m.milestone);
+    const prompt = milestonePrompt(view, m, ordered, { only: m.autonomy === 'step', base }) + awayPromptWords(this.deps.away?.places.hereName?.() ?? 'the plan’s computer', place.name);
+    return { project: first.issue.projectId, name, branch: `beluga/${awaySlug(name)}`, base, ...(agent ? { agent } : {}), prompt, tasks: ordered.map((t) => t.task.id), issues: ordered.map((t) => t.issue!.id) };
+  }
+
+  /**
    * A milestone's one Claude: one worktree for its tasks (`only`: just these, when you start them
    * one by one), from the plan's branch (or what its first task builds on), and its brief.
    */
@@ -998,6 +1057,7 @@ export class PlanPilot {
     if (this.launching.has(key)) return 'Its agent is starting';
     this.launching.add(key);
     let ids: string[] = [];
+    let agent: AgentRef | undefined;
     try {
       const view = this.view(this.deps.plans.need(plan.id));
       const m = view.milestones.find((x) => x.milestone.id === milestoneId);
@@ -1012,8 +1072,8 @@ export class PlanPilot {
       // Moved here mid-milestone (BLG-806): from the branch its agent left on the other computer, its work so far.
       const resume = plan.runs[milestoneId]?.resumeFrom;
       const base = resume ?? (first.bases?.length ? planBranchFor(plan, first.issue.projectId) : first.base);
-      // The agent you started it with (BLG-506), else the plan's (BLG-497); none: your default.
-      const agent = pick ?? plan.agent;
+      // The agent you started it with (BLG-506), else the milestone's own (BLG-1558), else the plan's (BLG-497); none: your default.
+      agent = pick ?? milestoneAgent(plan, m.milestone);
       const name = `${first.issue.key} ${m.milestone.title}`;
       const ws = await this.deps.work.startShared(ids, name, { quiet: true, ...(base ? { base } : {}), ...(agent ? { agent } : {}) });
       // A milestone across repos: a worktree in each of its other repos too, its agent working in all of them.
@@ -1038,7 +1098,10 @@ export class PlanPilot {
       for (const id of ids) this.failed.add(id);
       const why = err instanceof Error ? err.message : String(err);
       for (const id of ids) this.startFailure.set(id, why.split('\n')[0]!.slice(0, 200));
-      this.deps.plans.note(plan.id, 'problem', `couldn’t start the agent for “${milestoneName(plan, milestoneId)}”: ${why}`, { kind: 'beluga' });
+      // A builder that can't run (BLG-1558) stays picked: the note names it, so it can be fixed or another picked.
+      const on = agent ? ` on ${agentName(agent, { model: true })}` : '';
+      const keep = agent && !pick && milestoneOf(plan, milestoneId)?.agent ? ` (it stays on ${agentName(agent, { model: true })}: make it able to run, or pick another builder for it)` : '';
+      this.deps.plans.note(plan.id, 'problem', `couldn’t start the agent for “${milestoneName(plan, milestoneId)}”${on}: ${why}${keep}`, { kind: 'beluga' });
       throw err;
     } finally {
       this.launching.delete(key);
@@ -1087,7 +1150,7 @@ export class PlanPilot {
       if (!this.deps.checkerChat) {
         // Asked first: if asking fails, the check isn't marked as asked (it's tried again).
         const repos = this.repoChecks(plan, m.milestone);
-        const id = this.deps.askClaude(checkPrompt(view, m, repos ? { repos } : {}), plan.home, false);
+        const id = this.deps.askClaude(checkPrompt(view, m, repos ? { repos } : {}) + awayCheckWords(m.run.away), plan.home, false);
         if (id) this.checkRuns.set(`${plan.id}:${m.milestone.id}`, id);
         this.deps.plans.checkAsked(plan.id, m.milestone.id);
         this.deps.system(plan.home, `Every task of “${m.milestone.title}” is finished: the agent is checking its pass criteria.`);
@@ -1130,7 +1193,7 @@ export class PlanPilot {
     // Passed (or asked) while the commit was read.
     const now = this.deps.plans.need(planId).runs[milestone.id];
     if (now?.passedAt || now?.checkAsked !== undefined) return;
-    const id = this.deps.askClaude(checkPrompt(view, m, { checker: own, ...(repos ? { repos } : {}), ...(commit ? { commit } : {}) }), channel, false);
+    const id = this.deps.askClaude(checkPrompt(view, m, { checker: own, ...(repos ? { repos } : {}), ...(commit ? { commit } : {}) }) + awayCheckWords(run?.away), channel, false);
     if (id) this.checkRuns.set(`${plan.id}:${milestone.id}`, id);
     this.deps.plans.checkAsked(plan.id, milestone.id);
     this.deps.system(plan.home, own ? `Every task of “${milestone.title}” is finished: a Claude of its own is checking its pass criteria. You can keep talking here.` : `Every task of “${milestone.title}” is finished: Claude is checking its pass criteria.`);
@@ -1247,6 +1310,13 @@ export class PlanPilot {
   /** Check a milestone again (a check that never came back, or work fixed since): the head Claude is asked anew. */
   recheck(planId: string, milestoneId: string): void {
     this.deps.plans.newRound(planId, milestoneId);
+    // A check you asked for again is a new start: if it goes quiet too, the ladder climbs from the bottom.
+    const rescue = this.deps.plans.need(planId).rescue;
+    if (rescue?.[milestoneId]) {
+      const { [milestoneId]: _gone, ...rest } = rescue;
+      this.deps.plans.setRescue(planId, Object.keys(rest).length ? rest : undefined);
+    }
+    this.quietSince.delete(`${planId}:${milestoneId}`);
     this.schedule();
   }
 
@@ -1406,8 +1476,8 @@ export class PlanPilot {
     try {
       const base = t.bases?.length ? await this.combinedBase(plan, t, issue) : t.base;
       if (t.bases?.length && !base) return `${issue.key} builds on several tasks: combining their branches hit a conflict, and the agent is fixing it`;
-      // The agent you started it with (BLG-506), else the task's own, else the plan's (BLG-497), else your default.
-      const agent = pick ?? issue.agent ?? plan.agent;
+      // The agent you started it with (BLG-506), else the task's own, else its milestone's (BLG-1558), else the plan's (BLG-497), else your default.
+      const agent = pick ?? issue.agent ?? milestoneAgent(plan, milestoneOfTask(plan.body, t.task.id));
       await this.deps.work.start(issue.id, { claude: true, quiet: true, ...(base ? { base } : {}), ...(agent ? { agent } : {}) });
       if (t.bases?.length) this.deps.plans.setCombining(plan.id, t.task.id, undefined);
       this.deps.plans.note(plan.id, 'started', `started ${issue.key} “${t.task.title}”${base ? ` from ${base}` : ''}`, by);

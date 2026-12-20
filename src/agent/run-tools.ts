@@ -19,6 +19,7 @@ import { createToolboxTools } from './toolbox-tools.js';
 import { createPromptTools } from './prompt-tools.js';
 import type { ToolSuite } from './tool-kit.js';
 import { createRoomTools } from './tools.js';
+import { isYourRun } from './policy.js';
 import type { AgentRunInput, RoomBridge } from './types.js';
 import { type ViewShelf, createViewTools } from './view-tools.js';
 
@@ -34,7 +35,7 @@ export function runToolSuites(input: AgentRunInput, bridge: RoomBridge, shelf: V
   // A friend's task brings the tools its owner allowed (the screen, device info) as a server of their own.
   const task = input.taskTools ? createTaskTools(input.taskTools) : undefined;
   return {
-    beluga: createRoomTools(bridge, askOnly ? input.continueInWorktree : undefined, askOnly ? undefined : input.setup, input.dialogue, input.runCards ? input.askUser : undefined),
+    beluga: createRoomTools(bridge, askOnly || input.place?.movesFor ? input.continueInWorktree : undefined, askOnly ? undefined : input.setup, input.dialogue, isYourRun(input), input.runCards ? input.askUser : undefined),
     ...(task ? { beluga_task: task } : {}),
     // Your own runs get the task board (core/board): the task they're doing, and tools to keep it true.
     ...(input.board ? { beluga_board: createBoardTools(input.board, { checkOnly: Boolean(input.boardCheckOnly) }) } : {}),
