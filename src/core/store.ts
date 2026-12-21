@@ -527,6 +527,8 @@ export interface Prefs {
   /** Who builds what you plan once you approve it (core/build-with.ts builderFor; undefined: the agent that planned it). */
   readonly buildWith?: AgentPick;
   readonly autoSetup: boolean;
+  /** Run the Claude Code on PATH, once it checks out, instead of the managed download (agent/claude-code-path.ts, #891). */
+  readonly claudeFromPath: boolean;
   /** What new worktrees' branches start with (`beluga/`; empty: none). */
   readonly branchPrefix: string;
   /** Where new projects and clones go (undefined: the first code folder found, see workspaces/new-project.ts). */
@@ -1122,6 +1124,7 @@ export const DEFAULT_PREFS: Prefs = {
   notify: NotifySchema.parse({}),
   startMode: 'act',
   autoSetup: true,
+  claudeFromPath: false,
   branchPrefix: BRANCH_PREFIX_DEFAULT,
   generateChatTitles: false,
   contextMeter: true,

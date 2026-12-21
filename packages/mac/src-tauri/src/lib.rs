@@ -71,6 +71,12 @@ async fn daemon_endpoint(app: tauri::AppHandle) -> Result<daemon::Endpoint, Stri
     daemon::ensure(&app, &[]).await
 }
 
+/// Beluga was stopped on purpose (`beluga stop`): the app quits too, instead of starting it again (#891).
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    quit::quit(&app);
+}
+
 /// Start Beluga again with these arguments (joining a friend's room from a link): the current
 /// room is left first. Only `["join", "<invite link>"]` is accepted.
 #[tauri::command]
@@ -382,6 +388,7 @@ pub fn run() {
             native_menu::native_menu,
             daemon_endpoint,
             restart_daemon,
+            quit_app,
             factory_lock::factory_lock,
             sign_in::start_at_sign_in,
             sign_in::set_start_at_sign_in,

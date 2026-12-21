@@ -59,6 +59,7 @@ import { NotificationSettings } from './NotificationSettings.js';
 import { VoiceSettings } from './VoiceSettings.js';
 import { KeyboardSettings } from './KeyboardSettings.js';
 import { ExperimentalSettings } from './ExperimentalSettings.js';
+import { ClaudeCodePathSettings } from './ClaudeCodePathSettings.js';
 import { WebAccessSettings } from './WebAccessSettings.js';
 import { HonchoSettings } from './HonchoSettings.js';
 import { Group, Row, Select, Switch } from './settings-controls.js';
@@ -982,6 +983,7 @@ const BODY: Record<SettingsPane, () => ReactNode> = {
 function Advanced() {
   return (
     <>
+      <ClaudeCodePathSettings />
       <WebAccessSettings />
       <HonchoSettings />
     </>
