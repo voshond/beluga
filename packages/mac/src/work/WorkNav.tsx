@@ -4,13 +4,14 @@ import { useApp } from '../lib/beluga.js';
 import type { View } from '@beluga/core/store.js';
 import { projectOfView } from '../tasks/use-tasks.js';
 import w from './work.module.css';
+import { useFactories } from '../factory/join/factories.js';
 
 /**
  * Work: Tasks, Issues, Pull Requests and Actions behind one place of the sidebar (BLG-197).
  * It opens the one you used last; a switch over each list moves between them. Plans are a place of their own.
  */
 
-export type WorkPage = 'tasks' | 'issues' | 'pulls' | 'actions';
+export type WorkPage = 'tasks' | 'issues' | 'pulls' | 'actions' | 'queue';
 
 const KEY = 'beluga.work.last';
 const lastPage = (): WorkPage => {
@@ -30,7 +31,7 @@ function useOpenWork(): (page: WorkPage) => void {
   const here = useApp(projectOfView);
   return (page) => {
     remember(page);
-    const at = page !== 'tasks' && here ? { projectId: here } : {};
+    const at = page !== 'tasks' && page !== 'queue' && here ? { projectId: here } : {};
     actions.run({ type: 'view', view: { kind: page, ...at } as View });
   };
 }
@@ -47,13 +48,13 @@ export function useWorkPlace(): { readonly hint: string; readonly open: () => vo
 export function WorkSwitch({ page }: { page: WorkPage }) {
   const open = useOpenWork();
   const board = useApp((s) => s.board.enabled);
-  if (!board) return null;
+  // Queue (BLG-1588): only while you're in a factory.
+  const inFactory = useFactories().length > 0;
   const options = [
-    { value: 'tasks' as const, label: 'Tasks', icon: 'task' as const },
-    { value: 'issues' as const, label: 'Issues', icon: 'issue' as const },
-    { value: 'pulls' as const, label: 'Pull Requests', icon: 'pr' as const },
-    { value: 'actions' as const, label: 'Actions', icon: 'pulse' as const },
+    ...(board ? [{ value: 'tasks' as const, label: 'Tasks', icon: 'task' as const }, { value: 'issues' as const, label: 'Issues', icon: 'issue' as const }, { value: 'pulls' as const, label: 'Pull Requests', icon: 'pr' as const }, { value: 'actions' as const, label: 'Actions', icon: 'pulse' as const }] : []),
+    ...(inFactory ? [{ value: 'queue' as const, label: 'Queue', icon: 'rows' as const }] : []),
   ];
+  if (options.length < 2) return null;
   return (
     <div className={w.switch}>
       <Segmented<WorkPage> size="small" label="Work" value={page} onChange={open} options={options} />

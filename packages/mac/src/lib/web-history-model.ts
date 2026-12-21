@@ -25,6 +25,7 @@ const REQUIRED: Record<LinkedKind, readonly string[]> = {
   pulls: [],
   actions: [],
   gh_run: ['projectId', 'runId'],
+  queue: [],
   plans: [],
   plan: ['id'],
   team_plan: ['owner', 'id'],

@@ -564,8 +564,8 @@ export interface Prefs {
   readonly chatLimit: number;
   /** Your agents may start child threads (core/threads): off means your runs have no thread tools. */
   readonly agentThreads: boolean;
-  /** With threads off: 'ask' offers a thread the next time a main folder's chat needs a change; 'move' moves the chat as before (core/thread-offer.ts). */
-  readonly threadOffer: import('./thread-offer.js').ThreadOffer;
+  /** A chat that needs to change files moves itself into a worktree: 'auto' at once, 'ask' asks you first (core/move-question.ts). */
+  readonly moveToWorktree: 'auto' | 'ask';
   /** How far those threads go (see shared/threads.ts). */
   readonly threadLimits: ThreadLimits;
   /** Sort chats into Inbox, Working, Later and Settled (core/triage). Off: nothing settles, and triage.json only keeps Remind Me Later. */
@@ -592,6 +592,8 @@ export interface Prefs {
   readonly branchPins: BranchPins;
   /** Minutes work on Autopilot waits for your answer before your agent carries on without it; 0: until you answer (BLG-998). */
   readonly autopilotWait: number;
+  /** Your own instructions for Full Autopilot's stand-in (core/autopilot): what it favours when it answers for you. Unset: none. */
+  readonly standInNote?: string;
   /** How you plan (BLG-1366): what every new plan starts from (shared/plan-defaults.ts planDefaultsOf). Unset: the built-in defaults. */
   readonly planDefaults?: import('../shared/plan-defaults.js').PlanDefaults;
   /** Claude keeps screenshots and scratch output in the workspace's git-ignored `.beluga/scratch/` folder (watched live in the Mac app). */
@@ -742,6 +744,9 @@ export type View =
   | { readonly kind: 'initiative_page'; readonly slug: string; readonly chat?: string }
   /** The people directory across initiatives (docs/initiatives.md §9). */
   | { readonly kind: 'initiative_people' }
+  /** A factory's page (BLG-1528, Mac app): its Chats, Plans, Sentinels, Queue, Files and People (`tab`; none: Chats). */
+  /** Work › Queue (BLG-1588): what runs and waits on a factory you're in (none: the first). */
+  | { readonly kind: 'queue'; readonly factory?: string }
   /**
    * A page on one of your computers (BLG-784, Mac app): the app draws `view` itself, with that
    * computer's state and calls (its screen over /machine/<id>). Only this window's screen has it;
@@ -1133,7 +1138,7 @@ export const DEFAULT_PREFS: Prefs = {
   heavyWork: HEAVY_WORK_DEFAULT,
   chatLimit: CHAT_LIMIT_DEFAULT,
   agentThreads: false,
-  threadOffer: 'ask',
+  moveToWorktree: 'auto',
   threadLimits: THREAD_LIMITS_DEFAULT,
   chatCategories: false,
   yourMacInChats: false,
@@ -1773,6 +1778,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     }
     case 'notice_add':
     case 'askers':
+    case 'factories':
     case 'notice_read':
     case 'notice_unread':
     case 'notice_clear':

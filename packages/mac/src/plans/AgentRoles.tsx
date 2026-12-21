@@ -1,16 +1,18 @@
 import { useState } from 'react';
 import type { AgentRef } from '@beluga/protocol.js';
 import type { AgentPick } from '@beluga/shared/settings-schema.js';
-import { PLAN_ROLES, PLAN_ROLE_INFO, type Plan, type PlanRole, roleAgent } from '@beluga/core/plans/model.js';
+import { PLAN_ROLES, PLAN_ROLE_INFO, type Plan, type PlanMilestone, type PlanRole, roleAgent } from '@beluga/core/plans/model.js';
+import { runtimeMark } from '@beluga/shared/agent-marks.js';
 import { agentName } from '@beluga/shared/agent-label.js';
 import { agentChoiceLabel, agentForChoice, choiceForAgent } from '@beluga/ui/agent-choice.js';
 import type { RuntimeChoice } from '@beluga/shared/agent-runtimes.js';
 import { Popup } from '../components/FormSheet.js';
-import { Icon } from '../components/Icon.js';
+import { Icon, type IconName } from '../components/Icon.js';
 import { ActionsDropdown, type ActionItem } from '../components/SpecMenu.js';
 import { Button } from '../components/ui.js';
 import { YOUR_AGENT, useAgentEntries, useRuntimesIn } from '../components/agent-options.js';
 import { usePickItems } from '../chat/BuildWith.js';
+import { agentModelItems } from './agent-menu-model.js';
 import { planSubscriptionProject } from './plans-model.js';
 import { useMyAgent } from '../lib/agent-words.js';
 import { t } from '../i18n/index.js';
@@ -120,5 +122,38 @@ export function PlanAgentsButton({ plan, pick }: { plan: Plan; pick: (role: Plan
         {count === 1 ? names[0] : `${count} Agents`}
       </Button>
     </ActionsDropdown>
+  );
+}
+
+/**
+ * A milestone's Built By ▸ (BLG-1558): the plan's builder, or an agent and model of its own (its
+ * worktree starts on it). `pick` gets null for the plan's builder.
+ */
+export function useMilestoneBuilderItem(plan: Plan, m: PlanMilestone, pick: (agent: AgentRef | null) => void): ActionItem {
+  const { runtimes, models } = useRuntimesIn({ project: planSubscriptionProject(plan) });
+  const entries = useAgentEntries({ project: planSubscriptionProject(plan) });
+  const mine = useMyAgent();
+  const planBuilder = agentChoiceLabel(plan.agent ?? mine, runtimes, models);
+  const own = m.agent ? agentChoiceLabel(m.agent, runtimes, models) : undefined;
+  const choices = entries.filter((e) => 'section' in e || e.value !== YOUR_AGENT);
+  return {
+    label: `Built By: ${own ?? planBuilder}`,
+    hint: 'The agent and model its worktree starts on',
+    submenu: [
+      { label: `The Plan’s Builder (${planBuilder})`, hint: 'Whoever builds the rest of the plan', checked: !m.agent, onSelect: () => pick(null) },
+      ...agentModelItems<IconName>(choices, m.agent, (v) => pick(agentForChoice(v, runtimes))),
+    ],
+    onSelect: () => undefined,
+  };
+}
+
+/** A milestone built by an agent of its own (BLG-1558) names it in its header; none: the plan's builder, unsaid. */
+export function MilestoneBuilderChip({ m }: { m: PlanMilestone }) {
+  if (!m.agent) return null;
+  const words = agentName(m.agent, { model: true });
+  return (
+    <span className={p.msAuto} title={`Built by ${words}`} aria-label={`Built by ${words}`}>
+      <Icon name={runtimeMark(m.agent.runtime)} size={10} /> {words}
+    </span>
   );
 }

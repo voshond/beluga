@@ -1,6 +1,7 @@
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AUTONOMIES, AUTONOMY_INFO, type Autonomy, DEFAULT_AUTONOMY, FULL_AUTOPILOT_INFO, TESTS_AT, TESTS_AT_INFO, type TestsAt } from '@beluga/core/plans/model.js';
 import { Checkbox, Field, FormSheet, Popup, TextArea } from '../components/FormSheet.js';
+import { StandInNoteInline } from '../components/StandInNote.js';
 import { Icon, type IconName } from '../components/Icon.js';
 import { cx } from '../components/ui.js';
 import { useApp } from '../lib/beluga.js';
@@ -18,6 +19,7 @@ import p from './plans.module.css';
 import { chordLabel } from '../lib/shortcuts-model.js';
 import { myRuntime } from '../chat/ModelPicker.js';
 import { AtOnceRow, usePlanDefaults, useRememberPlanDefaults } from './use-plan-defaults.js';
+import { useRunsWithHere } from '../factory/item/use-factory-item.js';
 
 const AUTONOMY_ICON: Record<Autonomy, IconName> = { step: 'hand', gated: 'flag', autopilot: 'wand' };
 
@@ -38,6 +40,7 @@ export function NewPlanSheet(props: { projectId?: string; projectIds?: readonly 
 function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; projectIds?: readonly string[]; close: () => void }) {
   const startDeps = useStartDeps();
   const prefsNow = () => startDeps.home.store.getState().prefs;
+  const runsWithHere = useRunsWithHere();
   const prefs = useTasksPrefs();
   const all = useApp((s) => s.projects);
   const projects = useMemo(() => all.filter((p) => p.root && !p.error), [all]);
@@ -72,7 +75,7 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
       onSubmit={async () => {
         const agents = rolesInput(roles, runtimes, mine, buildWith);
         const fullAuto = autonomy === 'autopilot' && full;
-        const input = { goal: goal.trim(), autonomy, testsAt, maxParallel: atOnce, ...agents, ...(fullAuto ? { fullAuto: true } : {}) };
+        const input = { goal: goal.trim(), autonomy, testsAt, maxParallel: atOnce, ...agents, ...(fullAuto ? { fullAuto: true } : {}), ...runsWithHere() };
         // Runs on one of your computers (BLG-788): the plan is made there and opens at once; held, the sheet stays.
         const sent = repos.length > 1 ? 'here' : sendToComputer(startDeps, project || undefined, (agents.planner ?? agents.agent)?.runtime ?? myRuntime(prefsNow()), { kind: 'plan', input });
         if (sent === 'held') return;
@@ -150,6 +153,7 @@ export function FullAutoBox({ checked, onChange }: { checked: boolean; onChange:
   return (
     <div className={p.fullAuto}>
       <Checkbox checked={checked} onChange={onChange} label="Never wait for me" detail="A stand-in agent answers what the plan’s agents would ask you, so it keeps going. A secret, a friend’s request or a task only you can do still waits for you." />
+      {checked ? <StandInNoteInline /> : null}
     </div>
   );
 }

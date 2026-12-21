@@ -28,6 +28,11 @@ import { projectPlans } from './attention-model.js';
 import { SidebarSearch } from './SidebarSearch.js';
 import { ActivityRow } from '../claude-code/Live.js';
 import { FriendsSection, GroupsSection } from '../network/NetworkSidebar.js';
+import { GroupedWork } from '../factory/sidebar/GroupedWork.js';
+import { usePlaceFilter } from '../factory/sidebar/place-filter.js';
+import { useSidebarWork } from '../factory/sidebar/use-sidebar-work.js';
+import { remoteChats } from '../machines/remote-work.js';
+import { FactoriesPeople } from '../factory/side/FactoriesPeople.js';
 import { RequestsNav } from '../gateway/RequestsNav.js';
 import { PlanSideRows } from '../plans/PlansNav.js';
 import { SplitRows } from './split/SplitRows.js';
@@ -174,6 +179,10 @@ function ChatsSidebar() {
   const filter = useFilterView();
   const chatsShown = liveChats.filter((w) => filter.shows(`ws:${w.id}`));
   const plansShown = chatPlans.filter((x) => filter.shows(`plan:${x.id}`));
+  // Group By place or person (BLG-1587): the same rows under a section per place or person.
+  const grouped = usePlaceFilter().group !== 'none';
+  const { sources } = useSidebarWork();
+  const remoteChatsShown = remoteChats(sources).length;
   return (
       <SidebarSearch>
       <div className={s.scroll}>
@@ -193,13 +202,15 @@ function ChatsSidebar() {
           {filter.none ? <NoMatchRow /> : null}
         </section>
 
-        {categories ? (
+        {grouped ? (
+          <GroupedWork />
+        ) : categories ? (
           <CategorySections />
         ) : (
           <>
             <UnreadSection />
 
-            {filter.on && !chatsShown.length && !plansShown.length ? null : (
+            {filter.on && !chatsShown.length && !plansShown.length && !remoteChatsShown ? null : (
             <Section
               id="chats"
               title="Chats"
@@ -228,11 +239,14 @@ function ChatsSidebar() {
 
         <InitiativesSection />
 
-        <Section id="projects" title="Projects" action={<ProjectsAddMenu />}>
-          <Projects />
-          {/* Housekeeping for every project's worktrees: after the projects, out of the daily places above. */}
-          <WorktreesNav />
-        </Section>
+        {/* A factory's work is in these lists with your own, marked (BLG-1587); grouped, the projects are in the groups. */}
+        {grouped ? null : (
+          <Section id="projects" title="Projects" action={<ProjectsAddMenu />}>
+            <Projects />
+            {/* Housekeeping for every project's worktrees: after the projects, out of the daily places above. */}
+            <WorktreesNav />
+          </Section>
+        )}
 
         {/* What friends shared with you: a section each, "Ata's conversations", apart from your own. */}
         <SharedProjects />
@@ -240,6 +254,7 @@ function ChatsSidebar() {
         {friendsSidebar && (
           <>
             <FriendsSection />
+            <FactoriesPeople />
             <GroupsSection />
           </>
         )}

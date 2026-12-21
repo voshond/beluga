@@ -5,6 +5,19 @@ import { WorkspaceError } from './manager.js';
 import { git, tryGit } from './git.js';
 import { FIRST_COMMIT_MS } from './side-git.js';
 
+/** Where an agent's scratch projects go (work that fit no project): ~/Beluga/scratch, or BELUGA_SCRATCH_HOME. */
+export function scratchHome(home = os.homedir()): string {
+  return process.env.BELUGA_SCRATCH_HOME || path.join(home, 'Beluga', 'scratch');
+}
+
+/** A free folder name in `parent` for `name` (name, name-2, name-3…). */
+export function freeProjectName(parent: string, name: string): string {
+  const base = name.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[-.]+|-+$/g, '').slice(0, 60) || 'scratch';
+  let n = base;
+  for (let i = 2; existsSync(path.join(parent, n)); i++) n = `${base}-${i}`;
+  return n;
+}
+
 /** Where new projects go unless you pick somewhere: the folder you chose in Settings, else the first of these that exists, else ~/Projects. */
 const HOMES = ['Projects', 'projects', 'Developer', 'code', 'Code', 'dev', 'repos', 'GitHub', 'Documents/GitHub'];
 
@@ -17,6 +30,7 @@ const isDir = (dir: string): boolean => {
 };
 
 export function defaultProjectsHome(home = os.homedir(), chosen?: string): string {
+  if (process.env.BELUGA_PROJECTS_HOME) return process.env.BELUGA_PROJECTS_HOME;
   if (chosen && isDir(chosen)) return chosen;
   return HOMES.map((rel) => path.join(home, rel)).find(isDir) ?? path.join(home, 'Projects');
 }

@@ -155,10 +155,11 @@ export interface AgentRunInput {
   /** Called once Claude Code's process for this run is up: whether it still lives, and a way to end it for sure. */
   readonly onProcess?: (proc: RunProcess) => void;
   /**
-   * In a project's main folder (ask-only): carry this conversation into a new worktree and do
-   * `task` there (Claude's continue_in_worktree tool). Resolves with what to tell Claude.
+   * A chat gets a new worktree to work in and does `task` there (Claude's work_in_project tool):
+   * in `project` (unset: the chat's own, else Beluga asks), or in a new scratch project (`newProject`: Beluga names and sets it up).
+   * Resolves with what to tell Claude.
    */
-  readonly continueInWorktree?: (task: string) => Promise<string>;
+  readonly continueInWorktree?: (task: string, where?: { readonly project?: string; readonly newProject?: boolean }) => Promise<string>;
   /** Your own runs in a worktree: the project's setup, and Claude's tool to correct it. */
   readonly setup?: SetupTools;
   /** Your own runs in a project with a review guide (workspaces/review-guide.ts): its brief, and to check pull requests against it. */
@@ -651,6 +652,13 @@ export interface AgentPlace {
   /** A project's main folder: questions only, nothing may change (see policy.ts). */
   /** `stays`: a read-only thread (core/threads) stays read-only: it cannot move itself into a worktree. */
   readonly askOnly?: { readonly project: string; readonly stays?: boolean };
+  /**
+   * The conversation so far, as a handoff for an agent that can't open its session again (a runtime
+   * whose load failed, or that can't load at all): put before the prompt, so nothing is lost silently.
+   */
+  readonly handoff?: () => string;
+  /** A chat with no project: your projects' main folders, which it never changes (it moves into a worktree first; see policy.ts). */
+  readonly movesFor?: readonly string[];
   /** With askOnly, for one run: Claude brings the default branch up to date (git syncing only; see sync-main.ts). */
   readonly syncMain?: { readonly branch: string; readonly upstream: string; readonly plastic?: boolean; readonly native?: boolean };
   /** With askOnly: a hidden worktree Claude may edit to fix a conflict there (see policy.ts). */
@@ -883,6 +891,16 @@ export interface RoomBridge {
   readonly gateway?: import('./gateway-tools.js').GatewayBridge;
   /** The user's own client devices connected to this server (the daemon only; see agent/device-tools.ts). */
   readonly devices?: import('./device-tools.js').DeviceBridge;
+  /** What your factories did (BLG-1541; see agent/factory-tools.ts). */
+  readonly factory?: import('./factory-tools.js').FactoryReadBridge;
+  /** Setting up the factories you are an admin of (BLG-1557; see agent/factory-admin-tools.ts). */
+  readonly factoryAdmin?: import('./factory-admin-tools.js').FactoryAdminBridge;
+  /** Moving this chat to another computer of your user's, or a factory (BLG-1536: continue_on). */
+  readonly places?: import('./continue-on-tools.js').PlacesBridge;
+  /** Switching this chat's model, or on a factory what it runs with, by saying so (BLG-1571). */
+  readonly settings?: import('./run-settings-tools.js').RunSettingsBridge;
+  /** On a factory: this chat's owner, and the member whose message started this turn. */
+  readonly factoryTurn?: () => { readonly owner: string; readonly turnBy: string | undefined } | undefined;
   /** The same tools bound to one conversation (a run's: chat, asks and their answers go there). */
   inChannel?(channel: string): RoomBridge;
 }

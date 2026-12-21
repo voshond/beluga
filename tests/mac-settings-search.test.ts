@@ -160,6 +160,7 @@ const PANE_SOURCES: Record<string, string> = {
   external: read('dialogs/ExternalAgentsSettings.tsx'),
   slack: read('dialogs/SlackSettings.tsx'),
   computers: read('dialogs/MachinesSettings.tsx'),
+  factory: read('factory/device/DeviceLock.tsx'),
   voice: read('dialogs/VoiceSettings.tsx'),
   keyboard: read('dialogs/KeyboardSettings.tsx'),
   advanced: [read('dialogs/WebAccessSettings.tsx'), read('dialogs/HonchoSettings.tsx')].join('\n'),
