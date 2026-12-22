@@ -4,7 +4,6 @@ import { StartingRows } from '../machines/StartingRows.js';
 import { useEffect, useRef, useState } from 'react';
 import { isPlanOwned } from '@beluga/core/plans/owner.js';
 import { appDropScale } from '../chat/drop-model.js';
-import { Icon } from '../components/Icon.js';
 import { IconButton, cx } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
 import { inApp } from '../lib/boot.js';
@@ -17,22 +16,22 @@ import { Projects, ProjectsAddMenu } from './ProjectTree.js';
 import { SharedProjects } from './SharedProjects.js';
 import { useChatDrag } from './chat-drag.js';
 import { rowHolders } from '@beluga/core/threads/holder.js';
+import { hasOwnRow, nestingOf } from './nesting.js';
 import { WorkspaceRow } from './workspace-row.js';
 import { ChatSelectionCount, SidebarChatSelection } from './chat-selection-view.js';
 import { UnreadSection } from './UnreadSection.js';
 import { CategorySections } from './CategorySections.js';
 import { SnoozeCustomSheet } from './row-triage-actions.js';
-import { Row, Section } from './sidebar-parts.js';
+import { NewChatRow, Section } from './sidebar-parts.js';
 import { PlanRow } from './plan-row.js';
 import { projectPlans } from './attention-model.js';
 import { SidebarSearch } from './SidebarSearch.js';
-import { ActivityRow } from '../claude-code/Live.js';
 import { FriendsSection, GroupsSection } from '../network/NetworkSidebar.js';
 import { GroupedWork } from '../factory/sidebar/GroupedWork.js';
 import { usePlaceFilter } from '../factory/sidebar/place-filter.js';
 import { useSidebarWork } from '../factory/sidebar/use-sidebar-work.js';
 import { remoteChats } from '../machines/remote-work.js';
-import { FactoriesPeople } from '../factory/side/FactoriesPeople.js';
+import { FactoriesSection } from '../factory/sidebar/FactoriesSection.js';
 import { RequestsNav } from '../gateway/RequestsNav.js';
 import { PlanSideRows } from '../plans/PlansNav.js';
 import { SplitRows } from './split/SplitRows.js';
@@ -64,8 +63,8 @@ const CHATS_PROJECT = { name: 'Chats' } as const;
  * conversations: Your Mac, pinned at the top, then yours, then the Overview), Work's plans and boards,
  * Sentinel's runs, or Files' folders. The rest are a click away:
  * Search in the toolbar (⇧⌘F), Usage at a glance in the same card, the terminal in the right panel (⌘J),
- * folders friends share under Files (projects they share are in Projects); Activity and Requests show up only while there's something
- * in them, in the categories (Working, Inbox) when those are on. Everything is also in ⌘K and the Go menu (⌘1…7). The room's group chat is no place
+ * folders friends share under Files (projects they share are in Projects); Requests shows up only while there's something
+ * in it, in the Inbox when the categories are on. Activity (Claude Code outside Beluga) is in ⌘K and opens from a chat's live strip. Everything is also in ⌘K and the Go menu (⌘1…7). The room's group chat is no place
  * here (BLG-871): it's the first of Channels while someone else is in the room.
  */
 
@@ -177,28 +176,26 @@ function ChatsSidebar() {
   const later = useLater();
   // The chat filter (ChatFilter.tsx): the rows of Chats and the Projects tree that don't pass go too.
   const filter = useFilterView();
-  const chatsShown = liveChats.filter((w) => filter.shows(`ws:${w.id}`));
+  // One that another chat started sits under that chat's row.
+  const nesting = useApp(nestingOf);
+  const chatsShown = liveChats.filter((w) => filter.shows(`ws:${w.id}`) && hasOwnRow(nesting, w.id, filter.shows));
   const plansShown = chatPlans.filter((x) => filter.shows(`plan:${x.id}`));
   // Group By place or person (BLG-1587): the same rows under a section per place or person.
   const grouped = usePlaceFilter().group !== 'none';
   const { sources } = useSidebarWork();
   const remoteChatsShown = remoteChats(sources).length;
+  const newChat = (): void => actions.run({ type: 'new_chat', projectId: 'chats' });
   return (
       <SidebarSearch>
       <div className={s.scroll}>
         <section className={s.section}>
-          {/* Your Mac's chats are in Chats (the `yourMacInChats` proposal): no row of its own. Running plans, Activity and Requests stay here. */}
+          {/* Your Mac's chats are in Chats (the `yourMacInChats` proposal): no row of its own. Running plans and Requests stay here. */}
           {macInChats ? null : <AssistantNav />}
           <PlanSideRows categories={categories} />
           {/* Chats side by side (BLG-1498): each split, to come back to as one. */}
           <SplitRows />
-          {/* With the categories on, these two are in them: Activity in Working, Requests in the Inbox. */}
-          {categories ? null : (
-            <>
-              <ActivityRow />
-              <RequestsNav />
-            </>
-          )}
+          {/* With the categories on, Requests is in the Inbox. */}
+          {categories ? null : <RequestsNav />}
           {filter.none ? <NoMatchRow /> : null}
         </section>
 
@@ -217,7 +214,7 @@ function ChatsSidebar() {
               action={
                 <>
                   <ChatsMenu />
-                  <IconButton icon="plus" label="New chat (not tied to a project)" onClick={() => actions.run({ type: 'new_chat', projectId: 'chats' })} />
+                  <IconButton icon="plus" label="New chat (not tied to a project)" onClick={newChat} />
                 </>
               }
             >
@@ -231,7 +228,8 @@ function ChatsSidebar() {
               {/* Chats on your other computers, tagged with each (BLG-1426). */}
               <RemoteWorkRows project={CHATS_PROJECT} indent={0} chats />
               <StartingRows chats indent={0} />
-              {liveChats.length || chatPlans.length || filter.on ? null : <Row className={s.hintRow} icon={<Icon name="plus" size={13} />} label="Talk to your agent about anything" onClick={() => actions.run({ type: 'new_chat', projectId: 'chats' })} />}
+              {/* The header's "+" shows only on hover: this one is always there, also with no chats yet. */}
+              <NewChatRow onClick={newChat} />
             </Section>
             )}
           </>
@@ -239,7 +237,7 @@ function ChatsSidebar() {
 
         <InitiativesSection />
 
-        {/* A factory's work is in these lists with your own, marked (BLG-1587); grouped, the projects are in the groups. */}
+        {/* A factory's work is under Factories; with "Show factory work with my own" also here, marked (BLG-1587, BLG-1629). Grouped, the projects are in the groups. */}
         {grouped ? null : (
           <Section id="projects" title="Projects" action={<ProjectsAddMenu />}>
             <Projects />
@@ -248,13 +246,15 @@ function ChatsSidebar() {
           </Section>
         )}
 
+        {/* Each factory you're in, with its work: yours, then others' folded (BLG-1629). Not a friend. */}
+        <FactoriesSection />
+
         {/* What friends shared with you: a section each, "Ata's conversations", apart from your own. */}
         <SharedProjects />
 
         {friendsSidebar && (
           <>
             <FriendsSection />
-            <FactoriesPeople />
             <GroupsSection />
           </>
         )}

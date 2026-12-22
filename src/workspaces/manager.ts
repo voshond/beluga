@@ -1,3 +1,4 @@
+import { inOtherChannel } from '../core/channel.js';
 import { shortBranch } from '../shared/branch-label.js';
 import { cnbRepoOf } from './cnb.js';
 import { azureRepoOf } from './azure.js';
@@ -66,6 +67,7 @@ import { addLeanWorktree, fillIn } from './lean-worktree.js';
 import { Turns } from './turns.js';
 import { type TurnOwner, cantSwitch, forgetTurn, hand } from './turns-git.js';
 import type { CopyChoice, CopyKind, CopyMode } from '../shared/worktree-copy.js';
+import type { WhenDonePick } from '../shared/when-done.js';
 import { formatBytes } from '../shared/format.js';
 import { PROJECT_DIR, sentFolder } from '../shared/scratch-dir.js';
 import { copyScratch, dropSent } from './scratch.js';
@@ -1033,6 +1035,8 @@ export class WorkspaceManager {
       for (const tree of trees) {
         // Hidden worktrees (combining branches for a task's start) aren't the project's.
         if (real(tree.path).startsWith(bases) || tree.path.startsWith(this.basesDir + path.sep)) continue;
+        // The other channel's worktrees (Beluga beside Beluga Pre) are that app's, not made outside Beluga (BLG-1649).
+        if (inOtherChannel(tree.path) || inOtherChannel(real(tree.path))) continue;
         const isMain = real(tree.path) === real(root);
         const rec = isMain ? records.find((r) => r.kind === 'main') : records.find((r) => r.kind === 'worktree' && real(r.path) === real(tree.path));
         const record: WorkspaceRecord = rec ?? {
@@ -1693,6 +1697,11 @@ export class WorkspaceManager {
     return this.adopt(project, { ...record, projectId: project.id, external: false, askOnly: true });
   }
 
+  /** Whether a chat's folder is its own, made by Beluga for it alone (not a folder of yours it reads). */
+  ownsFolder(ws: Pick<Workspace, 'kind' | 'path' | 'projectRoot'>): boolean {
+    return ws.kind === 'chat' && ws.projectRoot === '' && this.isChatScratch(ws.path);
+  }
+
   /** A Claude chat with no project: its own scratch folder for anything Claude makes. */
   async createStandaloneChat(title: string, inDir?: string, thread?: ThreadRecord, agent?: AgentRef, askedBy?: AskedBy): Promise<Workspace> {
     const id = `chat-${randomUUID().slice(0, 8)}`;
@@ -1836,13 +1845,14 @@ export class WorkspaceManager {
    * both ways. The first one (none live yet) becomes its primary, its agent's working folder, and gets
    * the chat's Scratch. A thread's chat gets none: it has its own way (core/threads).
    */
-  async attachWorktree(chatId: string, name: string, opts: { base?: string; project?: string } = {}): Promise<{ wt: Workspace; primary: boolean }> {
+  /** `opts.landOnBase`: Straight to main (see WorkspaceRecord.landOnBase), the project's When done default when it says so. */
+  async attachWorktree(chatId: string, name: string, opts: { base?: string; project?: string; landOnBase?: boolean } = {}): Promise<{ wt: Workspace; primary: boolean }> {
     const chat = this.require(chatId);
     if (chat.kind !== 'chat' || chat.thread) throw new WorkspaceError('Only a chat can work in a worktree');
     const project = opts.project ? this.projects.find((p) => (p.id === opts.project || p.name === opts.project) && p.root) : chat.projectRoot ? this.projectOf(chat) : undefined;
     if (!project) throw new WorkspaceError(opts.project ? 'Project not found' : 'Say which project this chat works in');
     const primary = !this.primaryOf(chat);
-    const made = await this.createWorktree(project.id, name, opts.base === project.base ? undefined : opts.base);
+    const made = await this.createWorktree(project.id, name, opts.base === project.base ? undefined : opts.base, opts.landOnBase ? { landOnBase: true } : {});
     // Its Scratch comes along to its first working folder (links in its old messages open there too); the old one stays.
     if (primary) await copyScratch(chat.path, made.path).catch(() => false);
     this.patchRecord(made.id, { chat: chatId });
@@ -2502,7 +2512,8 @@ export class WorkspaceManager {
 
   setCarry(id: string, from: string | undefined): void {
     this.require(id);
-    this.patchRecord(id, { carryFrom: from });
+    // A switch of agent since a move: the session that came along is not the newest any more.
+    this.patchRecord(id, { carryFrom: from, movedSession: undefined });
   }
 
   /** The chat whose archive took this one along (undefined: it stands on its own again). */
@@ -2559,6 +2570,24 @@ export class WorkspaceManager {
 
   markHandedOff(id: string, to: string): void {
     this.patchRecord(id, { handedTo: to });
+  }
+
+  /** A chat that came from another computer (BLG-1616): where from, and who its agent takes over from. */
+  markContinuedFrom(id: string, from: string, carryFrom: string): void {
+    this.require(id);
+    this.patchRecord(id, { continuedFrom: from, carryFrom });
+  }
+
+  /** Its agent's session came with it from another computer, filed for `dir` here (BLG-1694). */
+  sessionMovedHere(id: string, session: { readonly id: string; readonly runtime: string }, dir: string, from: string): void {
+    this.rememberSession(id, session.id, session.runtime, dir);
+    this.patchRecord(id, { movedSession: { session: session.id, dir: from } });
+  }
+
+  /** Kept on this factory, and why (BLG-1669); undefined: not kept any more. */
+  markKept(id: string, why: string | undefined): void {
+    this.require(id);
+    this.patchRecord(id, { kept: why ? { why, at: Date.now() } : undefined });
   }
 
   /** Continued on another computer of yours (BLG-808): said on it, in the Archive. */
@@ -2669,6 +2698,17 @@ export class WorkspaceManager {
     // Yours goes either way: saved for the team, the file is what counts.
     const { copy: _old, ...rest } = this.config.scripts?.[project.root] ?? {};
     const yours: ProjectScripts = opts.inRepo || mode === 'auto' ? rest : { ...rest, copy: mode };
+    this.config = { ...this.config, scripts: { ...(this.config.scripts ?? {}), [project.root]: yours } };
+    this.store.saveConfig(this.config);
+    this.projects = this.projects.map((p) => (p.id === project.id ? { ...p, scripts: resolveScripts(p.root, yours) } : p));
+  }
+
+  /** Where a project's new worktrees' work goes when no pick comes with one (shared/when-done.ts); undefined: Settings' When done. Yours only. */
+  setWhenDone(projectId: string, pick: WhenDonePick | undefined): void {
+    const project = this.projects.find((p) => p.id === projectId);
+    if (!project?.root) throw new WorkspaceError('Project not found');
+    const { whenDone: _old, ...rest } = this.config.scripts?.[project.root] ?? {};
+    const yours: ProjectScripts = pick ? { ...rest, whenDone: pick } : rest;
     this.config = { ...this.config, scripts: { ...(this.config.scripts ?? {}), [project.root]: yours } };
     this.store.saveConfig(this.config);
     this.projects = this.projects.map((p) => (p.id === project.id ? { ...p, scripts: resolveScripts(p.root, yours) } : p));

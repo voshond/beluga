@@ -64,7 +64,8 @@ import { shortcutKeys } from '../lib/shortcuts.js';
 import { revealTerminal } from '../lib/panel.js';
 import { claimShell } from '../lib/ws-shells.js';
 import { globalShellId, globalShellNumber, isGlobalShell } from '@beluga/shared/terminal-keys.js';
-import { useOwnerWhy } from '../factory/item/use-factory-item.js';
+import { useFactoryHere, useFactoryModelMark, useOwnerWhy } from '../factory/item/use-factory-item.js';
+import { FactorySheets } from '../factory/page/FactorySheets.js';
 
 type AgentItem = Extract<LogItem, { type: 'agent' }>;
 type ChatItem = Extract<LogItem, { type: 'chat' }>;
@@ -97,7 +98,7 @@ function useMenuContext() {
   const { ui, client } = useBeluga();
   // In a group room only a mention reaches Claude; elsewhere quoting already asks it.
   const group = useApp((st) => st.view.kind === 'room' && st.peers.length > 1);
-  return { ui, ...(group ? { askPrefix: '@claude ' } : {}), toast: (text: string) => client.store.dispatch({ type: 'toast', text, level: 'success' }) };
+  return { ui, ...(group ? { askPrefix: '@claude ' } : {}), toast: (text: string, level: 'success' | 'error' = 'success') => client.store.dispatch({ type: 'toast', text, level }) };
 }
 
 /**
@@ -429,6 +430,7 @@ function FromChatCard({ origin, text }: { origin: ChatOrigin; text: string }) {
 
 function TurnHead({ item, part, mine }: { item: AgentItem; part: TurnPart; mine: boolean }) {
   const prefs = usePrefs();
+  const factoryMark = useFactoryModelMark(item.agent);
   const steps = useDisclosure(`${item.channel}/${item.id}`);
   const running = isRunning(item.status) && item.status !== 'queued';
   const folded = item.status === 'done' && Boolean(item.text) && prefs.doneSteps === 'fold' && !steps.shown;
@@ -438,7 +440,7 @@ function TurnHead({ item, part, mine }: { item: AgentItem; part: TurnPart; mine:
   return (
     <div className={cx(s.message, s.agent, s.turnHead)} data-turn={item.status} data-turn-part="head">
       <div className={s.gutter}>
-        <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} size={26} />
+        <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} mark={factoryMark} size={26} />
       </div>
       <div className={s.body}>
         <div className={s.meta}>
@@ -535,6 +537,7 @@ function TurnCard({
   answering: TaskRunMark | undefined;
 }) {
   // A steered message's card waiting for Claude's next step (or for its step to stop) isn't a turn at work: a note.
+  const factoryMark = useFactoryModelMark(item.agent);
   const waitingNote = item.text === READS_AFTER_STEP || item.text === STOPPING_FOR;
   const running = isRunning(item.status) && item.status !== 'queued' && !waitingNote;
   const st = statusOf(item);
@@ -561,6 +564,9 @@ function TurnCard({
   const group = useApp((st) => st.peers.length > 1);
   // A run that failed on its own (a usage limit, a crash): what happened in words, and Continue.
   const failure = item.status === 'error' ? decodeFailure(item.text) : undefined;
+  // On a factory's page: its Accounts, opened from a signed-out run's card.
+  const factoryHere = useFactoryHere();
+  const [accountsOpen, setAccountsOpen] = useState(false);
   // Beluga quit, crashed or the Mac slept while it ran: the turn never finished, so it says so and offers Continue.
   const cutOff = item.status === 'interrupted';
   const limited = mine && latest && !running && (cutOff || isLimitNotice(item.text) || Boolean(failure && failure.kind !== 'stopped'));
@@ -595,7 +601,7 @@ function TurnCard({
     <ActionsContext items={() => messageItems({ ...menu, text: item.text, lead })}>
       <div className={cx(s.message, s.agent)} data-turn={item.status} data-turn-part={part ? 'tail' : undefined}>
         <div className={s.gutter}>
-          <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} size={26} />
+          <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} mark={factoryMark} size={26} />
         </div>
         <div className={s.body}>
           <div className={s.meta}>
@@ -666,8 +672,19 @@ function TurnCard({
           ) : null}
           {/* What its run remembered, proposed or looked up (BLG-102): your own agent's card only. */}
           {mine ? <LearnedMarks item={item} /> : null}
-          {/* Sign In runs Claude Code's own login: only for a Claude run (Codex says how to sign in on its card). */}
-          {limited && failure?.kind === 'signed_out' && (failure.runtime ?? 'claude') === 'claude' ? (
+          {/* Sign In runs Claude Code's own login here: only for a Claude run of this computer (Codex says how to sign in on its card; a factory's run names the factory, signed in there). */}
+          {limited && failure?.kind === 'signed_out' && factoryHere ? (
+            // On a factory (BLG-1647): never a sign-in from here (it would be the factory's own account). Accounts says whose each is.
+            <div className={s.limitActions}>
+              <Button size="small" icon="key" onClick={() => setAccountsOpen(true)} title={`Your sign-in and the factory’s own on ${factoryHere.name}`}>
+                Accounts…
+              </Button>
+              <Button size="small" icon="play" onClick={resume} title={`Send “continue”: ${agentName(item.agent)} picks up where it stopped`}>
+                Continue
+              </Button>
+              {accountsOpen ? <FactorySheets factory={factoryHere} sheet="signIns" close={() => setAccountsOpen(false)} /> : null}
+            </div>
+          ) : limited && failure?.kind === 'signed_out' && !failure.on && (failure.runtime ?? 'claude') === 'claude' ? (
             <div className={s.limitActions}>
               <ActionsDropdown items={signInChoices(signIn, (url) => void openExternal(url))} align="start">
                 <Button size="small" icon="person" title="Sign in to Claude Code again; then the run picks up where it stopped">
@@ -675,7 +692,7 @@ function TurnCard({
                 </Button>
               </ActionsDropdown>
             </div>
-          ) : limited && failure?.kind === 'signed_out' && (failure.runtime === 'opencode' || failure.runtime === 'copilot' || failure.runtime === 'antigravity') ? (
+          ) : limited && failure?.kind === 'signed_out' && !failure.on && (failure.runtime === 'opencode' || failure.runtime === 'copilot' || failure.runtime === 'antigravity') ? (
             // OpenCode's model provider said no (a key expired, none set up), Copilot's GitHub sign-in did, or Antigravity's Google one: sign in in Terminal (`opencode auth login`, `copilot login`, `agy`), then Continue.
             <div className={s.limitActions}>
               <Button size="small" icon="person" onClick={() => void client.api.workbench.agentSignIn(failure.runtime!).catch((err: unknown) => toast(client, err instanceof Error ? err.message : String(err), 'error'))} title={failure.runtime === 'copilot' ? 'Sign in to GitHub in Terminal (copilot login), then Continue' : failure.runtime === 'antigravity' ? 'Sign in to Google in Terminal (agy), then Continue' : 'Add or renew a model provider in Terminal (opencode auth login), then Continue'}>

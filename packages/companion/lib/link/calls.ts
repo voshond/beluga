@@ -118,7 +118,7 @@ export const calls = {
   steerQueued: (id: string): Call => make('host.promote', [id], 'Steer now'),
   unqueue: (id: string): Call => make('host.cancelQueued', [id], 'Remove from the queue'),
   /** Bring Beluga on your Mac to the front on this (a topic, or a needs-you item without one). */
-  openOnMac: (target: { topic?: Topic; need?: string }): Call => make('companion.openOnMac', [{ ...(target.topic ? { topic: target.topic } : {}), ...(target.need ? { need: target.need } : {}) }], 'Open on your Mac'),
+  openOnMac: (target: { topic?: Topic; need?: string }): Call => make('companion.openOnMac', [{ ...(target.topic ? { topic: target.topic } : {}), ...(target.need ? { need: target.need } : {}) }], 'Open on your computer'),
   /** A project's icon, by the checksum its views carry. */
   icon: (sum: string): Call => make('companion.icon', [sum], 'Icon'),
   /** A task: a comment, or a new status (as dragging it on the Mac's board). */
@@ -144,6 +144,10 @@ export const calls = {
   /** A live view's rows: the Mac runs its source (one your own Claude's view names) and sends the page. */
   // 1.44: what a chat's address is now (its chip).
   resolveChat: (ref: string): Call => make('chats.resolve', [ref], 'Chat link'),
+  /** Join a factory through your Mac (BLG-1682): its link or 12-character code. */
+  factoryJoin: (typed: string): Call => make('factory.join', [typed], 'Join a factory'),
+  /** A new chat on a factory you're in, with your first message, as you. */
+  factoryStartChat: (factoryId: string, text: string): Call => make('factory.startChat', [factoryId, text], `Start "${short(text)}"`),
   viewFetch: (a: { topic: Topic; turn: string; block: number; query: object; source?: object; confirm?: boolean; fresh?: boolean; text?: boolean }): Call => make('companion.viewFetch', [a as never], 'View rows'),
   /** Merging a worktree (its conversation): look first, merge, Claude resolves the conflicts. */
   mergeCheck: (topic: Topic): Call => make('companion.mergeCheck', [topic], 'Check the merge'),

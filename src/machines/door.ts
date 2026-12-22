@@ -1,6 +1,8 @@
 import type { WebSocket } from 'ws';
 import { COMPUTER_CAPS, type ClientFrame, type DaemonFrame, IPC_VERSION, encodeFrame, parseClientFrame, parseDaemonFrame, webUrl } from '../ipc/protocol.js';
 import type { MessageSocket } from '../net/transport.js';
+import type { BringProject } from '../shared/bring.js';
+import type { PlaceMention } from '../shared/place-mentions.js';
 import type { TextRange } from '../shared/text-range.js';
 import type { StateCache } from './cache.js';
 import { FRESH_MS, type FileCache, type RangeAsk, rangeAsk } from './files.js';
@@ -54,6 +56,30 @@ export interface DoorOptions {
   /** Messages that wait for a computer that's offline (BLG-1333). */
   readonly outbox?: MachineOutbox;
   readonly now?: () => number;
+  /** The projects here that a message to a factory @mentions (bring-mentioned.ts); undefined: none. */
+  readonly mentioned?: (text: string) => Promise<BringProject[]> | undefined;
+  /** A message with these offers of projects went to factory `machineId` (bring-courier.ts). */
+  readonly offered?: (machineId: string, offers: readonly string[]) => void;
+  /** The places a message to computer `machineId` @mentions, as they are known here (mentioned-places.ts). */
+  readonly places?: (text: string, machineId: string) => PlaceMention[];
+}
+
+/** The calls that send words to an agent → where the words and the options are in their arguments. */
+const SAYS: Readonly<Record<string, readonly [words: number, options: number]>> = { 'session.submit': [0, 1], 'workspaces.startChat': [1, 3], 'workspaces.startWorktree': [1, 2] };
+
+/** The offers of projects a call carries. */
+function offersIn(method: string, args: readonly unknown[]): string[] {
+  const at = SAYS[method];
+  const bring = at && (args[at[1]] as { readonly bring?: unknown } | null | undefined)?.bring;
+  return Array.isArray(bring) ? bring.flatMap((p: { readonly offer?: { readonly id?: unknown } } | null) => (typeof p?.offer?.id === 'string' ? [p.offer.id] : [])) : [];
+}
+
+/** The same call, with the projects its words need there and the places they mention. */
+function withExtras(frame: CallFrame, extras: { readonly bring?: readonly BringProject[]; readonly places?: readonly PlaceMention[] }): CallFrame {
+  const at = SAYS[frame.method]![1];
+  const args = Array.from({ length: Math.max(frame.args.length, at + 1) }, (_, i) => frame.args[i] ?? null);
+  args[at] = { ...(args[at] as object | null), ...extras };
+  return { ...frame, args };
 }
 
 export class MachineDoor {
@@ -157,6 +183,8 @@ class MachineScreen {
   /** This app's own calls (call()), by id. */
   private readonly own = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
   private ownSeq = 0;
+  /** A message waiting to be sent with its projects: every call after it (a Stop too) goes after it, in order. */
+  private saying?: Promise<void>;
 
   constructor(
     private readonly machines: Machines,
@@ -267,7 +295,25 @@ class MachineScreen {
       void this.readRange(frame, text, this.opts.files);
       return;
     }
+    if (frame.t === 'call' && this.say(frame, text)) return;
     this.pass(frame, text);
+  }
+
+  /** Words for an agent there that tag a project here (to a factory: sent with its address, so it can get it) or a place. False: as usual. */
+  private say(frame: CallFrame, text: string): boolean {
+    const at = SAYS[frame.method];
+    const words = at && frame.args[at[0]];
+    const factory = this.machines.book.get(this.machineId)?.kind === 'factory';
+    const found = factory && typeof words === 'string' ? this.opts.mentioned?.(words) : undefined;
+    const places = typeof words === 'string' ? (this.opts.places?.(words, this.machineId) ?? []) : [];
+    if (!found && !places.length && !this.saying) return false;
+    const turn: Promise<void> = Promise.all([found?.catch(() => []), this.saying]).then(([bring]) => {
+      if (this.saying === turn) this.saying = undefined;
+      const next = bring?.length || places.length ? withExtras(frame, { ...(bring?.length ? { bring } : {}), ...(places.length ? { places } : {}) }) : frame;
+      this.pass(next, next === frame ? text : encodeFrame(next));
+    });
+    this.saying = turn;
+    return true;
   }
 
   /**
@@ -312,6 +358,23 @@ class MachineScreen {
       this.inflight.set(frame.id, frame.method);
     }
     link.send(text);
+    if (frame.t === 'call') this.offered(frame.method, frame.args);
+  }
+
+  private offered(method: string, args: readonly unknown[]): void {
+    const offers = offersIn(method, args);
+    if (offers.length) this.opts.offered?.(this.machineId, offers);
+  }
+
+  /** What waited tags projects or places: they're looked at again now, as an offer is good for a short time and a place's state changes. */
+  private async asNow(method: string, args: readonly unknown[]): Promise<readonly unknown[]> {
+    const at = SAYS[method];
+    const words = at && args[at[0]];
+    if (typeof words !== 'string') return args;
+    const bring = this.machines.book.get(this.machineId)?.kind === 'factory' ? await this.opts.mentioned?.(words)?.catch(() => []) : undefined;
+    const places = this.opts.places?.(words, this.machineId) ?? [];
+    if (!bring?.length && !places.length) return args;
+    return withExtras({ t: 'call', id: '', method, args: [...args] } as CallFrame, { ...(bring?.length ? { bring } : {}), ...(places.length ? { places } : {}) }).args;
   }
 
   /** A message while the computer is offline (BLG-1333): it waits, and the screen hears it does. */
@@ -332,7 +395,10 @@ class MachineScreen {
       .flush(this.machineId, async (method, args) => {
         if (!this.live) return 'unreachable';
         try {
-          await this.call(method, args);
+          const now = await this.asNow(method, args);
+          const answer = this.call(method, now);
+          this.offered(method, now);
+          await answer;
           return 'sent';
         } catch {
           return this.live ? 'refused' : 'unreachable';
@@ -404,8 +470,14 @@ class MachineScreen {
     this.closed = true;
     clearTimeout(this.timer);
     this.failOwn(`${this.name} closed`);
-    this.link?.close(1000);
-    this.link = undefined;
+    const link = this.link;
+    const close = (): void => {
+      link?.close(1000);
+      this.link = undefined;
+    };
+    // A message still being put together goes first: the screen closing doesn't lose it.
+    if (this.saying) void this.saying.then(close, close);
+    else close();
     if (code !== undefined && this.ws.readyState === this.ws.OPEN) this.ws.close(code, reason?.slice(0, 120));
     this.gone();
   }

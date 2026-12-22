@@ -68,6 +68,7 @@ export const PHONE: Record<Method, Side> = {
   'host.stopRun': 'phone',
   // Stop one child thread: like Stop, phone-sized.
   'threads.stop': 'phone',
+  'threads.turn': 'mac',
   'threads.stopAll': 'phone',
   'host.cancelQueued': 'phone',
   'host.reorderQueued': 'mac',
@@ -241,6 +242,7 @@ export const PHONE: Record<Method, Side> = {
   'projects.setNaming': 'mac',
   'projects.copyChoice': 'mac',
   'projects.setCopy': 'mac',
+  'projects.setWhenDone': 'mac',
   'projects.setTasksUse': 'mac',
   'projects.openDevDrive': 'mac',
   'projects.devDriveChat': 'mac',
@@ -421,7 +423,7 @@ export const PHONE: Record<Method, Side> = {
   'slack.setRunMentionsOn': 'mac',
   // Factories (BLG-1521): the phone reads them and answers what waits on you (a knock, a join request); the rest is the Mac's.
   'factory.list': 'phone',
-  'factory.join': 'mac',
+  'factory.join': 'phone',
   'factory.leave': 'mac',
   'factory.invite': 'mac',
   'factory.requests.approve': 'phone',
@@ -462,9 +464,12 @@ export const PHONE: Record<Method, Side> = {
   'factory.drop.newAddress': 'mac',
   'factory.runThere': 'mac',
   'factory.task.doHere': 'mac',
+  // Ready to pick up (BLG-1617): Continue Here on the phone's card.
+  'factory.pickUp': 'phone',
   'factory.follow': 'mac',
   'factory.unfollow': 'mac',
   'factory.slack.connect': 'mac',
+  'factory.startChat': 'phone',
   'factory.slack.disconnect': 'mac',
   'factory.slack.take': 'mac',
 
@@ -586,6 +591,7 @@ export const PHONE: Record<Method, Side> = {
   'board.remove': 'mac',
   // Start a task in a new worktree (with Claude on it), as the Mac's Start does.
   'board.start': 'phone',
+  'board.moveTo': 'mac',
   // Who works a task from its next start (BLG-498): a pick from a list, as the Mac's task page has it.
   'board.setAgent': 'phone',
   'board.settleGone': 'mac',
@@ -628,6 +634,9 @@ export const PHONE: Record<Method, Side> = {
   'plans.edit': 'mac',
   'plans.setAutonomy': 'phone',
   'plans.setPaused': 'mac',
+  'plans.clearRequests': 'mac',
+  'plans.archive': 'mac',
+  'plans.restore': 'mac',
   'plans.close': 'phone',
   'plans.ofHome': 'phone',
   'plans.setParallel': 'mac',
@@ -816,6 +825,9 @@ export const PHONE: Record<Method, Side> = {
   'machines.ready.start': 'mac',
   'machines.ready.status': 'mac',
   'machines.ready.install': 'mac',
+  'machines.bring.next': 'mac',
+  'machines.bring.put': 'mac',
+  'machines.bring.mine': 'mac',
   // Set Up a computer from the phone (BLG-1408): start it, the code Claude's page shows, stop; how it goes comes in Needs You.
   'machines.setup.start': 'phone',
   'machines.setup.status': 'phone',
@@ -830,6 +842,7 @@ export const PHONE: Record<Method, Side> = {
   'machines.upload.put': 'mac',
   'machines.download.piece': 'mac',
   'machines.exec': 'mac',
+  'machines.runThere': 'mac',
   'machines.ask': 'mac',
   'machines.ask.wait': 'mac',
   'machines.ask.stop': 'mac',

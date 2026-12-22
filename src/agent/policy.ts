@@ -770,6 +770,8 @@ function decideToolPlain(toolName: string, input: Record<string, unknown>, ctx: 
   if (toolName === 'mcp__beluga__continue_on') return ctx.yourRun ? 'allow' : 'deny';
   // run_there (BLG-1538): a copy of your worktree runs one command on your factory, as you; your own run only, never a secret.
   if (toolName === 'mcp__beluga__run_there') return !ctx.yourRun || (typeof input.command === 'string' && mentionsSecret(input.command)) ? 'deny' : 'allow';
+  // run_on_place (BLG-1668): the same, on any place of your user's; its artifacts never a secret.
+  if (toolName === 'mcp__beluga__run_on_place') return !ctx.yourRun || (typeof input.command === 'string' && mentionsSecret(input.command)) || (Array.isArray(input.artifacts) && input.artifacts.some((a) => typeof a !== 'string' || mentionsSecret(a))) ? 'deny' : 'allow';
   // Switching this chat's model or Runs With by saying so (BLG-1571): your own run, and the tools check the turn's owner again.
   if (toolName === 'mcp__beluga__run_options') return 'allow';
   if (toolName === 'mcp__beluga__set_model' || toolName === 'mcp__beluga__set_runs_with') return ctx.yourRun ? 'allow' : 'deny';
@@ -890,6 +892,15 @@ function writesInProject(toolName: string, input: Record<string, unknown>, ctx: 
   const target = resolveTarget(ctx.cwd, raw);
   return ctx.movesFor.some((root) => within(root, target));
 }
+
+/** True when a call would change something (a write, or a shell command that is not clearly read-only). */
+export const changesSomething = (toolName: string, input: Record<string, unknown>, ctx: PolicyContext): boolean =>
+  changesMain(toolName, input, { ...ctx, syncMain: undefined, fixup: undefined });
+
+/** Why nothing changes any more in a turn whose work_in_project made a worktree. */
+export const TURN_OVER_REASON =
+  'Beluga blocked this: the worktree is ready, and the work goes on there in your next turn, which Beluga starts by itself. ' +
+  'This turn is over: stop now and call no more tools. Do not call mcp__beluga__work_in_project again. Nothing failed, so do not say that it did.';
 
 /** Why a chat with no project can't change a project, and what to do instead. */
 export const MOVE_REASON =

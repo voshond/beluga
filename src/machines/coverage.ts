@@ -335,6 +335,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'projects.setNaming': 'drive',
   'projects.copyChoice': 'drive',
   'projects.setCopy': 'drive',
+  'projects.setWhenDone': 'drive',
   'projects.setTasksUse': 'drive',
   'projects.plasticToAdd': 'drive',
   'projects.plasticBranches': 'drive',
@@ -475,9 +476,11 @@ export const MACHINE: Record<Method, MachineSide> = {
   'factory.drop.newAddress': 'drive',
   'factory.runThere': 'drive',
   'factory.task.doHere': 'drive',
+  'factory.pickUp': 'drive',
   'factory.follow': 'drive',
   'factory.unfollow': 'drive',
   'factory.slack.connect': 'drive',
+  'factory.startChat': 'drive',
   'factory.slack.disconnect': 'drive',
   'factory.slack.take': 'drive',
   // ---- support
@@ -571,6 +574,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'board.remove': 'drive',
   'board.setAgent': 'drive',
   'board.start': 'drive',
+  'board.moveTo': 'drive',
   'board.archive': 'drive',
   'board.archiveDone': 'drive',
   'board.unarchive': 'drive',
@@ -701,6 +705,9 @@ export const MACHINE: Record<Method, MachineSide> = {
   'plans.ofHome': 'drive',
   'plans.setAutonomy': 'drive',
   'plans.setPaused': 'drive',
+  'plans.clearRequests': 'drive',
+  'plans.archive': 'drive',
+  'plans.restore': 'drive',
   'plans.setParallel': 'drive',
   'plans.setTestsAt': 'drive',
   'plans.setWorkAgent': 'drive',
@@ -893,6 +900,10 @@ export const MACHINE: Record<Method, MachineSide> = {
   'machines.ready.start': 'drive',
   'machines.ready.status': 'drive',
   'machines.ready.install': 'drive',
+  'machines.bring.next': 'drive',
+  'machines.bring.put': 'drive',
+  // Asked by your app when work comes back to a computer of yours.
+  'machines.bring.mine': 'drive',
   // Set Up on a computer of yours (BLG-1408), as Update It: what that computer's own app may do.
   'machines.setup.start': 'drive',
   'machines.setup.status': 'drive',
@@ -922,6 +933,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'machines.download.thumb': 'drive',
   // A command your agent on another device of yours runs here, as you (BLG-1414).
   'machines.exec': 'drive',
+  'machines.runThere': 'drive',
   // A job your agent on another device of yours hands to a chat here, and its answer (BLG-1420).
   'machines.ask': 'drive',
   'machines.ask.wait': 'drive',
@@ -994,6 +1006,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'terminalImport.detect': 'drive',
   // A chat's sub-agent threads (BLG-172): stopping your own agents' work there.
   'threads.stop': 'drive',
+  'threads.turn': 'drive',
   'threads.stopAll': 'drive',
   // ---- agentTerm
   'agentTerm.open': 'drive',
