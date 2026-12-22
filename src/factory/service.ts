@@ -11,7 +11,7 @@ import { FACTORY_NOT_READY, type FactoryView, type Invite, type Role } from '../
 import type { DomainState } from '../core/store.js';
 import { askedByOf } from '../shared/asked-by.js';
 import type { Access, FactoryItem, ItemRef, PickUp, Waiting } from '../shared/factory.js';
-import { AccessBook, type BoardPort, FACTORY_OWNER, NOT_HERE, type OwnedItem, type TaskLike, memberRefuses } from './access.js';
+import { AccessBook, type BoardPort, FACTORY_OWNER, NOT_HERE, type OwnedItem, type TaskLike, memberRefuses, workOwner } from './access.js';
 import type { FactoryHost, FactoryMethod, MemberPolicy } from './host.js';
 import { type FactoryAbout, InviteBook, JoinHost, type JoinResult } from './invites.js';
 import { FactoryError, MemberBook } from './members.js';
@@ -30,6 +30,8 @@ import { maySee } from '../shared/factory.js';
 import type { TaskHere } from './task-here.js';
 import { PickUpBook, runTimes } from './pick-up.js';
 import { liveFrom } from '../core/plans/progress.js';
+import { ownerChatOf } from '../ui/workspace-models.js';
+import type { Workspace } from '../workspaces/types.js';
 import { type RunThereDeps, type RunThereResult, runThere, sweepShortLived } from './run-there.js';
 
 /** factory.runThere's last argument, as it reaches the factory. */
@@ -130,6 +132,7 @@ export class FactoryHere {
     this.follows = new FollowBook(path.join(dir, 'follows.json'));
     this.pickUps = new PickUpBook(path.join(dir, 'pick-up.json'));
     this.access.issues = () => (this.opts.state() as { board?: { issues?: readonly TaskLike[] } }).board?.issues ?? [];
+    this.access.find = (id) => this.opts.state().projects.flatMap((p) => p.workspaces).find((w) => w.id === id);
     this.drop = new FactoryDrop({ file: path.join(dir, 'drop.json'), folder: path.join(dir, 'drop'), members: this.members, held: () => (this.lock?.state.kind !== 'none' ? HELD_BY_LOCK : undefined), ...(opts.dropPort ? { port: opts.dropPort } : {}), ...(opts.log ? { log: opts.log } : {}) });
     this.mail = new FactoryMailbox({ dir: path.join(dir, 'mail'), isMember: (peer) => this.members.get(peer) !== undefined, drop: () => this.drop, ...(opts.log ? { log: opts.log } : {}) });
     this.linkRelay = new FactoryRelay({ keyFile: path.join(dir, 'relay-key.json'), node: opts.node, memberKey: (peer) => this.members.get(peer)?.card.publicKey, outsideClosed: () => this.door?.locked ?? false, ...(opts.log ? { log: opts.log } : {}) });
@@ -181,6 +184,7 @@ export class FactoryHere {
     },
     hidden: (peer) => (this.members.isAdmin(peer) ? new Set<string>() : this.access.hiddenFrom(this.opts.state(), peer)),
     admins: () => this.members.admins().map((m) => m.peerId),
+    workOwner: (id) => workOwner(this.opts.state(), this.access, id),
     arrived: (workspaceId, access) => this.setAccess({ kind: 'worktree', id: workspaceId }, access),
   };
 
@@ -337,6 +341,11 @@ export class FactoryHere {
   private items(peer: string | undefined): FactoryItem[] {
     const state = this.opts.state();
     const members = new Set(this.members.live().map((m) => m.peerId));
+    // The chat a worktree works for: whoever may see the worktree sees it too (access.ts owned).
+    const chatOf = (w: Workspace): { readonly chat?: string } => {
+      const chat = w.kind === 'worktree' ? ownerChatOf(state.projects, w) : undefined;
+      return chat ? { chat: chat.id } : {};
+    };
     return state.projects.flatMap((p) =>
       p.workspaces
         .filter((w) => (w.kind === 'chat' || w.kind === 'worktree') && (!w.archived || Boolean(w.kept)))
@@ -347,7 +356,7 @@ export class FactoryHere {
           const owner = members.has(o.owner) ? o.owner : (askedByOf(w.askedBy)?.id ?? this.members.admins()[0]?.peerId);
           if (!owner) return [];
           // A chat outside a project names none (BLG-1629): the app's Chats goes by the id, not the name "Chats".
-          return [{ item: { kind: w.kind === 'chat' ? 'chat' : 'worktree', id: w.id }, title: (w.name || 'Chat').slice(0, 200), ...(p.id === 'chats' ? {} : { project: p.name.slice(0, 200) }), owned: { owner, access: o.access, letIn: [...o.letIn] }, running: false, ...(w.kept ? { kept: { why: w.kept.why.slice(0, 200) } } : {}) }];
+          return [{ item: { kind: w.kind === 'chat' ? 'chat' : 'worktree', id: w.id }, title: (w.name || 'Chat').slice(0, 200), ...(p.id === 'chats' ? {} : { project: p.name.slice(0, 200) }), owned: { owner, access: o.access, letIn: [...o.letIn] }, running: false, ...chatOf(w), ...(w.kept ? { kept: { why: w.kept.why.slice(0, 200) } } : {}) }];
         }),
     );
   }

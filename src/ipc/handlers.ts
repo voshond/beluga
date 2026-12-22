@@ -212,7 +212,10 @@ export const HANDLERS = {
   'inbox.unread': (s, id) => s.store.dispatch({ type: 'notice_unread', id }),
   'inbox.clear': (s, which) => s.store.dispatch({ type: 'notice_clear', ...(which?.id !== undefined ? { id: which.id } : {}) }),
 
-  'questions.answer': (s, qid, answer) => s.questions.answer(qid, answer),
+  'questions.answer': (s, qid, answer) => {
+    s.host.answeredBy(qid);
+    s.questions.answer(qid, answer);
+  },
   'questions.pick': (s, qid, question, answer) => s.store.dispatch({ type: 'question_pick', qid, question, answer }),
   'questions.run': (s, qid, question) => s.runAsks.start(qid, question),
   'questions.runInput': (s, qid, text) => s.runAsks.input(qid, text),
@@ -347,6 +350,9 @@ export const HANDLERS = {
   'workspaces.deleteLoss': (s, id) => ctl(s)?.deleteLoss(id),
   'workspaces.leavePreview': (s, id) => ctl(s)?.leavePreview(id),
   'workspaces.freeSpace': (s, id) => ctl(s)?.freeSpace(id),
+  'workspaces.setStay': (s, id, on) => ctl(s)?.setStay(id, on),
+  'workspaces.lostFolders': (s) => ctl(s)?.lostFolders() ?? [],
+  'workspaces.removeLostFolders': (s, asked) => ctl(s)?.removeLostFolders(asked) ?? 0,
   'workspaces.fillIn': (s, id) => ctl(s)?.fillIn(id),
   'workspaces.takeTurn': (s, id) => ctl(s)?.takeTurn(id),
   'workspaces.giveTurnBack': (s, id) => ctl(s)?.giveTurnBack(id),
