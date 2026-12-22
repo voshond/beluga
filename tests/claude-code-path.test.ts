@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyClaudeFromPath, findClaudeOnPath } from '../src/agent/claude-code-path.js';
+import { applyClaudeFromPath, findClaudeOnPath, followClaudeFromPath } from '../src/agent/claude-code-path.js';
 import { claudeCodeDir, claudeCodeFromPath, claudeExecutable, useClaudeCodeFromPath } from '../src/agent/claude-code.js';
 
 /**
@@ -62,5 +62,15 @@ describe('using it', () => {
     expect(await applyClaudeFromPath(false, { home: h, works: async () => true, ready })).toBeUndefined();
     expect(claudeCodeFromPath()).toBeUndefined();
     expect(ready).toHaveBeenCalledTimes(1);
+  });
+
+  it('has the models asked for again once the switch is made, on and off', async () => {
+    let on = true;
+    const ran: (string | undefined)[] = [];
+    const follow = followClaudeFromPath(() => on, { home: home(), find: () => '/no/such/claude', works: async () => true, ready: async () => undefined, applied: () => ran.push(claudeCodeFromPath()) });
+    await vi.waitFor(() => expect(ran).toEqual(['/no/such/claude']));
+    on = false;
+    follow.changed();
+    await vi.waitFor(() => expect(ran).toEqual(['/no/such/claude', undefined]));
   });
 });

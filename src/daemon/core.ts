@@ -323,10 +323,12 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   // Claude Code: yours from PATH when Settings › Advanced says so and it checks out (#891), else the
   // managed one, fetched now so it's usually there before the first message (BLG-384).
   let saidFromPath: ((text: string) => void) | undefined;
+  let relistModels: (() => void) | undefined;
   if (!demo && config.agent && !belugaEnv('CLAUDE_PATH')) {
     const fromPath = followClaudeFromPath(() => store.getState().prefs.claudeFromPath, {
       works: (bin) => claudeCodeWorks(bin),
       said: (outcome) => ('why' in outcome ? (console.warn(`claude code from PATH: ${outcome.why}`), saidFromPath?.(outcome.why)) : console.warn(`claude code from PATH: ${outcome.bin}`)),
+      applied: () => relistModels?.(),
     });
     store.subscribe(() => fromPath.changed());
   }
@@ -465,6 +467,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopExternal = async (): Promise<void> => undefined;
   // Claude Code from PATH that didn't check out: the screen that turned it on hears why.
   saidFromPath = (text) => session.toast(text, 'warn');
+  // The models asked for as Beluga starts are the managed one's: the one in use now has its own.
+  relistModels = () => session.workbench?.refreshModels();
   let stopAwake = (): void => undefined;
   const start = (): void => {
     session.start();

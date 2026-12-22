@@ -94,8 +94,9 @@ async function removeManaged(home: string): Promise<void> {
 /**
  * Follow the setting (`on()`, asked at once and at each `changed()`): one apply at a time, and
  * only when the setting really changed. `said`: what turning it on came to, for the screens.
+ * `applied`: after each apply, on or off, when the Claude Code that runs may be another one.
  */
-export function followClaudeFromPath(on: () => boolean, deps: FromPathDeps & { readonly said?: (outcome: FromPathOutcome) => void }): { changed(): void } {
+export function followClaudeFromPath(on: () => boolean, deps: FromPathDeps & { readonly said?: (outcome: FromPathOutcome) => void; readonly applied?: () => void }): { changed(): void } {
   let applied: boolean | undefined;
   let busy: Promise<void> = Promise.resolve();
   const changed = (): void => {
@@ -105,6 +106,7 @@ export function followClaudeFromPath(on: () => boolean, deps: FromPathDeps & { r
     busy = busy.then(async () => {
       const outcome = await applyClaudeFromPath(want, deps);
       if (outcome) deps.said?.(outcome);
+      deps.applied?.();
     });
   };
   changed();
