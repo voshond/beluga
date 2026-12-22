@@ -66,6 +66,7 @@ import type { ExportApp, ImportSummary } from '../agent/imports/messages.js';
 import { readExport } from '../agent/imports/exports.js';
 import { MainSync } from './main-sync.js';
 import { agentWorktreesFrom, cleanupText, removeAgentWorktrees } from './agent-worktree-cleanup.js';
+import type { LostFolder } from '../workspaces/lost-folders.js';
 import { chatCleanupText, holdsYours, removeChatWorktrees } from './chat-worktree-cleanup.js';
 import { claudeHome } from './claude-code/launch.js';
 import { HistorySaver } from './history-saver.js';
@@ -764,7 +765,8 @@ export class WorkspaceController {
    */
   private syncExample(w: Workspace, noteOnly: boolean): void {
     try {
-      const done = this.deps.env?.syncExample?.(w.id, noteOnly);
+      // Names from a .env a factory's member sent are that member's: noted, never written in a file that's committed.
+      const done = this.deps.env?.syncExample?.(w.id, noteOnly || Boolean(this.deps.manager.find(w.id)?.envSent));
       if (!done || done.caughtUp) return;
       const what = [...done.added.map((k) => `+${k}`), ...done.removed.map((k) => `−${k}`)].join(' ');
       this.deps.toast(`${w.name}: ${done.file} updated (${what}), so it goes with this work`, 'info');
@@ -847,6 +849,9 @@ export class WorkspaceController {
       if (chat && !chat.archived) return this.open(chat.id, tab, req);
       return this.deps.intend({ type: 'navigate', view: { kind: 'project', id: ws.projectId } });
     }
+    // A worktree a chat works in has no conversation of its own: its chat opens.
+    const conv = tab === 'chat' && ws.kind === 'worktree' ? this.conversationOf(id) : undefined;
+    if (conv && conv.id !== id) return this.open(conv.id, tab, req);
     this.watchOpened(ws);
     const fresh = this.ensureLoaded(id);
     // A worktree from another tool re-reads its conversation each time (it may have gone on there) until you talk in it here.
@@ -2484,6 +2489,20 @@ export class WorkspaceController {
   private mergedHeadsOf(id: string): string[] {
     const pr = this.deps.store.getState().prs[id];
     return pr?.state === 'MERGED' && pr.head ? [pr.head] : [];
+  }
+
+  /** Keep a worktree: Beluga never puts it away by itself. */
+  async setStay(id: string, on: boolean): Promise<void> {
+    await this.act("Couldn't keep it", async () => this.deps.manager.setStay(id, on));
+  }
+
+  /** Folders that nothing knows any more, to look at and remove. */
+  lostFolders(): Promise<readonly LostFolder[]> {
+    return this.deps.manager.lostFolders();
+  }
+
+  async removeLostFolders(asked: readonly string[]): Promise<number> {
+    return (await this.act("Couldn't remove the folders", () => this.deps.manager.removeLostFolders(asked))) ?? 0;
   }
 
   /** Free space in a worktree you keep (its dependencies, builds and caches) → bytes freed. */

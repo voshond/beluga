@@ -12,6 +12,7 @@ import type { ClaudeAnswer, ClaudeQuestion } from '../protocol.js';
 import { continueOnToolDef, runThereToolDef } from './continue-on-tools.js';
 import { runOnPlaceToolDef } from './run-on-place-tools.js';
 import { createRunSettingsToolDefs } from './run-settings-tools.js';
+import { userComputerToolDef } from './user-computer-tool.js';
 
 type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 
@@ -191,5 +192,6 @@ export function nameWorktreeToolDef(name: (name: string) => Promise<string>) {
 /** The Beluga tools for one run: the room's, plus work_in_project in a chat, plus set_project_setup, setup_status and name_worktree in a worktree, plus end_dialogue in a dialogue's turn, plus run_for_me in your own runs. */
 export function createRoomTools(bridge: RoomBridge, move?: (task: string, where?: { readonly project?: string; readonly newProject?: boolean }) => Promise<string>, setup?: SetupTools, dialogue?: DialogueTurnTools, yourRun = false, askToRun?: (question: ClaudeQuestion) => Promise<ClaudeAnswer>) {
   const rename = setup?.name?.bind(setup);
-  return toolSuite({ name: 'beluga', version: '0.1.0', tools: [...createRoomToolDefs(bridge), ...createGatewayToolDefs(bridge), ...createDeviceToolDefs(bridge), ...createFactoryToolDefs(bridge), ...(bridge.factoryAdmin?.admins().length ? createFactoryAdminToolDefs(bridge) : []), ...(bridge.places ? [continueOnToolDef(bridge.places)] : []), ...(bridge.places?.runThere ? [runThereToolDef(bridge.places)] : []), ...(bridge.places?.runOnPlace ? [runOnPlaceToolDef(bridge.places)] : []), ...(bridge.settings ? createRunSettingsToolDefs(bridge.settings, () => ({ yourRun, ...(bridge.factoryTurn?.() ? { factory: bridge.factoryTurn()! } : {}) })) : []), ...(move ? [workInProjectToolDef(move)] : []), ...(setup ? [setProjectSetupToolDef(setup)] : []), ...(setup?.status ? [setupStatusToolDef((w) => setup.status!(w))] : []), ...(rename ? [nameWorktreeToolDef(rename)] : []), ...(dialogue ? [endDialogueToolDef(dialogue)] : []), ...(askToRun ? [runCardToolDef(askToRun)] : [])] });
+  const userComputer = bridge.userComputer?.();
+  return toolSuite({ name: 'beluga', version: '0.1.0', tools: [...createRoomToolDefs(bridge), ...createGatewayToolDefs(bridge), ...createDeviceToolDefs(bridge), ...createFactoryToolDefs(bridge), ...(bridge.factoryAdmin?.admins().length ? createFactoryAdminToolDefs(bridge) : []), ...(bridge.places ? [continueOnToolDef(bridge.places)] : []), ...(bridge.places?.runThere ? [runThereToolDef(bridge.places)] : []), ...(bridge.places?.runOnPlace ? [runOnPlaceToolDef(bridge.places)] : []), ...(bridge.settings ? createRunSettingsToolDefs(bridge.settings, () => ({ yourRun, ...(bridge.factoryTurn?.() ? { factory: bridge.factoryTurn()! } : {}) })) : []), ...(userComputer ? [userComputerToolDef(userComputer)] : []), ...(move ? [workInProjectToolDef(move)] : []), ...(setup ? [setProjectSetupToolDef(setup)] : []), ...(setup?.status ? [setupStatusToolDef((w) => setup.status!(w))] : []), ...(rename ? [nameWorktreeToolDef(rename)] : []), ...(dialogue ? [endDialogueToolDef(dialogue)] : []), ...(askToRun ? [runCardToolDef(askToRun)] : [])] });
 }

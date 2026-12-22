@@ -1,3 +1,4 @@
+import { noteTyped } from '../lib/note-typed.js';
 import { joinOnPaste } from '../factory/join/join-sheet.js';
 import type { BuildWithPick } from '@beluga/shared/settings-schema.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -863,7 +864,10 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
         .saved(images)
         .then((real) => api.attachments.expand(text, channel, [...real], [...shown]))
         .then(
-        (expanded) => deliver(expanded, urgent),
+        (expanded) => {
+          noteTyped(home, typed, expanded);
+          deliver(expanded, urgent);
+        },
         (err: unknown) => {
           // Put the message and its images back so nothing is lost.
           if (!ui.get().buffer) ui.patch({ buffer: typed, cursor: typed.length });
@@ -873,6 +877,7 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
       );
       return;
     }
+    noteTyped(home, typed, text);
     deliver(text, urgent);
   };
   // The latest Send, for one held while a paste was looked at (see useKeyPaste).

@@ -1,3 +1,4 @@
+import { noteTyped } from '../lib/note-typed.js';
 import { joinOnPaste } from '../factory/join/join-sheet.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PullRequest } from "@beluga/core/work-store.js";
@@ -225,7 +226,7 @@ function HomeComposer({ project }: { project: Project }) {
   const myAgent = useMyAgent();
   const api = useApi();
   const actions = useActions();
-  const { client } = useBeluga();
+  const { client, home } = useBeluga();
   const prefs = usePrefs();
   const projectAgents = useApp((st) => st.prefs.projectAgents, sameDeep);
   const projectAgentRef = projectAgent({ projectAgents }, myAgent, project.name);
@@ -318,6 +319,7 @@ function HomeComposer({ project }: { project: Project }) {
         return;
       }
     }
+    noteTyped(home, typed, message);
     // Runs on one of your computers (BLG-788): the plan or chat is made there and opens at once.
     const there: WorkToStart = plan
       ? { kind: "plan", input: { goal: message, autonomy } }
