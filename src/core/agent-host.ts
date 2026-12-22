@@ -71,7 +71,6 @@ import { currentAsker, fromMachine } from './client-context.js';
 import type { AskCard } from '../machines/factory-asks.js';
 import { goesOnFor, takeGoesOn } from '../factory/member-turn.js';
 import { buildPreviewAppend } from '../agent/preview-prompt.js';
-import { buildAgentUiAppend } from '../agent/agent-ui-prompt.js';
 import type { PreviewTools } from '../agent/types.js';
 import type { DrawRequest } from '../preview/check.js';
 import { findWorkspace } from '../shared/preview/where.js';
@@ -2089,7 +2088,6 @@ export class AgentHost {
       const previewBrief = from === this.selfId && inProject && experimentOn(this.store.getState().prefs.experiments, 'previews') ? buildPreviewAppend() : undefined;
       // And check one before they show it: built here, drawn off screen in the Mac window (preview/check.ts, loaded when used).
       const previewTools = previewBrief && place ? previewToolsFor(place.cwd, scratch ? path.join(place.cwd, scratch, 'previews') : undefined, this.deps.drawPreview, (name) => findWorkspace(this.store.getState().projects, name)?.path) : undefined;
-      const agentUiBrief = from === this.selfId && experimentOn(this.store.getState().prefs.experiments, 'openui') ? buildAgentUiAppend() : undefined;
       const servedTo = from === this.selfId && !remote ? this.deps.servedTo?.() : undefined;
       // A plan's home conversation (a main folder's chat, often): the plan's tools.
       const plans = from !== this.selfId || place?.syncMain ? undefined : this.deps.plans?.(body.channel, from, body.requestId.startsWith('compact-') ? undefined : body.prompt, () => ({ ...chain }));
@@ -2208,7 +2206,6 @@ export class AgentHost {
         ...(mcpTools ? { mcpTools } : {}),
         ...(chats ? { chatTools: chats } : {}),
         ...(previewBrief ? { previewBrief } : {}),
-        ...(agentUiBrief ? { agentUiBrief } : {}),
         ...(servedTo ? { servedTo } : {}),
         ...(previewTools ? { previewTools } : {}),
         ...this.writingOf(),

@@ -188,7 +188,6 @@ exec docker run --rm \
   -w /work \
   -e CI=1 \
   -e KLAUD_TEST_SLOTS=1 \
-  -e OPENUI_TELEMETRY_DISABLED=1 \
   -e SSH_SETUP="$ssh_setup" \
   -e FACTORY_E2E_REAL="${e2e_env#FACTORY_E2E_REAL=}" \
   node:24-bookworm \
