@@ -1,6 +1,8 @@
 import type { BinarySides, KeepSides } from '../workspaces/plastic-tasks.js';
+import { keepProjects } from './bring.js';
 import { pickStarters, withStarters } from '../shared/starters.js';
 import { shortBranch } from '../shared/branch-label.js';
+import { landTarget, landsByDefault } from '../shared/when-done.js';
 import { CHAT_TITLE_MAX, chatTitleFrom, imageLinksAsWords, withoutImageLinks } from '../shared/attachment-links.js';
 import { namingFor } from '../shared/naming.js';
 import { hasWords } from '../shared/words.js';
@@ -29,7 +31,7 @@ import type { AgentPick, BuildWithPick, Effort } from '../shared/settings-schema
 import { resetDraftMode } from './draft-mode.js';
 import { placeAgent } from '../shared/agent-picker.js';
 import { agentName } from '../shared/agent-label.js';
-import { carriedPrompt, transcriptOf } from './agent-switch.js';
+import { MOVED_TRANSCRIPT, carriedPrompt, movedPrompt, transcriptOf } from './agent-switch.js';
 import { type ArrangeTarget, CHATS_PROJECT, type WorkspaceManager, projectId, real } from '../workspaces/manager.js';
 import { defaultProjectsHome, scratchHome } from '../workspaces/new-project.js';
 import { runGh } from '../workspaces/pr.js';
@@ -172,7 +174,6 @@ const TITLE_CONTENT_MAX = 12_000;
 const TITLE_FROM_WORDS = 3;
 /** What Claude starts with in a worktree you continued into without saying what to do. */
 export const CONTINUE_PROMPT = 'This chat has a worktree now, so you can change files. Go ahead with what we discussed.';
-const CONTINUE_WAIT_MS = 60_000;
 /** How long deleting or archiving waits for the Claude working there to stop before it goes on anyway. */
 const END_RUNS_WAIT_MS = 10_000;
 /** How often unused scratch projects are looked at (sweepScratch). */
@@ -316,6 +317,11 @@ const AHEAD_DIFF_MS = 10_000;
 export interface OwnPick {
   readonly model?: string;
   readonly effort?: Effort | 'auto';
+  /**
+   * Told the new conversation's id once it's made, before its first message goes: what must be true
+   * for that first run (a factory item's Runs With, BLG-1572) is set here, never after it started.
+   */
+  readonly made?: (id: string) => void;
 }
 
 /** A merge that met a conflict: the files, and the button that is there for it (B2-99: it named one that isn't). */
@@ -1385,9 +1391,12 @@ export class WorkspaceController {
   withCarry(channel: string, message: string, requestId?: string): string {
     const ws = this.inChannel(channel);
     if (!ws?.carryFrom) return message;
+    const moved = ws.movedSession;
     this.deps.manager.setCarry(ws.id, undefined);
+    // Its session came along from the other computer and the agent here resumes it: only where it is now is news.
+    if (moved && moved.session === ws.sessionId && resumeFor(ws, this.runtimeIn(ws.id)).resume) return movedPrompt(ws.continuedFrom ?? 'another computer', moved.dir, ws.sessionDir ?? ws.path, message);
     const log = this.deps.store.getState().log.filter((l) => !(requestId && l.type === 'chat' && l.request === requestId));
-    const transcript = transcriptOf(log, channel);
+    const transcript = ws.continuedFrom ? transcriptOf(log, channel, MOVED_TRANSCRIPT.items, MOVED_TRANSCRIPT.chars) : transcriptOf(log, channel);
     return transcript ? carriedPrompt(ws.carryFrom, transcript, message) : message;
   }
 
@@ -1591,6 +1600,15 @@ export class WorkspaceController {
   /** `id`: the id it gets (from newWorktreeId), else a fresh one. */
   /** `copy`: make it a full or an instant copy (unset: the project's choice, BLG-1051). */
   /** `failed`: told why it couldn't be made (the toast says it too). */
+  /**
+   * Whether a new worktree in this project that comes with no When done pick goes Straight to main:
+   * the project's own default, else Settings' (shared/when-done.ts). A pick always wins over it.
+   */
+  landsByDefault(projectId: string): boolean {
+    const project = this.deps.manager.list.find((p) => p.id === projectId);
+    return landsByDefault(project, this.deps.store.getState().prefs.whenDone);
+  }
+
   async newWorktree(projectId: string, name: string, opts: { base?: string; quiet?: boolean; agent?: AgentPick; id?: string; thread?: ThreadRecord; ticket?: string; land?: boolean; pending?: boolean; copy?: CopyKind; failed?: (why: string) => void } = {}): Promise<Workspace | undefined> {
     const project = this.deps.manager.list.find((p) => p.root !== '' && (p.id === projectId || p.root === projectId));
     const id = opts.id ?? this.deps.manager.newWorktreeId();
@@ -1858,6 +1876,7 @@ export class WorkspaceController {
    * Settings' (which keepDefaults gave it). Picking there never changes Settings.
    */
   private keepPick(id: string, pick: OwnPick): void {
+    pick.made?.(id);
     if (pick.model) this.deps.manager.setModel(id, pick.model);
     if (pick.effort) this.deps.manager.setEffort(id, pick.effort === 'auto' ? null : pick.effort);
     if (pick.model || pick.effort) this.show();
@@ -1976,7 +1995,9 @@ export class WorkspaceController {
     const channel = `${WS_PREFIX}${source.id}`;
     this.deps.store.dispatch({ type: 'system', channel, text: `Making a worktree in ${project.name}…` });
     const fromName = this.nameIn(source.id);
-    const made = await this.act("Couldn't create the worktree", () => this.deps.manager.attachWorktree(source.id, name, { base: opts.base ?? project.base, project: project.id }));
+    // No pick comes with a chat's move: When done is the project's default, else Settings' (shared/when-done.ts).
+    const land = this.landsByDefault(project.id);
+    const made = await this.act("Couldn't create the worktree", () => this.deps.manager.attachWorktree(source.id, name, { base: opts.base ?? project.base, project: project.id, ...(land ? { landOnBase: true } : {}) }));
     if (!made) return undefined;
     // Started with another agent (BLG-506): it goes on from the next turn.
     if (opts.agent) this.deps.manager.setAgent(source.id, opts.agent);
@@ -1988,11 +2009,15 @@ export class WorkspaceController {
     const who = this.nameIn(chat.id);
     // One short line; a word on the conversation only when its agent can't pick it up there.
     const fresh = goesOn ? '' : ` ${who} starts fresh there, handed the conversation so far.`;
-    this.deps.store.dispatch({ type: 'system', channel, text: `${made.primary ? 'Working' : 'Also working'} in ${project.name} · branch ${(wt.branch ?? wt.name).split('/').pop()}${fresh}` });
-    this.deps.toast(`Working in ${wt.name} in ${project.name}`, 'success');
+    // Straight to main says so, with where to change it: its work lands on main as each turn ends.
+    const into = landTarget(wt.base ?? project.base);
+    const where = wt.landOnBase ? `straight to ${into}. Each time its agent finishes, Beluga commits its work to ${into} in your main folder. The branch button changes this.` : `branch ${(wt.branch ?? wt.name).split('/').pop()}`;
+    this.deps.store.dispatch({ type: 'system', channel, text: `${made.primary ? 'Working' : 'Also working'} in ${project.name} · ${where}${fresh}` });
+    this.deps.toast(wt.landOnBase ? `Working in ${wt.name} in ${project.name}, straight to ${into}` : `Working in ${wt.name} in ${project.name}`, 'success');
     this.created(wt, { from: source.id, about: opts.about });
     void (async () => {
-      if (opts.after) await Promise.race([opts.after, new Promise<void>((r) => setTimeout(r, CONTINUE_WAIT_MS).unref())]);
+      // Beluga ends that run itself (agent-host.ts endMoved), so this never waits for good. Going earlier would put the task into that run, in the main folder.
+      if (opts.after) await opts.after;
       const prompt = opts.task || CONTINUE_PROMPT;
       // A conversation that goes on keeps the instructions it began with (a main folder's: questions only, never
       // commit), so the worktree's own rules go with this message, unseen: a Plastic task's check-in above all (B2-102).
@@ -2010,10 +2035,10 @@ export class WorkspaceController {
     return wt;
   }
 
-  /** Ask Claude in `channel` once `after` resolves (or a minute passed: never stuck behind a run that hangs). */
+  /** Ask Claude in `channel` once `after` resolves (the run that asked for the move ended: Beluga ends it itself). */
   /** `prompt` may be made once `after` resolves (a handoff reads the conversation as it is then). */
   private async startWhen(after: Promise<void> | undefined, prompt: string | (() => string), channel: string, echo: boolean | string = true): Promise<void> {
-    if (after) await Promise.race([after, new Promise<void>((r) => setTimeout(r, CONTINUE_WAIT_MS).unref())]);
+    if (after) await after;
     if (this.inChannel(channel)) this.deps.askClaude(typeof prompt === 'function' ? prompt() : prompt, channel, echo === true ? undefined : { echo });
   }
 
@@ -2599,7 +2624,7 @@ export class WorkspaceController {
     const family = [...under.values()].flat();
     const untold = await this.untoldLosses(family, told);
     if (untold.length) {
-      this.deps.toast(`${untold.length === 1 ? 'A thread' : 'Threads'} of “${ws!.name}” would lose work that was not named: ${untold.map(lossText).join(', ')}. Beluga deleted nothing. Archive the chat, or use Delete… in the Mac app, which names this work first.`, 'warn');
+      this.deps.toast(`${untold.length === 1 ? 'A thread' : 'Threads'} of “${ws!.name}” would lose work that was not named: ${untold.map(lossText).join(', ')}. Beluga deleted nothing. Archive the chat, or use Delete… in the app, which names this work first.`, 'warn');
       return false;
     }
     const gone = await this.removeOne(id, quiet);
@@ -3483,7 +3508,7 @@ export class WorkspaceController {
       const said = this.withStarters(projectId, firstMessage, opts.starters);
       const shown = this.deps.showAsk ? this.deps.showAsk(said, channel) : undefined;
       this.heldAsks.hold(ws.id, {
-        go: () => this.deps.askClaude(said, channel, shown ? { shown } : undefined),
+        go: keepProjects(() => this.deps.askClaude(said, channel, shown ? { shown } : undefined)),
         drop: () => this.deps.store.dispatch({ type: 'system', channel, text: 'Its task went before it got the main folder, so this wasn’t sent to its agent.' }),
       });
     }

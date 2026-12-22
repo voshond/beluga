@@ -13,6 +13,8 @@ import { platformHere } from '../machines/machines.js';
 import { kindHere } from '../machines/kind.js';
 import { computerName } from '../core/computer-name.js';
 import { belugaHome } from '../core/home.js';
+import { projectSentAs } from '../core/sent-projects.js';
+import { bringReceiverOf } from './bring-first.js';
 import { readyingOf } from '../machines/ready.js';
 import { currentAsker } from '../core/client-context.js';
 import { setupWatchOf } from '../machines/setup-registry.js';
@@ -23,6 +25,8 @@ import { placeFolder, walkFolder } from '../machines/upload-folders.js';
 import { editorHere } from '../machines/open.js';
 import { PREVIEW_PX, previewHere } from '../machines/previews.js';
 import { execHere } from '../machines/exec.js';
+import { runThere } from '../factory/run-there.js';
+import { localRunThereDeps } from '../machines/run-there-local.js';
 import { type AskHereDeps, askHere, askOutcome, askStop } from '../machines/ask-here.js';
 import { DEFAULT_DOWNLOAD_DIR } from '../core/downloads.js';
 import { existsSync } from 'node:fs';
@@ -143,7 +147,7 @@ export const MACHINE_HANDLERS = {
   'machines.look': (s, id, look) => needMachines(s).look(id, look),
   // Run New Work On as this device reads it: here on a computer, or when it names this device or one it doesn't know (BLG-836).
   // Judged for your own agent (BLG-1325): a computer with only Codex signed in is ready when Codex is yours.
-  'machines.placement': (s) => placeNewWork(runOnHere(s.store.getState().prefs.runOn, needMachines(s).runOnDevice()), needMachines(s).list(), { name: needMachines(s).hereName(), loadPerCore: hereLoad() }, { runtime: chosenAgent(s.store.getState().prefs).runtime }),
+  'machines.placement': (s) => placeNewWork(runOnHere(s.store.getState().prefs.runOn, needMachines(s).runOnDevice()), needMachines(s).placeMachines(), { name: needMachines(s).hereName(), loadPerCore: hereLoad() }, { runtime: chosenAgent(s.store.getState().prefs).runtime, factories: needMachines(s).factoryViewList() }),
   // This computer: its kind for where work runs (BLG-1441), and its own row in Your Computers (BLG-1442) when it has any.
   'machines.here': async (s) => {
     const k = await kindHere();
@@ -161,6 +165,10 @@ export const MACHINE_HANDLERS = {
   'machines.ready.start': (s, origin, name, plastic) => readyingOf(s, () => machinesOf(s)?.hereName() ?? os.hostname()).start(origin, name, plastic, memberAsking()),
   'machines.ready.status': (s, id) => readyingOf(s).status(id) ?? null,
   'machines.ready.install': (s, id) => readyingOf(s).install(id),
+  // Whose it is comes from the link's certificate, as above.
+  'machines.bring.next': (s, id) => bringReceiverOf(s).next(memberAsking(), id),
+  'machines.bring.put': (s, id, piece) => bringReceiverOf(s).put(memberAsking(), id, piece),
+  'machines.bring.mine': async (s, sent, name) => (await projectSentAs(s.store.getState().projects, sent, name))?.id ?? null,
   'machines.setup.start': (s, id, what) => setupWatchOf(s).start(id, what),
   'machines.setup.status': (s, id) => setupWatchOf(s).status(id),
   'machines.setup.paste': (s, id, code) => setupWatchOf(s).paste(id, code),
@@ -177,6 +185,7 @@ export const MACHINE_HANDLERS = {
   'machines.upload.place': (_s, name, files) => placeFolder(name, files),
   'machines.download.piece': (_s, file, off) => readPieceHere(file, off),
   'machines.exec': (s, command, opts) => execHere({ command, ...(opts?.cwd ? { cwd: opts.cwd } : {}), ...(opts?.timeoutSec ? { timeoutSec: opts.timeoutSec } : {}) }, { store: s.store }),
+  'machines.runThere': (s, ask) => runThere(localRunThereDeps(s), ask),
   'machines.ask': (s, ask) => askHere(ask, askDeps(s)),
   'machines.ask.wait': (s, message, waitSec) => askOutcome(message, waitSec, askDeps(s)),
   'machines.ask.stop': (s, message) => askStop(message, askDeps(s)),

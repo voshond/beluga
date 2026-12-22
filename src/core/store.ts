@@ -1,4 +1,5 @@
 import { shortBranch } from '../shared/branch-label.js';
+import { WHEN_DONE_DEFAULT, type WhenDonePick } from '../shared/when-done.js';
 import type { AgentEventKind, AgentRef, ChatOrigin, FsEntry, MessageVia, PeerInfo } from '../protocol.js';
 import { agentName } from '../shared/agent-label.js';
 import { TASK_RUN_ID, type TaskRunMark, cleanTaskRunMark } from '../shared/task-run-notice.js';
@@ -354,6 +355,8 @@ export interface Approval {
   readonly channel?: string;
   /** A 'transfer': the file, its size and tier, where it lands and the disk after. */
   readonly transfer?: TransferAsk;
+  /** The buttons' own words, for a yes or no that isn't a permission (Send / No for a Slack summary). No Always is offered. */
+  readonly words?: { readonly yes: string; readonly no: string };
 }
 
 /** A pending Toolbox suggestion: a tool an agent proposed. */
@@ -568,6 +571,8 @@ export interface Prefs {
   readonly agentThreads: boolean;
   /** A chat that needs to change files moves itself into a worktree: 'auto' at once, 'ask' asks you first (core/move-question.ts). */
   readonly moveToWorktree: 'auto' | 'ask';
+  /** Where new worktrees' work goes when no pick comes with one and their project has none (shared/when-done.ts). */
+  readonly whenDone: WhenDonePick;
   /** How far those threads go (see shared/threads.ts). */
   readonly threadLimits: ThreadLimits;
   /** Sort chats into Inbox, Working, Later and Settled (core/triage). Off: nothing settles, and triage.json only keeps Remind Me Later. */
@@ -1140,8 +1145,9 @@ export const DEFAULT_PREFS: Prefs = {
   parallelRuns: PARALLEL_RUNS_DEFAULT,
   heavyWork: HEAVY_WORK_DEFAULT,
   chatLimit: CHAT_LIMIT_DEFAULT,
-  agentThreads: false,
+  agentThreads: true,
   moveToWorktree: 'auto',
+  whenDone: WHEN_DONE_DEFAULT,
   threadLimits: THREAD_LIMITS_DEFAULT,
   chatCategories: false,
   yourMacInChats: false,
@@ -1782,6 +1788,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'notice_add':
     case 'askers':
     case 'factories':
+    case 'away_threads':
     case 'notice_read':
     case 'notice_unread':
     case 'notice_clear':

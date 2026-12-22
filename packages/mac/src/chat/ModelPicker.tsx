@@ -245,7 +245,7 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
       <Popover.Trigger asChild>
         <button type="button" className={s.chip} aria-label="Agent, model and effort" title={chip} data-shrink="">
           {account?.kind === 'local' ? <Icon name="factory" size={12} /> : <Icon name={runtimeMark(picker.runtime)} size={12} />}
-          {factory && account?.kind !== 'local' ? <AccountMark factory={factory} runsWith={account} /> : null}
+          {factory && account?.kind !== 'local' ? <AccountMark factory={factory} runsWith={account} named={!compact} /> : null}
           {compact || !words ? null : <span className={s.chipText}>{words}</span>}
           {compact || !effort ? null : <EffortBars level={effort ? EFFORTS.indexOf(effort) : -1} />}
           <Icon name="chevronDown" size={9} />

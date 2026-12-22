@@ -1,5 +1,5 @@
 import type { AppState } from '../../../../src/core/store.js';
-import { isLivePlan } from '../../../../src/core/plans/owner.js';
+import { isListedPlan, isLivePlan } from '../../../../src/core/plans/owner.js';
 import { planTitle } from '../../../../src/core/plans/model.js';
 import type { SearchHit } from '../../../../src/core/work-store.js';
 import { isSearchWord } from '../../../../src/shared/text-search.js';
@@ -138,7 +138,7 @@ function candidates({ projects, plans, shared, prs }: SidebarSearchSources): Can
         return { key: `ws:${w.id}`, target: { kind: 'workspace', id: w.id }, label: w.name, detail: joined(projectName, w.branch, number), others: [w.branch ?? '', number, pr?.title ?? '', projectName], ...(w.archived ? { archived: true } : {}) };
       });
   });
-  const livePlans = plans.plans.filter(isLivePlan).map((plan): Candidate => {
+  const livePlans = plans.plans.filter(isListedPlan).map((plan): Candidate => {
     const projectName = projects.find((p) => p.id === plan.projectId)?.name ?? '';
     const number = plan.pr ? `#${plan.pr.number}` : '';
     return { key: `plan:${plan.id}`, target: { kind: 'plan', id: plan.id }, label: planTitle(plan), detail: joined(projectName, plan.branch, number), others: [plan.branch ?? '', number, plan.pr?.title ?? '', projectName] };

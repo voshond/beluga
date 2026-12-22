@@ -35,6 +35,7 @@ export const SYNCED_SETTINGS = [
   'experiments',
   'agentThreads',
   'moveToWorktree',
+  'whenDone',
   'selfApproval',
   'notify',
   'model',
@@ -129,6 +130,7 @@ export const LOCAL_SETTINGS = [
   'subscriptions',
   'subscriptionPicks',
   'autoCompactChosen',
+  'agentThreadsChosen',
   'policy',
   // Whether friends' requests may ask to edit outside this computer's shared folders (BLG-1244): its files, its call.
   'outsideEdits',
@@ -156,6 +158,7 @@ export const SETTING_LABELS: Readonly<Record<SyncedSetting, string>> = {
   experiments: 'Experimental features',
   agentThreads: 'Agent threads',
   moveToWorktree: 'Move a chat into a worktree',
+  whenDone: 'When done',
   selfApproval: 'Ask before risky actions',
   autopilotWait: 'How long Autopilot waits for you',
   standInNote: 'Instructions for Never wait for me',

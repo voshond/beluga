@@ -4,7 +4,8 @@ import { Alert } from '../../components/Alert.js';
 import { Icon } from '../../components/Icon.js';
 import { ActionsDropdown, type ActionItem } from '../../components/SpecMenu.js';
 import { Button, IconButton } from '../../components/ui.js';
-import { Group } from '../../dialogs/settings-controls.js';
+import { Group, Row, Switch } from '../../dialogs/settings-controls.js';
+import { setPrefs, usePrefs } from '../../lib/prefs.js';
 import { toast, useBeluga } from '../../lib/beluga.js';
 import { setFactoryPane } from '../settings/open-settings.js';
 import { AvatarStack } from '../../network/Avatars.js';
@@ -24,6 +25,7 @@ import f from './factory.module.css';
 export function FactoriesGroup() {
   const factories = useFactories();
   const [setUp, setSetUp] = useState(false);
+  const withMine = usePrefs().factoryWorkWithMine;
   if (!factories.length) return null;
   const more: ActionItem[] = [
     { label: 'Join a Factory…', icon: 'plus', onSelect: () => openFactoryJoin() },
@@ -41,6 +43,10 @@ export function FactoriesGroup() {
       {factories.map((x) => (
         <FactoryRow key={x.id} factory={x} />
       ))}
+      {/* Off, a factory's chats outside a project are only under Factories; its project work is under its project too (BLG-1638). */}
+      <Row label="Show factory work with my own" detail="Your chats on a factory that aren’t in a project also in Chats. Project work on a factory is always under its project and under Factories.">
+        <Switch label="Show factory work with my own" on={withMine} onChange={(on) => setPrefs({ factoryWorkWithMine: on })} />
+      </Row>
     </Group>
   );
 }

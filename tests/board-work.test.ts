@@ -39,6 +39,7 @@ function setup(opts: { readonly autoTasks?: boolean; readonly describeProject?: 
       listeners.push(l);
       return () => undefined;
     },
+    landsByDefault: () => false,
     newWorktree: async (projectId: string, name: string, o: { base?: string; agent?: AgentRef; failed?: (why: string) => void } = {}) => {
       // As the real one: a base that isn't there toasts why, tells `failed`, and makes nothing.
       if (o.base === 'gone') return void o.failed?.("There's no branch called gone");

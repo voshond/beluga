@@ -6,7 +6,6 @@ import { autoContinueFor, limitResumeAt } from '../../shared/auto-continue.js';
 import { limitStops } from '../auto-continue.js';
 import { LOCAL_RUNTIME } from '../../shared/local-endpoints.js';
 import { decodeFailure } from '../../shared/run-failure.js';
-import { foldedIn } from '../../shared/claude-notices.js';
 import type { Effort } from '../../shared/settings-schema.js';
 import { type RunsFor, subscribedModels } from '../../shared/subscriptions.js';
 import { type ThreadRecord, type ThreadState } from '../../shared/threads.js';
@@ -15,7 +14,11 @@ import type { DeleteLoss, Project, Workspace } from '../../workspaces/types.js';
 import { familyIds } from './family.js';
 import { type Action, type Store, isRunning } from '../store.js';
 import { ThreadDelivery, type ParentPlace } from './delivery.js';
-import { type ThreadLive, type ThreadNode, capSummary, deriveThreadState, isDescendant, isReportable, stopOrder, subtree, threadAsks, threadEndOf, threadLimitProblem, threadMessagePrompt, threadTaskPrompt } from './model.js';
+import type { TaskPlaces } from '../board/task-places.js';
+import { chosenAgent } from '../settings.js';
+import { awayPlace, awayStartedWords, awayStatusLines, startAwayThread } from './away.js';
+import { AwayFollower } from './away-follow.js';
+import { type ThreadLive, type ThreadNode, capSummary, deriveThreadState, isDescendant, isReportable, requestEnd, settleStale, stopOrder, subtree, threadAsks, threadEndOf, threadLimitProblem, threadMessagePrompt, threadTaskPrompt } from './model.js';
 
 /**
  * Child threads: what the thread tools do, with limits, scope and harness choice enforced here.
@@ -68,6 +71,12 @@ export interface ThreadServiceDeps {
   /** Bring an archived chat back for a message; throws why when it stays archived. */
   readonly restore?: (id: string) => Promise<void>;
   readonly wakeMs?: number;
+  /** Your computers and the factories you're in, for a thread started there (BLG-1667). */
+  readonly places?: TaskPlaces;
+  /** Where threads on other places are kept across restarts (BLG-1683); none: memory only. */
+  readonly awayFile?: string;
+  /** How often a thread on another place is asked how its turn stands. */
+  readonly awayPollMs?: number;
 }
 
 interface Waiter {
@@ -88,7 +97,18 @@ export class ThreadService {
   private readonly offAction: () => void;
   private readonly delivery: ThreadDelivery;
 
+  /** Threads this computer's chats started on other places (BLG-1667, BLG-1683). */
+  readonly away: AwayFollower;
+
   constructor(private readonly deps: ThreadServiceDeps) {
+    this.away = new AwayFollower({
+      store: deps.store,
+      ...(deps.places ? { places: deps.places } : {}),
+      ...(deps.awayFile ? { file: deps.awayFile } : {}),
+      busy: (parent) => this.liveMap().has(parent),
+      wake: deps.wake,
+      ...(deps.awayPollMs !== undefined ? { pollMs: deps.awayPollMs } : {}),
+    });
     this.delivery = new ThreadDelivery({
       selfId: deps.selfId,
       nodes: () => this.nodes(),
@@ -121,7 +141,12 @@ export class ThreadService {
         if (reached()) throw new Error(RUN_STOPPED);
         return this.message(channel, input);
       },
-      stop: (input) => this.stopThreads(channel, input),
+      stop: (input) => {
+        // A thread on another place (BLG-1683): stopped there, if it's this chat's.
+        const away = this.away.find(input.id);
+        if (away) return away.parent === channel ? this.away.stop(away.id, 'agent') : Promise.reject(new Error(`Thread "${input.id}" is not under this chat.`));
+        return this.stopThreads(channel, input);
+      },
       archive: (input) => this.archiveThread(channel, input),
       remove: (input) => this.removeThread(channel, input),
     };
@@ -177,9 +202,12 @@ export class ThreadService {
     }
     this.releaseLimits();
     this.delivery.recover();
+    // Threads on other places go on being followed after a restart (BLG-1683).
+    this.away.start();
   }
 
   stop(): void {
+    this.away.stopTimer();
     this.offAction();
     this.delivery.stop();
     for (const w of [...this.waiters]) w.end();
@@ -199,13 +227,29 @@ export class ThreadService {
     return job;
   }
 
+
   private async startNow(parent: string, input: ThreadStartInput, reached: () => boolean): Promise<string> {
     const from = this.parentOf(parent);
     const plan = this.planFor(parent, input.plan);
     const where = this.resolveWhere(parent, from, input);
-    const agent = input.agent ? this.resolveAgent({ channel: parent, project: where.projectId }, input.agent.runtime, input.agent.model, input.agent.effort) : undefined;
+    // On another computer or a factory (BLG-1667): started there, the way a chat starts there.
+    const there = awayPlace(this.deps.places, input);
+    if (there) {
+      const model = input.model ?? input.agent?.model;
+      const base = input.agent ? { runtime: input.agent.runtime, label: input.agent.runtime } : chosenAgent(this.deps.store.getState().prefs);
+      const agent = input.agent || model ? ({ ...base, ...(model ? { model } : {}) } as AgentRef) : undefined;
+      const title = input.title?.trim() || input.task.replace(/\s+/g, ' ').trim().slice(0, 60);
+      const t = await startAwayThread(this.deps.places!, there, { parent, task: input.task, projectId: where.projectId, title, prompt: threadTaskPrompt(from.title, input.task), ...(agent ? { agent } : {}), readOnly: where.kind === 'read' });
+      this.away.add(t);
+      return awayStartedWords(t);
+    }
+    // `model` alone: your default agent with that model.
+    const asked = input.agent ?? (input.model ? { runtime: chosenAgent(this.deps.store.getState().prefs).runtime } : undefined);
+    const agent = asked ? this.resolveAgent({ channel: parent, project: where.projectId }, asked.runtime, input.model ?? asked.model, asked.effort) : undefined;
     this.checkLimits(from.root, from.depth + 1);
     const requestId = randomUUID();
+    // On its way from now: the record that owes it is saved before its first message goes.
+    this.sent.add(requestId);
     const thread: ThreadRecord = {
       parent,
       parentTitle: from.title,
@@ -226,6 +270,7 @@ export class ThreadService {
       child = where.kind === 'read' ? await this.deps.newChat(where.projectId, title, { ...(where.dir ? { dir: where.dir } : {}), ...(given ? {} : { titleFrom: input.task }), thread }) : await this.deps.newWorktree(where.projectId, title, { ...(input.base ? { base: input.base } : {}), ...(agent ? { agent } : {}), thread });
     } finally {
       this.reserved.set(from.root, (this.reserved.get(from.root) ?? 1) - 1);
+      if (!child) this.sent.delete(requestId);
     }
     if (!child) throw new Error(where.kind === 'read' ? 'Beluga could not make the chat. Try again.' : `Beluga could not make the worktree. Check that ${input.base ? `base "${input.base}"` : 'the project'} is correct, then try again.`);
     // A person's Stop landed while the chat was being made: the chat stays, with no work in it.
@@ -322,6 +367,7 @@ export class ThreadService {
 
   private async status(caller: string, input: { readonly id?: string; readonly waitSec?: number }): Promise<string> {
     const target = input.id ? this.need(caller, input.id) : undefined;
+    this.settleStale();
     let waited: 'ended' | 'timeout' | undefined;
     if (input.waitSec) waited = await this.waitFor(input.waitSec * 1000, () => (input.id ? this.waitOver(this.node(input.id)) : this.anyWaitOver(caller)));
     const claimed = new Set<string>();
@@ -332,6 +378,7 @@ export class ThreadService {
     const live = this.liveMap();
     return JSON.stringify({
       threads: subtree(this.nodes(), caller).map((n) => this.view(n, claimed.has(n.id), live.get(n.channel))),
+      ...(this.away.under(caller).length ? { elsewhere: awayStatusLines(this.away.under(caller)) } : {}),
       agents: this.deps.store.getState().runtimes.filter((r) => r.available).map((r) => ({ runtime: r.id, label: r.label, models: this.modelsOf(r.id, { channel: caller }).filter((m) => !m.why).map((m) => m.value), canSteer: this.deps.canSteer(r.id) })),
       ...(waited ? { waited } : {}),
     });
@@ -556,6 +603,7 @@ export class ThreadService {
 
   private onAction(action: Action): void {
     if (action.type === 'agent_event') this.settle(action);
+    if (action.type === 'agent_event' && isFinal(action.event)) this.settleStale();
     this.delivery.onAction(action);
     // agentThreads turned on: the results held while it was off go to their parents, in one wake each.
     if (action.type === 'prefs' && action.prefs.agentThreads) this.delivery.recover();
@@ -571,9 +619,10 @@ export class ThreadService {
     if (!end) return;
     const id = action.channel.slice(WS.length);
     const thread = this.deps.find(id)?.thread;
-    // Messages read mid-turn end with this turn: their owed entries settle now, with its answer.
+    // Messages read mid-turn end with this turn: their owed entries settle now, with its answer. So does
+    // any other owed request whose card here ended already: nothing comes for it any more.
     const log = this.deps.store.getState().log;
-    const ending = new Set([action.requestId, ...(thread?.owed ?? []).filter((r) => log.some((l) => l.type === 'agent' && l.requestId === r && l.channel === action.channel && foldedIn(l.status, l.text)))]);
+    const ending = new Set([action.requestId, ...(thread?.owed ?? []).filter((r) => requestEnd(log, action.channel!, r) !== undefined)]);
     for (const r of ending) this.sent.delete(r);
     if (!thread) return;
     // A thread waiting on the limit still owes its parent a result, whatever turn ends there next.
@@ -599,6 +648,25 @@ export class ThreadService {
     if (isReportable(next)) this.delivery.resultSaved(next.parent);
   }
 
+  /**
+   * Owed turns that no run works on and no request carries any more (a final event that never came, a
+   * restart's leftovers): settled now, so the record, thread_status and the screens agree. Else the
+   * daemon says interrupted while the Mac, which can't see what is on its way, says Queued for good.
+   */
+  private settleStale(): void {
+    const owing = this.nodes().filter((n) => n.thread.owed.length);
+    if (!owing.length) return;
+    const live = this.liveMap();
+    const log = this.deps.store.getState().log;
+    const now = Date.now();
+    for (const n of owing) {
+      if (live.has(n.channel)) continue;
+      const next = settleStale(n.thread, (id) => requestEnd(log, n.channel, id), now);
+      this.deps.setThread(n.id, next);
+      if (isReportable(next)) this.delivery.resultSaved(next.parent);
+    }
+  }
+
   /** When a turn that stopped on your usage limit is sent on by the auto-continue: only with a known reset and the auto-continue on for that chat. */
   private limitResume(channel: string, text: string, stoppedAt: number): number | undefined {
     const failure = decodeFailure(text);
@@ -621,3 +689,5 @@ export class ThreadService {
     }
   }
 }
+
+const isFinal = (event: string): boolean => event === 'done' || event === 'error' || event === 'denied';

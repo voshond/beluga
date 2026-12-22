@@ -3,6 +3,8 @@ import type { Intent } from '../core/intents.js';
 import type { Action, DomainState } from '../core/store.js';
 import { decode, encode } from '../shared/codec.js';
 import { DEVICE_CAPS, DEVICE_OS, type DeviceRequestFrame } from '../shared/devices.js';
+import type { FactoryEvent } from '../shared/factory-events.js';
+import type { FactoryView } from '../shared/factory.js';
 
 /**
  * How screens talk to the beluga daemon on this computer: one WebSocket on 127.0.0.1, a token
@@ -56,6 +58,9 @@ export const ClientFrame = z.discriminatedUnion('t', [
       .transform((caps) => caps.filter((c): c is Cap => (CAPS as readonly string[]).includes(c))),
     // A remote app offering its own machine to the server's agents (shared/devices.ts).
     device: z.object({ name: z.string().trim().min(1).max(100), os: z.enum(DEVICE_OS), caps: z.array(z.enum(DEVICE_CAPS)).max(DEVICE_CAPS.length) }).optional(),
+    // A member daemon's one link to a factory (BLG-1640): no domain state or actions, only the
+    // factory's view of them as a snapshot and versioned change events (factory_snapshot, factory_events).
+    feed: z.literal('factory').optional(),
   }),
   z.object({ t: z.literal('call'), id, method: z.string().max(100), args: z.array(z.unknown()).max(20) }),
   z.object({
@@ -84,6 +89,8 @@ export const ClientFrame = z.discriminatedUnion('t', [
   z.object({ t: z.literal('phone_watch'), device: id, fps: z.number().int().min(1).max(30).optional(), max: z.number().int().min(240).max(2000).optional(), video: z.boolean().optional() }),
   z.object({ t: z.literal('phone_unwatch'), device: id }),
   z.object({ t: z.literal('resync') }),
+  // A factory feed's member missed a version: one fresh factory_snapshot, then events from there.
+  z.object({ t: z.literal('factory_resync') }),
   // `id` (BLG-1467): its pong says it back, so a ping lost to a dropped link can't shift the ones after it.
   z.object({ t: z.literal('ping'), id: id.optional() }),
 ]);
@@ -111,6 +118,9 @@ export type DaemonFrame =
   | DeviceRequestFrame
   | { readonly t: 'clients'; readonly count: number }
   | { readonly t: 'pong'; readonly id?: string }
+  // A factory feed (BLG-1640): the member's view whole at version `v`, then batches of what changed, each `v` one more.
+  | { readonly t: 'factory_snapshot'; readonly v: number; readonly view: FactoryView }
+  | { readonly t: 'factory_events'; readonly v: number; readonly events: readonly FactoryEvent[] }
   // `update` (BLG-775): which side to update when a computer and your app speak different versions.
   | { readonly t: 'bye'; readonly reason: string; readonly update?: 'computer' | 'app' };
 
