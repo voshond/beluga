@@ -6,7 +6,6 @@ import { tableSpec } from '../shared/render/md-table.js';
 import { findTextTables, looksLikeTable, readTextTable } from '../shared/render/text-table.js';
 import { displayMathAt, normalizeMathDelimiters } from '../shared/render/math.js';
 import { richFence } from '../shared/render/rich-fence.js';
-import { isAgentUiFence } from '../shared/agent-ui.js';
 import type { ProseView, ToolKind } from './protocol.js';
 import { YOUR_COMPUTER } from '../shared/assistant.js';
 
@@ -133,8 +132,7 @@ export function stripCode(markdown: string): ProseView {
       const kind = blockKind(lang);
       const body = lines.slice(i + 1, i + 1 + n).join('\n');
       // A file tree before a table (its rails can read as columns), a table before a terminal.
-      // Agent UI (docs/agent-ui.md) draws only on the Mac for now: a chip, never guessed at as JSON or a tree.
-      const rich = kind || isAgentUiFence(lang) ? undefined : richFence(lang, body);
+      const rich = kind ? undefined : richFence(lang, body);
       const tree = rich?.kind === 'tree' ? richBlock(lang, body, n, rich) : undefined;
       const table = !kind && !tree && TEXT_FENCE.test(lang) ? tableBlock(body, n) : undefined;
       const other = !kind && !tree && !table && rich ? richBlock(lang, body, n, rich) : undefined;
