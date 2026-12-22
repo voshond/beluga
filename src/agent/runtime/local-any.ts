@@ -5,6 +5,7 @@ import type { LocalTarget } from './local.js';
 import { type BridgeRoute, openaiBridge } from './openai-bridge.js';
 import { configContent } from './opencode/config.js';
 import type { AgentRuntime } from './types.js';
+import { leanRun } from '../lean-run.js';
 
 /**
  * Codex and OpenCode on a local endpoint (BLG-1533), not only Claude Code. A model picked under
@@ -68,12 +69,12 @@ export function openCodeLocal(wire: AgentWire, model: string, label: string): { 
 /** A run of Codex or OpenCode as it goes on a local endpoint; any other run as it is. */
 export async function onLocalAgent(runtime: string, input: AgentRunInput, resolve: (value: string | undefined) => LocalTarget | undefined, wireOf: (t: LocalTarget) => Promise<AgentWire> = (t) => agentWire(t)): Promise<AgentRunInput> {
   const value = input.model ?? input.place?.model;
-  if (!LOCAL_AGENTS.includes(runtime) || !parseLocalAgentModel(value)) return input;
-  const target = resolve(value);
+  if (!LOCAL_AGENTS.includes(runtime) || (!input.localTarget && !parseLocalAgentModel(value))) return input;
+  const target = input.localTarget ?? resolve(value);
   if (!target) throw new Error(GONE);
   const wire = await wireOf(target);
-  // The endpoint's model takes no effort setting.
-  const { effort: _e, ...rest } = input;
+  // The endpoint's model takes no effort setting. Lean unless the endpoint is set to Full tools (lean-run.ts).
+  const { effort: _e, ...rest } = target.tools === 'full' ? input : leanRun(input);
   if (runtime === 'codex') {
     const c = codexLocal(wire, target.model, target.label);
     return { ...rest, model: target.model, env: { ...input.env, ...c.env }, launchArgs: { ...input.launchArgs, codex: [...(input.launchArgs?.codex ?? []), ...c.args] } };

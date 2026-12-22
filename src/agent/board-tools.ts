@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { either, tool, toolSuite } from './tool-kit.js';
+import { type ToolDef, either, tool, toolSuite } from './tool-kit.js';
 import { z } from 'zod';
 import { DEFAULT_LABELS } from '../core/board/labels.js';
 import type { BoardTools } from './types.js';
@@ -9,10 +9,10 @@ import type { BoardTools } from './types.js';
  * on their project's board only: BLG-701): read tasks, keep the
  * one it's doing true (its brief, decisions, notes for the next agent, proof), split work into
  * sub-tasks and mark what waits on what. Every change shows in the task's activity as Claude's.
- * Your own runs also archive and delete tasks (BoardTools.archive, remove): a friend's run never has them.
+ * Your own runs also move a task's work to another place, archive and delete tasks (BoardTools.moveTo, archive, remove): a friend's run never has them.
  */
 
-export const BOARD_TOOL_NAMES = ['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof', 'task_archive', 'task_delete'].map((n) => `mcp__beluga_board__${n}`);
+export const BOARD_TOOL_NAMES = ['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof', 'task_move_to', 'task_archive', 'task_delete'].map((n) => `mcp__beluga_board__${n}`);
 
 const key = z.string().min(2).max(40).optional().describe('The task’s key, like BOB-12. Leave out for this conversation’s own task (including one task_define just opened); give it for any other, like one task_create made');
 const STATUS = z.enum(['backlog', 'todo', 'in_progress', 'in_review', 'done', 'canceled']);
@@ -134,9 +134,13 @@ export function createBoardToolDefs(board: BoardTools) {
     ),
     tool(
       'task_start',
-      'Start a task, as the user’s Start does: a worktree of its own in the repo it runs in (this project or another), with an agent working it from its brief right away. task_create first when it isn’t on the board. Only when the user asks you to start, kick off or hand off work. Name both in your answer as the result says (`task:KEY`, `worktree:<id>`).',
-      { key: z.string().min(2).max(40).describe('The task’s key, like BOB-12') },
-      (a) => guarded(() => board.start(a.key)),
+      'Start a task, as the user’s Start does: a worktree of its own in the repo it runs in (this project or another), with an agent working it from its brief right away. On another of the user’s computers or a factory with place (and model), as Runs on does. task_create first when it isn’t on the board. Only when the user asks you to start, kick off or hand off work. Name both in your answer as the result says (`task:KEY`, `worktree:<id>`).',
+      {
+        key: z.string().min(2).max(40).describe('The task’s key, like BOB-12'),
+        place: z.string().min(1).max(200).optional().describe('Where it runs: "here", or one of the user’s computers or factories by name (left out: here). An unknown one is refused with the list'),
+        model: z.string().min(1).max(200).optional().describe('The model its agent runs (on a factory, one of its models, like a local Qwen). Left out: the task’s own, else the default there'),
+      },
+      (a) => guarded(() => board.start(a.key, { ...(a.place ? { place: a.place } : {}), ...(a.model ? { model: a.model } : {}) })),
     ),
     tool(
       'board_create',
@@ -196,15 +200,29 @@ export function createBoardToolDefs(board: BoardTools) {
           return board.attachProof(a.key, { kind: a.kind ?? proofKindOf(a), title, ...(a.path ? { path: a.path } : {}), ...(a.url ? { url: a.url } : {}), ...(a.body ? { body: a.body } : {}) });
         }),
     ),
-    ...removingDefs(board),
+    ...ownDefs(board),
   ];
 }
 
-/** task_archive and task_delete: only for a board that has them (your own runs). */
-function removingDefs(board: BoardTools) {
-  const { archive, remove } = board;
+/** task_move_to, task_archive and task_delete: only for a board that has them (your own runs). */
+function ownDefs(board: BoardTools) {
+  const { moveTo, archive, remove } = board;
   const needKey = z.string().min(2).max(40).describe('The task’s key, like BOB-12');
   return [
+    ...(moveTo
+      ? [
+          tool(
+            'task_move_to',
+            'Move a started task’s work to another place, as the app’s Move To does: a factory, another of the user’s computers, or back here. Its worktree goes with its branch, changes not committed and conversation, once the turn at work in it ends. A task with no worktree yet: task_start with place. Only when the user asks.',
+            {
+              key: needKey,
+              place: z.string().min(1).max(200).describe('Where it goes: "here", or one of the user’s computers or factories by name. An unknown one is refused with the list'),
+              runs_with: z.string().min(1).max(700).optional().describe('On a factory, what it runs with there: "mine:claude" (the user’s own sign-in), one of the factory’s runners, or a local model’s name. Left out: the user’s default there. An unknown one is refused with the choices'),
+            },
+            (a) => guarded(() => moveTo(a.key, a.place, a.runs_with)),
+          ),
+        ]
+      : []),
     ...(archive ? [tool('task_archive', 'Put a Done or Canceled task in the Archive, as the board’s Archive does, with its finished sub-tasks. An open task is refused: task_update it to done or canceled first. Only when the user asks.', { key: needKey }, (a) => guarded(() => archive(a.key)))] : []),
     ...(remove ? [tool('task_delete', 'Delete a task for good, as the board’s Delete does: its brief, activity and proof go; its sub-tasks stay, on their own. Its worktree stays. Only when the user asks.', { key: needKey }, (a) => guarded(() => remove(a.key)))] : []),
   ];
@@ -216,4 +234,35 @@ export const CHECK_TOOLS: ReadonlySet<string> = new Set(['task_get', 'task_list'
 export function createBoardTools(board: BoardTools, opts: { readonly checkOnly?: boolean } = {}) {
   const defs = createBoardToolDefs(board);
   return toolSuite({ name: 'beluga_board', version: '0.1.0', tools: opts.checkOnly ? defs.filter((t) => CHECK_TOOLS.has(t.name)) : defs });
+}
+
+/**
+ * The board in a lean run on a local endpoint (agent/lean-run.ts, BLG-1628): the tools a member needs to
+ * pick up and work a task (read, claim, note, settle its criteria, prove, open one), each with a short
+ * description and only its everyday fields. A local model reads every token of every tool on each message.
+ */
+const LEAN_BOARD: Readonly<Record<string, { readonly description: string; readonly fields?: readonly string[] }>> = {
+  task_get: { description: 'A task in full: status, who it’s for, its brief and recent activity. No key: this conversation’s task.' },
+  task_list: { description: 'Tasks, one per line (key · status · priority · title). scope: open (default), mine, all.', fields: ['scope', 'query'] },
+  task_update: { description: 'Change a task: status, priority, title, or assign ("me" claims it). in_review only after task_brief_edit settled its acceptance criteria; done only when the user says it shipped.', fields: ['key', 'title', 'status', 'priority', 'assign'] },
+  task_brief_edit: { description: 'Write one section of a task’s brief (goal, context, acceptance, decisions, questions, handoff). acceptance: one "- [ ]" line each; "- [x]" ticks one; else add "— not done: why".', fields: ['key', 'section', 'content', 'mode'] },
+  task_note: { description: 'Leave a short note on a task: what you did, found or tried.', fields: ['key', 'text'] },
+  task_attach_proof: { description: 'Attach proof to a task: a screenshot or file (path), a page (url) or a result (body, kind text).', fields: ['key', 'kind', 'title', 'path', 'url', 'body'] },
+  task_create: { description: 'Create a task (a sub-task with parent) on this task’s board: a title, its goal in your own words, acceptance criteria as a "- [ ]" checklist.', fields: ['title', 'goal', 'acceptance', 'parent', 'priority'] },
+};
+
+/** The lean board's tool names, as the agent calls them. */
+export const LEAN_BOARD_TOOL_NAMES: readonly string[] = Object.keys(LEAN_BOARD).map((n) => `mcp__beluga_board__${n}`);
+
+const pick = (shape: z.ZodRawShape, fields: readonly string[] | undefined): z.ZodRawShape => (fields ? Object.fromEntries(Object.entries(shape).filter(([k]) => fields.includes(k))) : shape);
+
+export function createLeanBoardTools(board: BoardTools, opts: { readonly checkOnly?: boolean } = {}) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a suite mixes tools of every input shape
+  const all: ReadonlyArray<ToolDef<any>> = createBoardToolDefs(board);
+  const defs = all.flatMap((t) => {
+    const lean = LEAN_BOARD[t.name];
+    if (!lean || (opts.checkOnly && !CHECK_TOOLS.has(t.name))) return [];
+    return [{ ...t, description: lean.description, inputSchema: pick(t.inputSchema, lean.fields) }];
+  });
+  return toolSuite({ name: 'beluga_board', version: '0.1.0', tools: defs });
 }

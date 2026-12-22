@@ -198,6 +198,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Desktop notifications', 'The bell in the toolbar lists everything either way.', 'alerts banners notify'],
     ['Show on-screen popups when something needs me', 'A card in the corner of the screen, on top of other apps.', 'popup pop-up overlay corner card'],
     ['See the pop-up', 'A pretend request in the corner of the screen.', 'preview popup test'],
+    ['Mute chats in Later', 'A chat put off with Remind Me Later stays quiet till its time, its agent’s asks too.', 'later snooze remind mute quiet defer'],
     ['Only when Beluga isn’t in front', 'Stay quiet while you’re using Beluga.', 'focus background away'],
   ]),
   ...rows('notifications', 'Sound', [
@@ -394,6 +395,7 @@ export const SETTINGS: readonly Entry[] = [
   ]),
   ...rows('computers', 'When you quit Beluga', [['Keep Running', 'On for a computer of yours; off stops Beluga fully when you quit.', 'quit background login service stop fully']]),
   group('computers', 'Env files sent without asking', 'Projects whose .env files go to your computers.', 'env dotenv secrets ask again always'),
+  group('computers', 'What factories take without asking', 'Files and commands a factory’s agent may use here.', 'factory factories always files commands ask again allow'),
   ...rows('computers', 'Your settings', [['Your settings on every computer', 'They follow you by themselves; a conflict is said here.', 'sync settings conflicts same everywhere secrets keep in sync']]),
   group('computers', 'Your computers', 'Add one over SSH or with a code; rename, icon, Update It, Forget, Be Me While My Devices Sleep.', 'add ssh link code fingerprint rename icon forget update health friends network be me while my devices sleep server mac mini identity friends'),
   ...rows('computers', 'Your computers', [['Keep the Same .env Files and Variables', 'Your Macs and PCs with the app keep .env files and your variables in step, with no ask.', 'env dotenv variables secrets sync same devices']]),

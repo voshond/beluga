@@ -8,6 +8,7 @@ import { ReviewGuideSettings } from '../ReviewGuideSettings.js';
 import e from '../env-settings.module.css';
 import type { ResolvedScripts } from '@beluga/workspaces/scripts.js';
 import { Checkbox, Field, FormSheet, SourceTag, TextInput } from '../../components/FormSheet.js';
+import { useWhenDoneField } from './ProjectWhenDoneField.js';
 import { useApi, useApp } from '../../lib/beluga.js';
 import { thisComputer } from '../../lib/os-words.js';
 import type { NativeMenuProps } from './index.js';
@@ -68,6 +69,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   const naming = useNamingFields(project, team);
   const copy = useCopyField(project, team);
   const planDone = usePlanDoneField(project);
+  const whenDone = useWhenDoneField(project);
   const subscriptions = useSubscriptionFields(projectId);
   if (!project) return null;
 
@@ -86,7 +88,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   };
   // Guessed values say so (once), so you check them.
   const hint = (kind: Kind, what: string) => (!edited(kind) && scripts[kind]?.source === 'detected' ? `${what} Guessed from the project: check it.` : !edited(kind) && scripts[kind]?.source === 'claude' ? `${what} Your agent worked it out from the project: check it.` : what);
-  const changed = edited('setup') || edited('run') || naming.changed || copy.changed || planDone.changed || subscriptions.changed || team || auto !== autoSetup;
+  const changed = edited('setup') || edited('run') || naming.changed || copy.changed || whenDone.changed || planDone.changed || subscriptions.changed || team || auto !== autoSetup;
 
   const save = (): void => {
     for (const kind of ['setup', 'run'] as const) {
@@ -97,6 +99,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
     }
     naming.save(team);
     copy.save(team);
+    whenDone.save();
     planDone.save();
     subscriptions.save();
     if (auto !== autoSetup) void api.session.setPrefs({ autoSetup: auto });
@@ -151,6 +154,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
       {naming.fields}
       {subscriptions.fields}
       {copy.fields}
+      {whenDone.fields}
       {planDone.fields}
       <Field label="">
         <Checkbox checked={auto} onChange={setAuto} label="Run setup in new worktrees" detail="For every project; in its Terminal tab" />

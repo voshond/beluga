@@ -3,6 +3,9 @@ import type { Intent } from '../core/intents.js';
 import type { Action, DomainState } from '../core/store.js';
 import { decode, encode } from '../shared/codec.js';
 import { DEVICE_CAPS, DEVICE_OS, type DeviceRequestFrame } from '../shared/devices.js';
+import { AskAck, ComputerAnswer, type ComputerAsk } from '../shared/computer-ask.js';
+import type { FactoryEvent } from '../shared/factory-events.js';
+import type { FactoryView } from '../shared/factory.js';
 
 /**
  * How screens talk to the beluga daemon on this computer: one WebSocket on 127.0.0.1, a token
@@ -13,8 +16,9 @@ export const IPC_VERSION = 1;
 
 /** Capabilities a screen may offer: things only it can do (its clipboard, its notifications…). */
 /** `raise`: bring the window to the front (the Mac app; Open on your Mac from the phone). */
+/** `offerEnv`: a member's daemon (machines/door.ts, never its screen) says whether it has a project's .env files for a worktree on this factory: it asks its person and sends them. */
 /** `drawPreview`: draw a live preview off screen, so your agent can check it before it shows it (preview/check.ts). */
-export const CAPS = ['copyText', 'notify', 'openExternal', 'zoom', 'readClipboardImage', 'raise', 'drawPreview'] as const;
+export const CAPS = ['copyText', 'notify', 'openExternal', 'zoom', 'readClipboardImage', 'raise', 'drawPreview', 'offerEnv'] as const;
 export type Cap = (typeof CAPS)[number];
 
 /**
@@ -56,6 +60,11 @@ export const ClientFrame = z.discriminatedUnion('t', [
       .transform((caps) => caps.filter((c): c is Cap => (CAPS as readonly string[]).includes(c))),
     // A remote app offering its own machine to the server's agents (shared/devices.ts).
     device: z.object({ name: z.string().trim().min(1).max(100), os: z.enum(DEVICE_OS), caps: z.array(z.enum(DEVICE_CAPS)).max(DEVICE_CAPS.length) }).optional(),
+    // A member daemon's one link to a factory (BLG-1640): no domain state or actions, only the
+    // factory's view of them as a snapshot and versioned change events (factory_snapshot, factory_events).
+    feed: z.literal('factory').optional(),
+    // On that link: this computer answers what the member's agents there ask of it (BLG-1701).
+    asks: z.literal(1).optional(),
   }),
   z.object({ t: z.literal('call'), id, method: z.string().max(100), args: z.array(z.unknown()).max(20) }),
   z.object({
@@ -84,6 +93,11 @@ export const ClientFrame = z.discriminatedUnion('t', [
   z.object({ t: z.literal('phone_watch'), device: id, fps: z.number().int().min(1).max(30).optional(), max: z.number().int().min(240).max(2000).optional(), video: z.boolean().optional() }),
   z.object({ t: z.literal('phone_unwatch'), device: id }),
   z.object({ t: z.literal('resync') }),
+  // A factory feed's member missed a version: one fresh factory_snapshot, then events from there.
+  z.object({ t: z.literal('factory_resync') }),
+  // A member's computer on its factory link (BLG-1701): it has the request, and its answer.
+  z.object({ t: z.literal('member_ack'), id, state: AskAck }),
+  z.object({ t: z.literal('member_answer'), id, answer: ComputerAnswer }),
   // `id` (BLG-1467): its pong says it back, so a ping lost to a dropped link can't shift the ones after it.
   z.object({ t: z.literal('ping'), id: id.optional() }),
 ]);
@@ -111,6 +125,12 @@ export type DaemonFrame =
   | DeviceRequestFrame
   | { readonly t: 'clients'; readonly count: number }
   | { readonly t: 'pong'; readonly id?: string }
+  // A factory feed (BLG-1640): the member's view whole at version `v`, then batches of what changed, each `v` one more.
+  | { readonly t: 'factory_snapshot'; readonly v: number; readonly view: FactoryView }
+  | { readonly t: 'factory_events'; readonly v: number; readonly events: readonly FactoryEvent[] }
+  // On a member's factory link (BLG-1701): an agent working for them there asks their computer, or no longer does.
+  | { readonly t: 'member_ask'; readonly id: string; readonly ask: ComputerAsk }
+  | { readonly t: 'member_ask_stop'; readonly id: string }
   // `update` (BLG-775): which side to update when a computer and your app speak different versions.
   | { readonly t: 'bye'; readonly reason: string; readonly update?: 'computer' | 'app' };
 

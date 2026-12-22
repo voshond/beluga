@@ -16,6 +16,7 @@ export const STATE_ROWS: readonly MethodRow[] = [
   // ---- the board
   { name: 'task_set_private', method: 'board.setPrivate', params: ['task', 'private'], scope: task, description: 'Make a task private, or not.' },
   { name: 'task_move', method: 'board.move', params: ['task', 'status', 'place'], scope: task, description: 'Move a task to a status, before or after another.' },
+  { name: 'task_move_to', method: 'board.moveTo', params: ['task', 'place', 'runsWith'], scope: task, wants: 'move the work of {task} to {place}', description: 'Move a started task\'s work to another place: a computer or a factory by its name, or here. It waits for the turn at work there. A person is asked each time.' },
   { name: 'task_restore_revision', method: 'board.restoreRevision', params: ['task', 'revision'], scope: task, description: 'Put a task\'s brief back to an earlier revision.' },
   { name: 'task_remove_proof', method: 'board.removeProof', params: ['task', 'proof'], scope: task, description: 'Take a proof off a task.' },
   { name: 'task_remove', method: 'board.remove', params: ['task'], scope: task, description: 'Delete a task. A person is asked each time.' },
@@ -40,6 +41,8 @@ export const STATE_ROWS: readonly MethodRow[] = [
   { name: 'plan_discard', method: 'plans.discard', params: ['plan'], scope: plan, takes: ofPlan, description: 'Throw a plan\'s draft away. A person is asked each time.' },
   { name: 'plan_set_autonomy', method: 'plans.setAutonomy', params: ['plan', 'autonomy', 'milestone'], scope: plan, description: 'Set the autonomy of a plan, or of one milestone.' },
   { name: 'plan_set_paused', method: 'plans.setPaused', params: ['plan', 'paused'], scope: { on: 'plan_pause_only', arg: 'plan', paused: 'paused' }, description: 'Pause a plan, or resume it (paused false).' },
+  { name: 'plan_archive', method: 'plans.archive', params: ['plan'], scope: plan, takes: ofPlan, description: 'Archive a plan: it leaves the lists and pauses. A person is asked each time.' },
+  { name: 'plan_restore', method: 'plans.restore', params: ['plan'], scope: plan, takes: ofPlan, description: 'Restore an archived plan: back on the lists, running again if archiving paused it.' },
   { name: 'plan_set_parallel', method: 'plans.setParallel', params: ['plan', 'count'], scope: plan, description: 'How many of a plan\'s tasks run at once.' },
   { name: 'plan_set_tests_at', method: 'plans.setTestsAt', params: ['plan', 'when'], scope: plan, description: 'When a plan\'s long test suites run.' },
   { name: 'plan_set_work_agent', method: 'plans.setWorkAgent', params: ['plan', 'agent'], scope: plan, description: 'Who works a plan from here on.' },

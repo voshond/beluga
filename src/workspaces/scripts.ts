@@ -8,6 +8,7 @@ import { type ReviewGuideInfo, reviewGuideInfo } from './review-guide.js';
 import { ToolSchema } from './toolbox.js';
 import { PlanDone } from '../shared/plan-done.js';
 import { COPY_MODES, type CopyMode } from '../shared/worktree-copy.js';
+import { WHEN_DONE_PICKS, type WhenDonePick } from '../shared/when-done.js';
 
 /** Commands a project runs in its workspaces: `setup` once per new worktree, `run` on demand. */
 export interface ProjectScripts {
@@ -36,6 +37,8 @@ export interface ProjectScripts {
   readonly workedOn?: string;
   /** Yours only, a Plastic project: new tasks keep their work as pending changes in the main folder (plastic-pending.ts). */
   readonly pendingChanges?: true;
+  /** Yours only: where new worktrees' work goes when no pick comes with one (shared/when-done.ts); unset: Settings' When done. */
+  readonly whenDone?: WhenDonePick;
 }
 
 /** The project's own file: beluga.json, or klaud.json from before the rename (read, and kept up to date, where it's the one there). */
@@ -63,6 +66,8 @@ export interface ResolvedScripts {
   readonly copy?: { readonly mode: CopyMode; readonly source: 'yours' | ProjectFileName };
   /** What a plan does once every milestone passed (beluga.json "planDone"). */
   readonly planDone?: PlanDone;
+  /** Yours: this project's When done default (shared/when-done.ts); unset: Settings'. */
+  readonly whenDone?: WhenDonePick;
 }
 
 const Command = z.string().trim().min(1).max(2000);
@@ -295,7 +300,7 @@ export function resolveScripts(root: string, yours: ProjectScripts = {}): Resolv
   const run = pick('run', detectRun);
   const guide = reviewGuideInfo(root);
   const copy = yours.copy ? { mode: yours.copy, source: 'yours' as const } : file?.worktreeCopy ? { mode: file.worktreeCopy, source: name } : undefined;
-  return { ...(setup ? { setup } : {}), ...(run ? { run } : {}), ...(copy ? { copy } : {}), ...(file?.prPrompt ? { prPrompt: file.prPrompt } : {}), ...(yours.prPrompt?.trim() ? { yourPrPrompt: yours.prPrompt.trim() } : {}), ...(yours.mergeMethod ? { mergeMethod: yours.mergeMethod } : {}), ...(yours.prTemplate?.trim() ? { prTemplate: yours.prTemplate.trim() } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(file?.naming && Object.keys(file.naming).length ? { naming: file.naming } : {}), ...(file?.planDone ? { planDone: file.planDone } : {}) };
+  return { ...(setup ? { setup } : {}), ...(run ? { run } : {}), ...(copy ? { copy } : {}), ...(file?.prPrompt ? { prPrompt: file.prPrompt } : {}), ...(yours.prPrompt?.trim() ? { yourPrPrompt: yours.prPrompt.trim() } : {}), ...(yours.mergeMethod ? { mergeMethod: yours.mergeMethod } : {}), ...(yours.prTemplate?.trim() ? { prTemplate: yours.prTemplate.trim() } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(file?.naming && Object.keys(file.naming).length ? { naming: file.naming } : {}), ...(file?.planDone ? { planDone: file.planDone } : {}), ...(yours.whenDone && WHEN_DONE_PICKS.includes(yours.whenDone) ? { whenDone: yours.whenDone } : {}) };
 }
 
 /** Write the scripts into the project's beluga.json (or its older klaud.json) so teammates get them too (keeps other fields). */

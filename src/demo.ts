@@ -341,10 +341,26 @@ export async function createDemoWorkspaces(): Promise<WorkspaceManager> {
       const fromSlack = await mgr.createWorktree(api.id, 'fix-invoice-totals');
       mgr.setFromSlack(fromSlack.id, '#payments');
     }
+    // BELUGA_DEMO_SCENE=threads (BLG-1688): add-auth started two threads, each saving to its own Scratch.
+    if (belugaEnv('DEMO_SCENE') === 'threads') {
+      writeTree(auth.path, { '.beluga/scratch/plan.md': '# Auth plan\n\n1. Session middleware\n2. Protect payments\n', '.beluga/scratch/routes.json': '{ "protected": ["/payments", "/refunds"] }\n' });
+      const parent = `ws:${auth.id}`;
+      const thread = (task: string, at: number) => ({ parent, parentTitle: 'add-auth', root: parent, depth: 1, task, startedAt: Date.now() - at, owed: [] });
+      const tests = await mgr.createWorktree(api.id, 'auth-tests', undefined, { thread: thread('Write tests for requireUser', 300_000) });
+      writeTree(tests.path, { '.beluga/scratch/test-run.txt': ' ✓ requireUser rejects no session\n ✓ requireUser lets a session through\n\n Tests  2 passed (2)\n', '.beluga/scratch/coverage.json': '{ "src/auth.ts": 100 }\n' });
+      const login = await mgr.createWorktree(api.id, 'login-page', undefined, { thread: thread('Build the login page', 120_000) });
+      writeTree(login.path, { '.beluga/scratch/01-login.png': demoScreenshot(), '.beluga/scratch/02-error-state.png': demoScreenshot() });
+    }
     // Worktrees Claude Code sub-agents leave behind (listed after the project's own worktrees).
     for (const id of ['a3f9c1e07b2d', 'a8b24d6e91c0']) gitIn(api.root, 'worktree', 'add', '-q', '-b', `agent-${id}`, path.join(api.root, '.claude', 'worktrees', `agent-${id}`));
   }
   if (landing) {
+    // BELUGA_DEMO_SCENE=factory: a chat with the worktree it works in, as one job on build-box.
+    if (belugaEnv('DEMO_SCENE') === 'factory') {
+      const docs = await mgr.createChat('chats', 'Tidy the landing docs');
+      await mgr.attachWorktree(docs.id, 'tidy-landing-docs', { project: landing.id });
+      store.saveHistory(docs.id, [{ id: 'demo-docs-1', type: 'chat', channel: `ws:${docs.id}`, from: 'self', name: 'you', text: 'Make a small wording fix in the landing docs.', ts: Date.now() - 90_000, byAgent: false }]);
+    }
     // Past work Ask finds (BLG-63), archived: a flaky e2e test fixed in a chat of its own.
     const ci = await mgr.createChat(landing.id, 'CI keeps going red');
     store.saveHistory(ci.id, historyOf(`ws:${ci.id}`, FLAKY_E2E_TEST, 3));

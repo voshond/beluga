@@ -6,7 +6,7 @@ import { buildForkedAppend } from './fork-prompt.js';
 import { buildGraphAppend } from './graph-prompt.js';
 import { buildHonchoAppend } from './honcho-prompt.js';
 import { buildMemoryAppend } from './memory-prompt.js';
-import { type ShellSetup, buildAskOnlyAppend, buildChatRecallAppend, buildChatSendAppend, buildChatVarsAppend, buildCommitAppend, buildKeepAppend, buildMachineAppend, buildServedAppend, buildScratchAppend, buildSetupAppend, buildShellAppend, buildShippedAppend, buildSystemAppend, buildThreadsAppend, loginShellSetup } from './prompt.js';
+import { type ShellSetup, buildAskOnlyAppend, buildChatRecallAppend, buildChatSendAppend, buildChatVarsAppend, buildCommitAppend, buildKeepAppend, buildLeanSystemAppend, buildMachineAppend, buildServedAppend, buildScratchAppend, buildSetupAppend, buildShellAppend, buildShippedAppend, buildSystemAppend, buildThreadsAppend, loginShellSetup } from './prompt.js';
 import { buildSkillProposeAppend } from './skill-tools.js';
 import { buildLeanAppend, buildTurnAppend } from './lean-prompt.js';
 import { buildSharesAppend } from './share-tools.js';
@@ -29,6 +29,8 @@ type PieceContext = {
   readonly agent?: AgentRef;
   readonly askOnly: boolean;
   readonly worktree: boolean;
+  /** A lean run on a local endpoint (lean-run.ts): no graphs or views, the short room brief. */
+  readonly lean: boolean;
   readonly shell: ShellSetup;
 };
 
@@ -48,12 +50,12 @@ const SAMPLE_USER_MEMORY: MemoryView = { scope: { kind: 'user' }, label: 'About 
 const SAMPLE_PROJECT_MEMORY: MemoryView = { scope: { kind: 'project', root: SAMPLE_PROJECT }, label: SAMPLE_PROJECT, entries: [], used: 0, cap: PROJECT_MEMORY_MAX, filedUsed: 0, filedCap: FILED_MEMORY_MAX };
 
 export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
-  { id: 'room', label: 'Who you are in the room', when: 'Every run', source: 'src/agent/prompt.ts', text: (c) => buildSystemAppend(c.ownerName, c.agent), sample: (owner) => buildSystemAppend(owner) },
+  { id: 'room', label: 'Who you are in the room', when: 'Every run', source: 'src/agent/prompt.ts', text: (c) => (c.lean ? buildLeanSystemAppend(c.ownerName, c.agent, Boolean(c.input.board)) : buildSystemAppend(c.ownerName, c.agent)), sample: (owner) => buildSystemAppend(owner) },
   { id: 'machine', label: 'About this machine', when: 'Your own runs, when About this machine is on', source: 'Settings › Skills', text: (c) => c.input.machineBrief ?? '' },
   { id: 'memory', label: 'Beluga’s memory', when: 'Your own runs, on every runtime (never a friend’s)', source: 'Settings › Skills & instructions › Memory', text: (c) => c.input.memoryBrief ?? '', sample: () => buildMemoryAppend(SAMPLE_USER_MEMORY, SAMPLE_PROJECT_MEMORY) },
   { id: 'honcho', label: 'Honcho’s picture of you', when: 'Your own runs, with Honcho on (never a friend’s)', source: 'Settings › Advanced › Honcho', text: (c) => c.input.honchoBrief ?? '', sample: () => buildHonchoAppend('Works in TypeScript and React; prefers short commit messages.') },
-  { id: 'graphs', label: 'Graphs', when: 'Every run', source: 'src/agent/graph-prompt.ts', text: (c) => buildGraphAppend(Boolean(c.input.terminal)), sample: () => buildGraphAppend() },
-  { id: 'views', label: 'Views', when: 'Every run', source: 'src/agent/view-prompt.ts', text: (c) => buildViewAppend(Boolean(c.input.terminal)), sample: () => buildViewAppend() },
+  { id: 'graphs', label: 'Graphs', when: 'Every run', source: 'src/agent/graph-prompt.ts', text: (c) => (c.lean ? '' : buildGraphAppend(Boolean(c.input.terminal))), sample: () => buildGraphAppend() },
+  { id: 'views', label: 'Views', when: 'Every run', source: 'src/agent/view-prompt.ts', text: (c) => (c.lean ? '' : buildViewAppend(Boolean(c.input.terminal))), sample: () => buildViewAppend() },
   { id: 'writing', label: 'Writing style', when: 'Every run, unless Writing style is Off', source: 'src/shared/writing-style.ts', text: (c) => c.input.writingBrief ?? '', sample: () => buildWritingStyleAppend(WRITING_STYLE_DEFAULT) },
   { id: 'chat-link', label: 'This chat’s address', when: 'Runs in a chat, with chat links on', source: 'src/agent/view-prompt.ts', text: (c) => (c.input.chatLink ? buildChatLinkAppend(c.input.chatLink) : '') },
   { id: 'chat-send', label: 'Messages to other chats', when: 'Your own runs, with chat links on', source: 'src/agent/prompt.ts', text: (c) => (c.input.chatTools && !c.input.askChats && !c.input.chatTools.readsOnly ? buildChatSendAppend({ selfControl: Boolean(c.input.chatTools.merge) }) : ''), sample: () => buildChatSendAppend() },
@@ -194,7 +196,7 @@ function loginShell(): string | undefined {
  */
 export function runInstructions(input: AgentRunInput, ownerName: string, agent?: AgentRef, shell: ShellSetup = loginShellSetup(loginShell())): string {
   const askOnly = Boolean(input.place?.askOnly);
-  const ctx: PieceContext = { input, ownerName, ...(agent ? { agent } : {}), askOnly, worktree: Boolean(input.env?.KLAUD_WORKTREE), shell };
+  const ctx: PieceContext = { input, ownerName, ...(agent ? { agent } : {}), askOnly, worktree: Boolean(input.env?.KLAUD_WORKTREE), lean: Boolean(input.lean), shell };
   return INSTRUCTION_PIECES.map((piece) => piece.text(ctx)).join('');
 }
 

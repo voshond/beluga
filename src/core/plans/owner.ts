@@ -22,6 +22,12 @@ export interface PlanOwner {
  */
 export const isLivePlan = (plan: Plan): boolean => !plan.closedAt && (plan.status !== 'done' || (Boolean(plan.branch) && !plan.shipped && plan.pr?.state !== 'MERGED'));
 
+/** Live plans the lists show (the sidebar, the Inbox, search): an archived one is left out, its conversations still folded into it (BLG-75). */
+export const isListedPlan = (plan: Plan): boolean => isLivePlan(plan) && !plan.archivedAt;
+
+/** A plan that never asks for you: paused, or archived (BLG-75). Its questions wait, quietly, until you resume or restore it. */
+export const isQuietPlan = (plan: Pick<Plan, 'paused' | 'archivedAt'>): boolean => plan.paused || plan.archivedAt !== undefined;
+
 /** The project whose rows a plan is one of, by id: the one it is filed under (a plan with none is filed under none of them). */
 export const planShelf = (plan: Pick<Plan, 'projectId'>): string => plan.projectId;
 

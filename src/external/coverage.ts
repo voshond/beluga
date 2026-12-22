@@ -26,10 +26,11 @@ const REASONS = {
     WEB_SESSION: 'A browser session can answer approvals and read secret values, which no agent does (BLG-244).',
     CONSENT: 'Usage statistics are the person\'s consent, given in Beluga itself: an answer no agent gives.',
     AFTER_DEPLOY: 'Archiving or deleting a worktree once its deploy passes is a person\'s pick, in its branch menu.',
+    KEEP_OR_REMOVE: 'What Beluga’s own cleanup leaves alone, and which lost folders go for good, is the person’s pick, on the Worktrees page.',
     TAKE_OVER: 'Take Over Here is the person’s own pick on the computer that runs the work, in its conversation.',
     RUN_NOW: 'Run now on a waiting test or build is the person’s pick, at the screen: it lets that run skip the queue.',
     MERGE_CHAT: 'Which older chat is a friend’s is the person’s own call, in that friend’s conversation menu (BLG-1480).',
-    HOLD_UPDATES: 'Keeping a friend’s sealed updates uses this Mac’s disk for them: the person’s own call, in that friend’s conversation menu (BLG-1482).',
+    HOLD_UPDATES: 'Keeping a friend’s sealed updates uses this computer’s disk for them: the person’s own call, in that friend’s conversation menu (BLG-1482).',
     INITIATIVE_SECTION: 'Initiatives are the person’s own section: an agent works in an initiative’s chat, where outward steps ask.',
     PR_INSTRUCTIONS: 'A person\'s own standing instructions to their agent: an agent passes one-off instructions with pr_create.',
     REVIEW_GUIDE: 'A project\'s review guide is the person\'s own standing instructions to their agents.',
@@ -38,11 +39,12 @@ const REASONS = {
     GRANTS: 'An agent never reads or changes a grant, its own or another agent\'s.',
     CHROME: 'What may use your Chrome, with your logins, is a grant: a person gives it in Beluga itself.',
     // The Files page's own: this Mac's whole disk and synced folders are the person's, from their screens (BLG-1313).
-    LOCAL_FILES: 'Browsing and changing this Mac’s files, and linking synced folders, are the person’s own, in Beluga’s Files page.',
+    LOCAL_FILES: 'Browsing and changing this computer’s files, and linking synced folders, are the person’s own, in Beluga’s Files page.',
     // A factory (BLG-1573): who is in it, its upkeep and its Slack are its people's and admins', never an agent's.
     FACTORY_PEOPLE: 'Who is in a factory, and what each member may do there, is a person’s: an admin’s, in the app.',
     FACTORY_UPKEEP: 'A factory’s name, icon, updates and limits are its admins’ to set, in the app.',
     FACTORY_SLACK: 'Connecting a team’s Slack to a factory is an admin’s, in the app.',
+    FACTORY_START: 'Starting a chat on a factory from Join a Factory is the person’s own step, on their phone; an agent starts work there with Runs on (BLG-1682).',
     // BLG-1580: the every-list decision: an outside agent acts on its person's own work there, never on the factory's set-up.
     FACTORY_SETUP: 'A factory’s projects and how it looks after itself (cleanup, backups, disk, updates) are its admins’ to set, in the app.',
     FACTORY_MAILBOX: 'A factory’s mailbox for outside friends, its address and each member’s own box are people’s switches, in the app.',
@@ -103,8 +105,8 @@ const REASONS = {
 /** Each refusal's kind, by its words: tests/external-parity.test.ts holds every refused row to one. */
 export const REFUSAL_KIND: ReadonlyMap<string, RefusalKind> = new Map(Object.entries(REASONS).flatMap(([kind, reasons]) => Object.values(reasons).map((reason) => [reason, kind as RefusalKind] as const)));
 
-const { APPROVALS, AUTOPILOT, WEB_SESSION, CONSENT, AFTER_DEPLOY, TAKE_OVER, RUN_NOW, MERGE_CHAT, HOLD_UPDATES, INITIATIVE_SECTION, PR_INSTRUCTIONS, REVIEW_GUIDE } = REASONS.approval;
-const { GRANTS, CHROME, LOCAL_FILES, FACTORY_PEOPLE, FACTORY_UPKEEP, FACTORY_SLACK, FACTORY_SETUP, FACTORY_MAILBOX } = REASONS.grant;
+const { APPROVALS, AUTOPILOT, WEB_SESSION, CONSENT, AFTER_DEPLOY, TAKE_OVER, RUN_NOW, MERGE_CHAT, HOLD_UPDATES, INITIATIVE_SECTION, PR_INSTRUCTIONS, REVIEW_GUIDE, KEEP_OR_REMOVE } = REASONS.approval;
+const { GRANTS, CHROME, LOCAL_FILES, FACTORY_PEOPLE, FACTORY_UPKEEP, FACTORY_SLACK, FACTORY_SETUP, FACTORY_MAILBOX, FACTORY_START } = REASONS.grant;
 const { SECRET_VALUES, ENV_LIST, TEAM_ENV, FORK_SECRETS, TRACES, TURN, COMPUTER_SECRETS, HONCHO, USAGE_GATEWAY, FACTORY_RUNNERS } = REASONS.secret;
 const { PAIRING, SIGN_IN, COMPUTER_PAIRING, COPIED_INSTALL, DEVICE_LINK } = REASONS.sign_in;
 const { INSTALLS, VIEW_SOURCE, COMPUTER_INSTALL, KEEP_RUNNING, COMPUTER_SETUP, FACTORY_INSTALL } = REASONS.install;
@@ -219,6 +221,9 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'workspaces.restore': 'covered',
   'workspaces.archivePlan': 'covered',
   'workspaces.freeSpace': 'covered',
+  'workspaces.setStay': { refused: KEEP_OR_REMOVE },
+  'workspaces.lostFolders': { refused: KEEP_OR_REMOVE },
+  'workspaces.removeLostFolders': { refused: KEEP_OR_REMOVE },
   'workspaces.fillIn': 'covered',
   'workspaces.takeTurn': 'covered',
   'workspaces.giveTurnBack': 'covered',
@@ -454,6 +459,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'factory.queue.limits': { refused: FACTORY_UPKEEP },
   'factory.unattended.set': 'gated',
   'factory.takeOver': 'gated',
+  'factory.startChat': { refused: FACTORY_START },
   'factory.item.ending': 'gated',
   'factory.upkeep.set': { refused: FACTORY_SETUP },
   'factory.setup.status': 'gated',
@@ -466,6 +472,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'factory.drop.newAddress': { refused: FACTORY_MAILBOX },
   'factory.runThere': 'gated',
   'factory.task.doHere': 'gated',
+  'factory.pickUp': 'gated',
   'factory.follow': 'gated',
   'factory.unfollow': 'gated',
   'factory.slack.connect': { refused: FACTORY_SLACK },
@@ -542,6 +549,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'board.remove': 'covered',
   'board.setAgent': 'covered',
   'board.start': 'covered',
+  'board.moveTo': 'gated',
   'board.archive': 'covered',
   'board.archiveDone': 'covered',
   'board.unarchive': 'covered',
@@ -657,6 +665,9 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'plans.edit': 'covered',
   'plans.setAutonomy': 'covered',
   'plans.setPaused': 'covered',
+  'plans.archive': 'covered',
+  'plans.restore': 'covered',
+  'plans.clearRequests': 'gated',
   'plans.setParallel': 'covered',
   'plans.setTestsAt': 'covered',
   'plans.setWorkAgent': 'covered',
@@ -918,6 +929,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'machines.download.fetch': { refused: MOVE },
   'machines.download.piece': { refused: MOVE },
   'machines.exec': { refused: DEVICE_LINK },
+  'machines.runThere': { refused: DEVICE_LINK },
   'machines.ask': { refused: DEVICE_LINK },
   'machines.ask.wait': { refused: DEVICE_LINK },
   'machines.ask.stop': { refused: DEVICE_LINK },
@@ -929,6 +941,9 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'machines.env.always': { refused: COMPUTER_SECRETS },
   'machines.env.decide': { refused: COMPUTER_SECRETS },
   'machines.env.forget': { refused: COMPUTER_SECRETS },
+  'machines.typed': { refused: APPROVALS },
+  'machines.factoryAsks.always': { refused: COMPUTER_SECRETS },
+  'machines.factoryAsks.forget': { refused: COMPUTER_SECRETS },
   'machines.env.here': { refused: COMPUTER_SECRETS },
   'machines.env.receive': { refused: COMPUTER_SECRETS },
   'machines.forget': 'gated',
@@ -960,6 +975,9 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'machines.setup.stop': { refused: COMPUTER_SETUP },
   'machines.ready.start': { refused: MOVE },
   'machines.ready.status': { refused: MOVE },
+  'machines.bring.next': { refused: DEVICE_LINK },
+  'machines.bring.put': { refused: DEVICE_LINK },
+  'machines.bring.mine': { refused: DEVICE_LINK },
   'machines.secrets': { refused: COMPUTER_SECRETS },
   'machines.settingsSync': 'covered',
   'machines.settingsSync.clear': 'gated',
@@ -995,6 +1013,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'projects.keep': 'covered',
   'projects.publishPrivate': { refused: PUBLISH },
   'projects.setPendingChanges': 'gated',
+  'projects.setWhenDone': 'gated',
   'projects.openDevDrive': 'ui_only',
   'projects.devDriveChat': 'gated',
   'projects.devDrivePlan': 'covered',
@@ -1007,6 +1026,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'sentinel.movePack': { refused: MOVE },
   'sentinel.moveReceive': { refused: MOVE },
   'threads.stop': 'gated',
+  'threads.turn': { refused: DEVICE_LINK },
   'threads.stopAll': 'gated',
   'workspaces.diffAhead': 'ui_only',
   'workspaces.moveCheck': { refused: MOVE },

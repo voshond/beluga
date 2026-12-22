@@ -4,6 +4,7 @@ import { placeNewWork } from '../../../../src/machines/placement.js';
 import { OTHER_VERSION, statusLine, whyNot } from '../../../../src/machines/words.js';
 import type { NewPick } from '../../../../src/ui/submit.js';
 import type { FactoryView } from '../../../../src/shared/factory.js';
+import { factoryPlaceId } from '../../../../src/shared/places.js';
 import { factoryLine } from '../factory/join/factory-words.js';
 
 // The words themselves are the engine's (the phone's Runs on sheet says the same, BLG-810).
@@ -37,6 +38,9 @@ export interface RunsOnRow {
 
 /** What Runs on knows of a factory: which computer it is, its name, and its line. */
 export type RunsOnFactory = Pick<FactoryView, 'id' | 'name' | 'kind' | 'members' | 'queue' | 'online' | 'limits'>;
+
+/** The id a factory's computer goes by (its pane dials it): its place id (src/shared/places.ts). */
+export const factoryMachineId = factoryPlaceId;
 
 /** Best Available's line: what it does, and which computer it would pick now and why. */
 export function bestLine(machines: readonly MachineView[], hereName: string, runtime = 'claude', factories: readonly RunsOnFactory[] = []): string {
@@ -78,12 +82,13 @@ export function switchPlaces(machines: readonly MachineView[], from?: string): S
 export function runsOnRows(machines: readonly MachineView[], runtime: string, hereName: string, now = Date.now(), factories: readonly RunsOnFactory[] = []): RunsOnRow[] {
   const factoryOf = (m: MachineView): RunsOnFactory | undefined => factories.find((f) => f.id.startsWith(m.id));
   const row = (m: MachineView): RunsOnRow => {
-    const why = whyNot(m, runtime, now);
     const factory = factoryOf(m);
     const label = factory?.name ?? m.name;
-    const mark = factory ? { factory: true } : {};
-    if (why && asleep(m)) return { value: m.id, label, line: `${why} · reached when you send`, disabled: false, machine: m, ...mark };
-    return { value: m.id, label, line: why ?? (factory ? factoryLine(factory) : statusLine(m)), disabled: Boolean(why), machine: m, ...mark };
+    // A factory runs with what you pick there (Runs With), not this computer's agents: only offline holds it.
+    if (factory) return { value: m.id, label, line: factoryLine(factory), disabled: !factory.online, machine: m, factory: true };
+    const why = whyNot(m, runtime, now);
+    if (why && asleep(m)) return { value: m.id, label, line: `${why} · reached when you send`, disabled: false, machine: m };
+    return { value: m.id, label, line: why ?? statusLine(m), disabled: Boolean(why), machine: m };
   };
   return [
     { value: HERE, label: hereName, line: 'The computer in front of you', disabled: false },

@@ -35,7 +35,8 @@ describe('what the sidebar lists', () => {
     expect(conversationEntries(s).map((e) => e.name)).toEqual(['lead']);
     expect(names(s)).toEqual(['lead']);
     expect(hasRowsInside(s, api(s), [])).toBe(false);
-    expect(snapshotOf(s).projects.flatMap((p) => p.workspaces.map((w) => w.id))).toEqual(['lead']);
+    // For another computer's list the worktree goes along, under its chat; threads don't.
+    expect(snapshotOf(s).projects.flatMap((p) => p.workspaces.map((w) => [w.id, w.under]))).toEqual([['lead', undefined], ['hand', 'lead']]);
   });
 
   it('a row on another computer carries what it waits on, its git dot and its project’s origin (BLG-1434)', () => {
@@ -64,11 +65,13 @@ describe('what the sidebar lists', () => {
     expect(names(state(false))).toEqual(['grand', 'kid', 'lead']);
   });
 
-  it('putting the chat off till later takes its threads along, until one of them asks', () => {
+  it('putting the chat off till later takes its threads along, also when one of them asks (BLG-74)', () => {
     const later: Action = { type: 'triage_set', channel: 'ws:lead', record: { snoozed: { at: 1, until: Date.now() + 3_600_000, seen: [] } } as ChatTriage };
     const s = apply(state(), later);
     expect(categoriesOf(s).snoozed.map((e) => e.name)).toEqual(['lead']);
-    expect(categoriesOf(apply(s, asks('ws:grand'))).active.map((e) => e.name)).toEqual(['lead']);
+    const asked = categoriesOf(apply(s, asks('ws:grand')));
+    expect(asked.snoozed.map((e) => e.name)).toEqual(['lead']);
+    expect(asked.active.map((e) => e.name)).toEqual([]);
   });
 });
 
