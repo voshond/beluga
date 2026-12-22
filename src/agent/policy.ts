@@ -45,6 +45,8 @@ const ALWAYS_OK = new Set([
   'mcp__beluga__name_worktree',
   // run_for_me: only your own runs have it; it only puts a card up, and nothing runs until you click Run.
   'mcp__beluga__run_for_me',
+  // user_computer: only a member's own run on a factory has it, and that member's computer decides each request (machines/factory-asks.ts).
+  'mcp__beluga__user_computer',
   // end_dialogue: only a chaired dialogue's turn has it (core/dialogues); it only ends that dialogue.
   'mcp__beluga__end_dialogue',
   // Which of the user's client devices are connected (core/devices); asking one for anything is never auto-approved.
@@ -54,8 +56,8 @@ const ALWAYS_OK = new Set([
   // The task board: your own runs, and a friend's you trust (BLG-701: only its repo's board, and a
   // Trusted friend's changes ask you, see boardAsks); each change is in the task's activity.
   // task_start refuses a friend's run (core/board/work.ts): it starts a worktree on this Mac.
-  // task_archive and task_delete: only your own runs have them (never a friend's, an external agent's or a sentinel run's).
-  ...['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof', 'task_archive', 'task_delete'].map((n) => `mcp__beluga_board__${n}`),
+  // task_move_to, task_archive and task_delete: only your own runs have them (never a friend's, an external agent's or a sentinel run's).
+  ...['task_define', 'task_get', 'task_list', 'task_create', 'task_start', 'board_create', 'task_update', 'task_brief_edit', 'task_note', 'task_relate', 'task_attach_proof', 'task_move_to', 'task_archive', 'task_delete'].map((n) => `mcp__beluga_board__${n}`),
   // Sentinels (core/sentinel): only your own runs have them; a new one starts paused until it's turned on,
   // and a change to what one can do from a sentinel run pauses it. Deleting one, or its runs, just runs.
   // sentinel_test and sentinel_try_source only read: a database read-only, a file, an address without your
@@ -770,6 +772,8 @@ function decideToolPlain(toolName: string, input: Record<string, unknown>, ctx: 
   if (toolName === 'mcp__beluga__continue_on') return ctx.yourRun ? 'allow' : 'deny';
   // run_there (BLG-1538): a copy of your worktree runs one command on your factory, as you; your own run only, never a secret.
   if (toolName === 'mcp__beluga__run_there') return !ctx.yourRun || (typeof input.command === 'string' && mentionsSecret(input.command)) ? 'deny' : 'allow';
+  // run_on_place (BLG-1668): the same, on any place of your user's; its artifacts never a secret.
+  if (toolName === 'mcp__beluga__run_on_place') return !ctx.yourRun || (typeof input.command === 'string' && mentionsSecret(input.command)) || (Array.isArray(input.artifacts) && input.artifacts.some((a) => typeof a !== 'string' || mentionsSecret(a))) ? 'deny' : 'allow';
   // Switching this chat's model or Runs With by saying so (BLG-1571): your own run, and the tools check the turn's owner again.
   if (toolName === 'mcp__beluga__run_options') return 'allow';
   if (toolName === 'mcp__beluga__set_model' || toolName === 'mcp__beluga__set_runs_with') return ctx.yourRun ? 'allow' : 'deny';
@@ -890,6 +894,15 @@ function writesInProject(toolName: string, input: Record<string, unknown>, ctx: 
   const target = resolveTarget(ctx.cwd, raw);
   return ctx.movesFor.some((root) => within(root, target));
 }
+
+/** True when a call would change something (a write, or a shell command that is not clearly read-only). */
+export const changesSomething = (toolName: string, input: Record<string, unknown>, ctx: PolicyContext): boolean =>
+  changesMain(toolName, input, { ...ctx, syncMain: undefined, fixup: undefined });
+
+/** Why nothing changes any more in a turn whose work_in_project made a worktree. */
+export const TURN_OVER_REASON =
+  'Beluga blocked this: the worktree is ready, and the work goes on there in your next turn, which Beluga starts by itself. ' +
+  'This turn is over: stop now and call no more tools. Do not call mcp__beluga__work_in_project again. Nothing failed, so do not say that it did.';
 
 /** Why a chat with no project can't change a project, and what to do instead. */
 export const MOVE_REASON =

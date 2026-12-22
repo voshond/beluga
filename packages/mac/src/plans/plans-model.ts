@@ -64,6 +64,7 @@ export function milestoneLabel(view: Pick<PlanView, 'milestones' | 'open'>, m: M
 export function planStatus(view: Pick<PlanView, 'plan' | 'next'>): { readonly label: string; readonly tone: Tone } {
   const { plan, next } = view;
   if (plan.closedAt) return { label: 'Closed', tone: 'muted' };
+  if (plan.archivedAt) return { label: 'Archived', tone: 'muted' };
   if (!plan.body) return { label: 'Draft', tone: 'muted' };
   if (plan.status === 'done' && !plan.draft && next.kind === 'ship' && next.repos) {
     const closed = next.repos.some((r) => !r.shipped && r.pr?.state === 'CLOSED');
@@ -71,9 +72,10 @@ export function planStatus(view: Pick<PlanView, 'plan' | 'next'>): { readonly la
     // An open PR waits on GitHub (checks, review), not on you here: no dot. Nothing opened yet: Ship is yours.
     return closed ? { label: 'PR closed', tone: 'warn' } : merged ? { label: `${merged}/${next.repos.length} merged`, tone: 'accent' } : next.repos.some((r) => r.pr) ? { label: 'PRs open', tone: 'info' } : { label: 'Ready to ship', tone: 'accent' };
   }
+  // Paused (BLG-75): it never says it needs you, proposed changes included.
+  if (plan.paused) return { label: plan.draft ? 'Paused · changes proposed' : 'Paused', tone: 'muted' };
   if (plan.status === 'done' && !plan.draft) return next.kind === 'ship' ? { label: plan.pr?.state === 'CLOSED' ? 'PR closed' : plan.pr ? 'PR open' : 'Ready to ship', tone: plan.pr?.state === 'CLOSED' ? 'warn' : plan.pr ? 'info' : 'accent' } : { label: 'Done', tone: 'ok' };
   if (plan.draft) return { label: 'Changes proposed', tone: 'accent' };
-  if (plan.paused) return { label: 'Paused', tone: 'muted' };
   switch (next.kind) {
     case 'pass':
     case 'start':
@@ -187,8 +189,8 @@ export function nextWords(next: NextStep): { readonly title: string; readonly de
   }
 }
 
-/** A project's plans: running first, then drafts, then finished (a closed plan too); newest first in each. */
-const planRank = (p: Plan): number => (p.closedAt ? 2 : p.status === 'active' ? 0 : p.status === 'draft' ? 1 : 2);
+/** A project's plans: running first, then drafts, then finished (a closed plan too), then archived; newest first in each. */
+const planRank = (p: Plan): number => (p.archivedAt ? 3 : p.closedAt ? 2 : p.status === 'active' ? 0 : p.status === 'draft' ? 1 : 2);
 const byRank = (a: Plan, b: Plan): number => planRank(a) - planRank(b) || b.updatedAt - a.updatedAt;
 
 export function plansOf(state: PlansState, projectId: string | undefined): Plan[] {
@@ -199,7 +201,7 @@ export type PlanSections = { readonly now: readonly Plan[]; readonly finished: r
 
 export function planSections(state: PlansState, projectId: string | undefined): PlanSections {
   const shown = state.plans.filter((p) => !p.movedTo && (!projectId || planRepos(p).includes(projectId))).sort(byRank);
-  const over = (p: Plan): boolean => p.status === 'done' || Boolean(p.closedAt);
+  const over = (p: Plan): boolean => p.status === 'done' || Boolean(p.closedAt || p.archivedAt);
   return { now: shown.filter((p) => !over(p)), finished: shown.filter(over) };
 }
 
@@ -347,6 +349,8 @@ export function headline(view: PlanView, nameOf?: (projectId: string) => string,
   const alsoRunning = running.length ? ` · ${count(running.length, 'task')} running` : '';
   // Closed in its chat: a record (a merge that was under way still finishes).
   if (plan.closedAt) return mergingLine(view) ?? { who: 'beluga', text: 'Closed: you can read it, but it no longer runs or changes' };
+  // Archived (BLG-75): off the lists and paused until you restore it.
+  if (plan.archivedAt) return { who: 'beluga', text: 'Archived: off the sidebar and the Inbox. Restore it from ••• to bring it back' };
   // Questions still open (BLG-8): answering them comes before approving.
   const open = plan.draft?.openQuestions?.length ?? 0;
   if (open && view.milestones.length) return { who: 'you', text: `Answer ${open === 1 ? 'the open question' : `${open} open questions`} in the conversation, then approve the plan` };

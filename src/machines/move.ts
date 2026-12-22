@@ -12,6 +12,8 @@ import { MOVE_WAIT_MS, MoveAsk, type MoveCaller, type MovePlace, sendOver } from
  *   branch with those changes, the conversation handed to its agent with your next message, the .env
  *   asked about as for any new one → the old one archived.
  *
+ * What goes with it goes the same way, first: the threads it started, and a chat's other worktrees.
+ *
  * Nothing is dropped: until the new one is there the old one is untouched, and a new one whose
  * old one couldn't be archived is archived again. Browser-safe.
  */
@@ -38,6 +40,8 @@ export interface ContinueOnInput {
 }
 
 const POLL_MS = 3_000;
+/** The sidebar's Chats (workspaces/manager.ts CHATS_PROJECT): where a chat with no worktree lands. */
+const CHATS = 'chats';
 
 /** → the new worktree's id there. */
 export async function continueOn(input: ContinueOnInput): Promise<string> {
@@ -55,20 +59,51 @@ export async function continueOn(input: ContinueOnInput): Promise<string> {
     await sleep(input.pollMs ?? POLL_MS);
     check = (await from.call('workspaces.moveCheck', id)) as WorktreeCheck;
   }
-  say(`Finding ${check.project.name} on ${toPlace.name}…`);
-  const projectId = await input.projectThere(check.project);
-  say(`Sending ${check.branch}${check.dirty.length && !input.commit ? ', its changes not committed' : ''} and its conversation…`);
-  const packed = (await from.call('workspaces.movePack', id, { ...(input.commit ? { commit: true } : {}), to: toPlace.name })) as { token: string; chunks: number };
-  await sendOver(from, to, 'workspaces', packed, say, toPlace.name);
-  say(`Making the worktree on ${toPlace.name}…`);
-  const arrive = input.arrive && (input.arrive.access === 'private' || input.arrive.runsWith) ? input.arrive : undefined;
-  const made = (await (arrive ? to.call('workspaces.moveLand', packed.token, projectId, fromPlace.name, arrive) : to.call('workspaces.moveLand', packed.token, projectId, fromPlace.name))) as string;
+  const landed: string[] = [];
+  let made: string;
+  try {
+    made = await moveOne(input, id, check, say, landed);
+  } catch (err) {
+    await takeBack(to, landed);
+    throw err;
+  }
   say(`Archiving it on ${fromPlace.name}…`);
   try {
     await from.call('workspaces.moveDone', id, toPlace.name);
   } catch (err) {
-    await to.call('workspaces.moveUndo', made).catch(() => undefined);
+    await takeBack(to, landed);
     throw err;
   }
+  return made;
+}
+
+/** What landed there before the move failed goes to the Archive there, the newest first: it is all still where it was. */
+async function takeBack(to: MoveCaller, landed: readonly string[]): Promise<void> {
+  for (const id of [...landed].reverse()) await to.call('workspaces.moveUndo', id).catch(() => undefined);
+}
+
+/**
+ * One conversation there, after the ones that go with it (BLG-1694: its threads, a chat's other
+ * worktrees), so it lands with its links to them. `landed` gets every id made there. → its id there.
+ */
+async function moveOne(input: ContinueOnInput, id: string, check: WorktreeCheck, say: (words: string) => void, landed: string[], ids: Record<string, string> = {}): Promise<string> {
+  const { from, to, fromPlace, toPlace } = input;
+  const threads: Record<string, string> = {};
+  for (const child of check.with ?? []) {
+    const its = (await from.call('workspaces.moveCheck', child)) as WorktreeCheck;
+    threads[child] = await moveOne(input, child, its, (words) => say(`${its.name}: ${words}`), landed, threads);
+  }
+  Object.assign(ids, threads);
+  // A chat with no worktree (BLG-1616) needs no project there: it lands as a chat.
+  if (!check.chat) say(`Finding ${check.project.name} on ${toPlace.name}…`);
+  const projectId = check.chat ? CHATS : await input.projectThere(check.project);
+  say(check.chat ? 'Sending its conversation…' : `Sending ${check.branch}${check.dirty.length && !input.commit ? ', its changes not committed' : ''} and its conversation…`);
+  const packed = (await from.call('workspaces.movePack', id, { ...(input.commit ? { commit: true } : {}), to: toPlace.name })) as { token: string; chunks: number };
+  await sendOver(from, to, 'workspaces', packed, say, toPlace.name);
+  say(check.chat ? `Making the chat on ${toPlace.name}…` : `Making the worktree on ${toPlace.name}…`);
+  const { access, runsWith } = input.arrive ?? {};
+  const opts = { ...(access === 'private' || runsWith ? input.arrive : {}), ...(Object.keys(threads).length ? { threads } : {}) };
+  const made = (await to.call('workspaces.moveLand', packed.token, projectId, fromPlace.name, ...(Object.keys(opts).length ? [opts] : []))) as string;
+  landed.push(made);
   return made;
 }

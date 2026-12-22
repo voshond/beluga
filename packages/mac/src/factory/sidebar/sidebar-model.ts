@@ -1,5 +1,6 @@
 // Relative, not @beluga: the root's tests and typecheck read this file too.
-import type { Access, FactoryView } from '../../../../../src/shared/factory.js';
+import type { Access, FactoryItem, FactoryView } from '../../../../../src/shared/factory.js';
+import { keptLine } from '../page/page-model.js';
 import { IDLE_SIGNAL } from '../../layout/attention-model.js';
 import type { RemoteProject, RemoteSource, RemoteWorkspace } from '../../machines/remote-work.js';
 
@@ -85,9 +86,22 @@ export interface FactoryMark extends Placed {
   readonly owner: string;
   readonly ownerId?: string;
   readonly access: Access;
+  /** Kept on the factory (BLG-1669), in words: "Kept on lucebox: it has commits not pushed". */
+  readonly kept?: string;
 }
 
 const CHATS = 'chats';
+/** The name a computer gives its chats outside a project (src/workspaces/manager.ts): an older factory sends it as the project. */
+const CHATS_NAME = 'Chats';
+
+/**
+ * Where a factory's item goes: under Chats when it's a chat outside a project there (its screen says so,
+ * or the factory names no project, or names its own Chats), else under its project by name.
+ */
+function projectOf(it: Pick<FactoryItem, 'item' | 'project'>, chatsThere: ReadonlySet<string>): string {
+  if (chatsThere.has(it.item.id) || !it.project) return CHATS;
+  return it.item.kind === 'chat' && it.project === CHATS_NAME ? CHATS : it.project;
+}
 
 /** Your peer id there: what the factory says, else none (every row is someone else's then). */
 const personOf = (owner: string, you: string | undefined): string => (owner === you ? ME : owner);
@@ -102,6 +116,7 @@ const nameOf = (factory: Pick<FactoryView, 'members'>, peer: string): string => 
  */
 export function factorySource(src: RemoteSource, factory: Pick<FactoryView, 'id' | 'name' | 'items' | 'members'>, you: string | undefined): { readonly source: RemoteSource; readonly marks: ReadonlyMap<string, FactoryMark> } {
   const there = new Map((src.snapshot?.projects ?? []).flatMap((p) => p.workspaces.map((w) => [w.id, w] as const)));
+  const chatsThere = new Set((src.snapshot?.projects ?? []).filter((p) => p.id === CHATS).flatMap((p) => p.workspaces.map((w) => w.id)));
   const marks = new Map<string, FactoryMark>();
   const byProject = new Map<string, RemoteWorkspace[]>();
   const add = (project: string, w: RemoteWorkspace): void => void byProject.set(project, [...(byProject.get(project) ?? []), w]);
@@ -110,9 +125,13 @@ export function factorySource(src: RemoteSource, factory: Pick<FactoryView, 'id'
     if (it.item.kind !== 'chat' && it.item.kind !== 'worktree') continue;
     const seen = there.get(it.item.id);
     const working = it.running && !seen?.signal ? { signal: { ...IDLE_SIGNAL, working: true, tip: 'Working' } } : {};
-    add(it.project ?? CHATS, { id: it.item.id, name: it.title, kind: it.item.kind, ...(seen?.signal ? { signal: seen.signal } : {}), ...(seen?.git ? { git: seen.git } : {}), ...working });
+    // An older factory names no chat: its own screen may.
+    const chat = it.chat ?? seen?.chat;
+    const under = chat ?? seen?.under;
+    add(projectOf(it, chatsThere), { id: it.item.id, name: it.title, kind: it.item.kind, ...(seen?.signal ? { signal: seen.signal } : {}), ...(seen?.git ? { git: seen.git } : {}), ...(chat ? { chat } : {}), ...(under ? { under } : {}), ...working });
     const person = personOf(it.owned.owner, you);
-    marks.set(it.item.id, mark(person, person === ME ? 'You' : nameOf(factory, it.owned.owner), it.owned.owner, it.owned.access));
+    const m = mark(person, person === ME ? 'You' : nameOf(factory, it.owned.owner), it.owned.owner, it.owned.access);
+    marks.set(it.item.id, it.kept ? { ...m, kept: keptLine(factory.name, it.kept.why) } : m);
   }
   for (const p of src.snapshot?.projects ?? []) {
     for (const w of p.workspaces) {
@@ -154,3 +173,11 @@ export function accessTip(mark: Pick<FactoryMark, 'access' | 'owner'>): string |
   if (mark.access === 'private') return mark.owner === 'You' ? 'Private: only you and whom you let in see it' : `Private to ${mark.owner}: you were let in`;
   return undefined;
 }
+
+/**
+ * A factory row's accessible name (BLG-1680): what it is, whose, where it runs, and under which of
+ * your projects when it's the copy there ("add-auth, Theo’s, on build-box, in bob-api"). The row in
+ * the factory's own group says no project, so the two copies of one item never share a name.
+ */
+export const factoryRowName = (name: string, mark: Pick<FactoryMark, 'owner' | 'factoryName'>, inProject?: string): string =>
+  `${name}, ${mark.owner === 'You' ? 'yours' : `${mark.owner}’s`}, on ${mark.factoryName}${inProject ? `, in ${inProject}` : ''}`;

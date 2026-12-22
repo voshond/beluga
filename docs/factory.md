@@ -39,17 +39,34 @@ You set up a factory once. Pick one of these two ways.
 
 ### On Ubuntu, in a Terminal
 
-1. Install Beluga on the Ubuntu server. The steps are in [Beluga on a server](headless.md).
+1. Install Beluga on the Ubuntu server as root:
+
+   ```bash
+   curl -fsSL https://github.com/beluga-labs/beluga/releases/latest/download/install.sh | sudo sh
+   ```
+
+   As root, the installer makes the user `beluga` (set `BELUGA_USER` for another name). It puts
+   Beluga in that user's folder, so updates need no sudo, and it turns lingering on for the user.
 2. Run this command on the server:
 
    ```bash
-   beluga factory setup
+   sudo beluga factory setup
    ```
 
+   `sudo -iu beluga beluga factory setup` also works. Beluga never runs as root.
 3. Type a name for the factory when Beluga asks. Press Enter to use the server's name.
-4. Beluga starts as the factory. It keeps running after you log out, when lingering is on.
-5. Beluga prints an **invite link** and a **12-character code**. Give one of them to your team.
-   The invite works once, for 24 hours.
+4. Beluga prints one line for each step: the service user, the install, lingering, the factory,
+   the service, and whether Beluga answers. Then it shows the Set Up checks (see
+   [What Set Up checks](#what-set-up-checks)).
+5. A failed step says what to do. Do that, then run the same command again. It checks each step
+   and continues from the step that failed.
+6. Beluga prints an **invite link**, a QR code and a **12-character code**. Give one of them to
+   your team. The invite works once, for 24 hours.
+
+Beluga starts at boot, before anyone logs in. When the service user cannot have systemd of its
+own, setup as root makes a system service (`/etc/systemd/system/beluga.service`) that runs as that
+user. On a computer without systemd, such as a container, Beluga runs until the computer restarts.
+Make `beluga up --foreground` the container's command to keep it running.
 
 To set a name in one step, use `beluga factory setup --name "Build Box"`.
 
@@ -98,17 +115,26 @@ Beluga shows only the names afterwards, never the values.
 
 ## Join a factory
 
-You can join with an invite link or with its code.
+You can join with an invite link or with its code. Beluga guides you through it.
 
 1. Click **Join a Factory…** in Beluga. You can also find it in **Settings › Your Computers › Add a
    Computer**.
 2. Paste the link (it starts with `beluga://factory#`), or type the code. The code looks like
    `BUIL-DBOX-2468`: 12 letters and digits. Spaces and dashes don't matter.
 3. Click **Join**.
-4. On the **Sign In There** screen, click **Sign In…** beside Claude, Codex or OpenCode to add your
-   own sign-in there. You can skip this and do it later from **My Sign-Ins There…**.
+4. If the factory lets people in only after an admin says yes, the sheet says **Waiting for an
+   admin of \<factory\>**. It asks again every few seconds and goes on by itself when they let you
+   in. You can close it and come back.
+5. **What you can use there** says which account your work there runs with: your own sign-in, or
+   the factory's own until you sign in yourself.
+6. Under **Sign In There**, click **Sign In…** beside Claude, Codex or OpenCode to add your own
+   sign-in there. You can skip this and do it later in the factory's **Accounts**.
+7. Click **Start Something on \<factory\>**. A new chat opens with **Runs on** set to the factory.
 
 An invite works once, for 24 hours, for one person. Ask an admin for a new one if it expires.
+
+You need no computer of your own besides the one you join from. The factory is one more place
+your work can run, beside **This Mac**.
 
 ## Admins and members
 
@@ -134,24 +160,77 @@ clicks **Remove…** and confirms. **Invite People…** is at the top of the pan
 
 ## Where a factory shows
 
-A factory's work is in the places your own work already is. There is no page of its own.
+A factory is not a friend. It shows in the places you already use, marked with its name.
 
-- **The sidebar.** Your chats and worktrees on the factory are in **Chats** and under their
-  projects, with the factory's mark beside each. A project that you don't have on your Mac gets its
-  own row, as a computer's does.
-- **The filter.** The filter button beside search has **Whose** (Mine, Everyone's, or one person),
-  **Place** (This Mac, a computer or a factory) and **Group By** (nothing, place or person). The
-  default is Mine: other members' items show only when you pick Everyone's or a person. Each
-  window keeps its own choice.
+- **Factories.** The section is under **Projects** in the sidebar. Each factory you're in is one
+  group: its mark, its name and a dot for whether it is online. Hover its name for your role, who
+  is online ("2 of 3 online", you included while you reach it) and its line. Click the name to fold
+  the group.
+- **Mine and Others'.** In each group, your own chats and worktrees there come first. **Others'**
+  holds what other members work on (Open or Claimed, and Private items you were let in to). It is
+  folded until you open it, and shows how many it holds. Each window remembers, per factory, what
+  you folded.
+- **•••.** Beside the name: **Invite People…** (admins) and **Settings…**.
+- **One job, one row.** A worktree that a chat works in sits under that chat, and a click on it opens
+  the chat. The chat's row names the projects it works in. The worktree has the chat's owner and
+  access: when you make the chat Private, its worktrees are Private too.
+- **Your projects.** Work on a factory in one of your projects is always under that project too,
+  beside your own work in it, with the factory's mark. Your work on This Mac and on the factory
+  shows in one list.
+- **Your chats.** A factory chat that is not in a project is under **Factories** only. To see those
+  in **Chats** too, turn on **Settings › Your Computers › Factories › Show factory work with my
+  own**. The filter beside search has **Whose** (Mine, Everyone's, or one person), **Place** (This
+  Mac, a computer or a factory) and **Group By** (nothing, place or person).
 - **Marks.** Someone else's item shows their avatar at the start of its row. A hand means
-  **Claimed**, and a lock means **Private**. The word is in the tooltip.
+  **Claimed**, and a lock means **Private**. A pin means **Kept on \<factory\>**: the factory keeps
+  it and its cleanup leaves it alone. The words are in the tooltip.
+- **Runs on.** Starting work on the factory is the same as on This Mac: pick it under **Runs on**.
 - **Work and Sentinel.** The factory's plans are in **Work › Plans**, and its sentinels in
   **Sentinel**, with the same marks. **Work › Queue** shows what runs and waits on the factory.
-- **People.** The factory is one row under your friends. Click it to see its card: who is in it,
-  who is online, **Invite**, **Show Its Work** and **Open Settings**.
-- **Settings.** **Settings › Your Computers** › the factory's row opens its pane: its people,
-  **My Sign-Ins There**, and for admins its own sign-ins and models, how much runs at once,
-  **Upkeep**, **Set Up**, Slack and the mailbox.
+- **Phone.** The phone shows a factory in **Work**, on a tab of its own: its people, its chats and
+  worktrees with their owners, and its queue. Its Chats list has only your own computers' chats, as
+  the Mac does by default.
+
+### The factory's worktrees
+
+**Worktrees**, at the end of **Projects** in the sidebar, lists every worktree. The menu at its top picks
+the place: this computer, another computer of yours, or a factory. **Manage Worktrees…** on the
+factory's page opens it too. Each row shows whose the worktree is, what is not in main yet, its pull
+request, when it was last active, and its size.
+
+- **Ready to Clean Up** holds the ones you can put away: merged, with nothing new, or quiet for two
+  weeks with nothing that is only there.
+- **Kept** holds the old ones that stay, and says why. **Keep** on a row (right-click) makes cleanup leave it
+  alone, and **Stop Keeping** takes that back.
+- When cleanup archived something this week, a line at the top says how many. Each one says why under
+  **Archived**, where you can restore it.
+- A line under the list counts leftover folders: those of deleted worktrees and chats that nothing uses,
+  with no git in them. **Remove…** names them first. On a factory, only admins see it.
+- You can archive, restore or delete your own, and those you were let in to. An admin can do it for all.
+
+### The factory's page
+
+Open **Settings › Your Computers**, and click the factory's row. Its page has these sections, from
+the top:
+
+1. **The header.** Its name, your role and its line, with **New Chat on \<factory\>**, the one main
+   action. Its **•••** has **Show in Sidebar**, and for admins **Rename…** and **Update Beluga on
+   \<factory\>…**, then **Leave \<factory\>…**.
+2. **Asking to Join** (admins, when someone asked).
+3. **Work.** Who made what there, and what runs now.
+4. **People.** Who is in it and who is online. Admins have **Invite People…** here, and **•••**
+   beside a name for **Make Admin**, **Make Member** and **Remove…**.
+5. **Health.** Its disk, sign-ins and models, checked every few minutes.
+6. **Models** (members). What it can run your work with.
+7. **Files.** Its shared folders.
+8. **Desktop.** See and use its screen (see [Desktop](#desktop)).
+9. **Accounts.** For each agent, your sign-in there and the factory's own (see
+   [Which account it runs with](#which-account-it-runs-with-and-signing-in-there)).
+10. **\<factory\>'s Own Models** (admins). The local models it found and the ones an admin added.
+11. **How It Runs.** **How Much Runs at Once**, **Upkeep** and Slack (admins), and **Set Up** (everyone
+    reads it).
+12. **Its Models on This Mac.** Whether its local models are in your picker.
+13. **Mailbox.** **Mailbox for Outside Friends**.
 
 ## Open, Claimed, Private and Knock
 
@@ -160,7 +239,8 @@ see and work on it. There are three choices, shown as a control above the item:
 
 - **Open.** Everyone in the factory sees it and can write in it. This is the default.
 - **Claimed.** Everyone sees it. Only the owner works in it. Others **Knock** to ask.
-- **Private.** Only the owner, and anyone the owner lets in, see it.
+- **Private.** Only the owner, and anyone the owner lets in, see it. Admins see it too. Nothing about it
+  is sent to anyone else's app: not its name, size, pull request or messages.
 
 The owner can also let specific people in. Everyone else who can see a Claimed item sees a line
 that says who is working on it.
@@ -202,27 +282,56 @@ Each agent's models are listed under the account they use there:
 2. **The factory's own.** A Claude, Codex or OpenCode subscription or key the admin added for the
    factory. Work from anyone can run with it. If the factory has none, the group is greyed out
    and says so.
-3. **On \<factory\>.** The factory's local models, such as Ollama, in an entry of their own.
+3. **On \<factory\>.** The factory's local models, such as *Lucebox · Qwen3 Coder*, on a tab of
+   their own.
 
 The model chip shows a small mark for the account: your avatar, or the factory's mark. Another
 member's sign-in is never a choice.
 
 **To sign in on the factory:**
 
-1. Click **Sign In…** in the model selector, or open **Settings › Your Computers** › the factory's
-   row › **My Sign-Ins There**.
-2. Pick the agent, and click **Sign In There…** (or **Sign In…** on its row).
+1. Click **Sign In…** in the model selector, or open the factory's page (**Settings › Your
+   Computers** › the factory's row) › **Accounts**.
+2. On the agent's **My sign-in there** row, click **Sign In…**.
 3. Open the page that appears, and sign in there.
 4. Copy the code the page gives, paste it into Beluga in **Paste the code the page gives**, and
    click the button beside it.
 
-**Admins add the factory's own runners:**
+**To sign out on the factory:**
 
-1. Open **Settings › Your Computers** › the factory's row, and click **Add…** beside **Add a
-   Sign-In or a Local Model**.
-2. To add a subscription, pick the agent and click **Sign In There…**.
-3. To add a local model, type its **Endpoint** and **Model**, and click the add button.
-4. To remove a runner, click the **x** beside it.
+1. Open the factory's page › **Accounts**, or click **Sign In…** in the model selector.
+2. Click **Sign Out…** on the agent's **My sign-in there** row.
+3. Click **Sign Out** to confirm. Your sign-in is deleted from the factory. Work there that runs
+   with it waits until you sign in again or pick another account.
+
+There are two accounts for each agent, side by side in **Accounts**:
+
+- **My sign-in there.** Your own account. Only your work runs with it. Nobody else sees which
+  account it is.
+- **The factory's own.** The factory's account. Anyone's work can run with it. Everyone sees whether
+  it is signed in; only admins see which account, and only admins sign it in or out. Beluga asks an
+  admin to confirm first.
+
+Signing in or out of your own account never changes the factory's own.
+
+**Admins add the factory's own sign-in:** on the agent's **The factory's own** row in **Accounts**,
+click **Sign In…**, confirm, and sign in on the page that opens.
+
+**Admins add a local model:** the factory finds the model servers on its own computer by itself (see
+[Use Its Models Here](#use-its-models-here)). To add another one, click **Add…** beside **Add a
+Local Model** in **\<factory\>'s Own Models** on its page. Under **Add a local model on
+\<factory\>**, type its **Endpoint** and **Model**, and click **Add Endpoint**. To remove one, click
+the **x** beside it.
+
+Each of the factory's own sign-ins says whether it is signed in, and as which account
+(for example, "Signed in as k•••@example.com"). Only admins see the account.
+
+**Admins sign out the factory's own Claude or Codex:**
+
+1. Open **Settings › Your Computers** › the factory's row.
+2. In **Accounts**, click **Sign Out…** on the agent's **The factory's own** row.
+3. Click **Sign Out** to confirm. The factory runs the provider's own logout there. Work that runs
+   with it waits until someone signs it in again or picks another account.
 
 A factory can also keep its own GitHub sign-in. The factory uses it to clone projects and to push
 work it makes for a project.
@@ -319,15 +428,212 @@ You can move a chat to the factory, and move it back. Its conversation and its w
 
 1. Open the chat's **Continue On ▸** menu, and pick **This Mac**.
 
+The place in the chat's message box (the factory's name, or **This Mac**) opens the same menu.
+
+A chat that has no worktree moves as a chat, with its conversation and all the files in its folder.
+
 Beluga moves the branch, the changes you have not committed, the scratch folder, and the
-conversation. The project is made ready on the other side if it needs to be. The old copy is
+conversation, with its steps, pictures and pastes. The agent goes on in the same Claude Code or
+Codex session. If the session can't move, it gets the recent conversation instead. The chat's
+threads move with it. Secrets such as `.env` files stay behind, and so does what is too big: the
+chat says how many files stayed, and the old copy is then kept. The project is made ready on the other side if it needs to be. The old copy is
 archived once the new one is there. If the agent is at work, Beluga asks if you want to continue
 once its turn ends.
 
+**Board tasks.** A task starts where **Settings › Your Computers › Run New Work On** says. Set it to
+the factory, and **Start** on a task starts its worktree there, with your pick of what it runs with.
+To move a started task, open its **•••** › **Move To ▸**, and pick the factory, another computer, or
+**This Mac**. Its worktree moves as Continue On moves it, and the task stays yours.
+
+**Threads.** Your agent can start a thread on the factory: say so in your words ("start a thread on
+lucebox, with Qwen"). The project is made ready there. The thread shows in the chat's **Threads**
+panel with its place and how it stands, and its answer comes back to the chat when its turn ends.
+**Stop** in the panel stops it there.
+
 **Run tests on the factory.** A chat on your Mac can run a command of its worktree on the factory:
-its tests, or a build. Ask your agent to run it there. The worktree goes to the factory, the
-command runs there in the queue, and the output comes back to the chat. Beluga then deletes the
-temporary worktree, unless you asked to keep it. Your changes are not committed for you.
+its tests, or a build. Ask your agent to run it there. The worktree goes to the factory as it is now,
+the command runs there in the queue, and the output comes back to the chat. Your agent can ask for
+files to bring back too, such as a test report or a build. Beluga then deletes the temporary
+worktree, unless you asked to keep it. A kept one shows **Kept on \<factory\>** in the sidebar, and
+you remove it from the factory's page. Your changes are not committed for you.
+
+### Mention a project
+
+Mention a project of your computer in a chat on the factory, for example "in @transkribe fix the
+readme". The chat can be a new one with no project, or a chat of another project. The project does
+not have to be on the factory.
+
+1. Beluga looks for the project on the factory by its git address. If it is there, also under another
+   name, Beluga uses that one.
+2. If it is not there, Beluga clones it with your GitHub sign-in there, or with the factory's own. It
+   then makes it ready. The chat shows the step while it runs.
+3. If the factory can't clone it, your computer sends the project itself. This is the case for a
+   project with no git remote, a private repository that the factory can't read, and a host that it
+   can't reach. You do nothing. The chat shows how much is sent, then the factory makes it ready.
+4. The agent starts when the project is there. It works on it from the same chat.
+
+Messages you write while it waits go after it, in order. **Stop** puts them back in the box.
+
+- **Work you did not push.** The factory gets what is on origin. If your main folder has changed
+  files, or commits you did not push, the chat says how many and which version the factory has.
+- **It can't come.** The chat says why and what to do. The agent does not start.
+- **What is sent.** Only for a project you mention: its name, its git address without a password,
+  those two counts, an id for the project, its first commit and its last commit.
+  `.env` files go only after you say yes (below). Other secrets are not sent.
+- **Its `.env` files.** See [The project's .env files](#the-projects-env-files).
+- **Who sees it.** The project is then one of the factory's projects, as with any project made ready
+  there. You need to be able to write in the chat.
+
+Both your computer and the factory need a Beluga version that has this.
+
+#### A project your computer sends
+
+- **What goes.** Its branches and tags with their history. Your changes that are not committed go
+  too, new files included. They arrive as one commit on a branch of their own (`not-committed/…`),
+  and the agent is told how to use them. Nothing changes in the project on your computer.
+- **What stays.** Files that git ignores, and changed files that hold secrets (`.env`, `.envrc`,
+  keys, credential files). Its `.env` files go on their own, after you say yes (below). The chat
+  says how many changed files stayed. A secret that is already committed is in the history, so it
+  goes, as it does with a clone. Files in Git LFS stay too: only their pointers go.
+- **Size.** Up to 200 MB, compressed. If only your changes that are not committed make it too big,
+  they stay and the rest goes.
+- **Mention it again.** Beluga sends only what is new, to the same copy. A branch only moves
+  forward. If a branch has other work on the factory, it stays as it is and the chat says so. A
+  different project with the same name gets a copy of its own. The same project sent from another
+  of your computers gets a copy of its own too.
+- **Stop, or a lost link.** A short break in the link does not matter. After about 90 seconds
+  without your computer, the chat says that it went offline. Nothing half-made stays on the factory.
+- **Take the work back.** The copy has no git remote, so the agent can't push or open a pull
+  request, and it is told so. In the chat's **•••** menu, use **Continue On** and pick your
+  computer. The branch, the changes and the conversation come back to the project they came from.
+  If that branch has other work on your computer, Beluga keeps it under a second name and says so.
+  Up to 64 MB of new commits can come back at a time.
+- **Who can ask for it.** Your computer sends only a project that you mention in that message. The
+  factory can't name a folder or another project.
+
+A project with no commits, a shallow clone and a Plastic project can't be sent this way.
+
+### The project's .env files
+
+Most projects need their `.env` files to run, and git does not have them. When work of yours starts
+in a new worktree on the factory, the factory asks Beluga on your computer for the files that the
+worktree does not have. It is the same if you started the worktree, a board task did, or your agent
+made it from a chat.
+
+1. The chat asks you on your computer. It shows the file names only, never a value. It also says
+   that everyone on the factory can read the files, because all work there runs under one login.
+2. You choose **Send Once**, **Don't Send**, or **••• › Always for This Project**.
+3. The agent waits for your answer. Then it starts, with the files in its worktree.
+
+- **Always for This Project** counts for that one factory. A yes for your own computers does not
+  count for a factory. **Settings › Your Computers › Env files sent without asking** takes it back.
+- **The work is not blocked.** The agent starts without the files if you choose **Don't Send**, or if
+  you do not answer in two minutes. It is told which files are missing, by name. You can still
+  answer later, and the files then go to the worktree.
+- **Your computer is off, or does not have the factory open.** The agent starts at once and is told
+  that Beluga could not ask. Beluga asks again on your next message there.
+- **Where the files go.** Only into your own worktrees, readable only by the factory's login. They
+  never go into the project's folder, because every member's worktrees are made from it. Your next
+  worktree gets them from your computer again. A file that is there is not replaced.
+- **Not in a commit.** Beluga keeps the files out of git there. It does not send a file that the
+  project tracks in git.
+- **An admin's variables win.** If an admin set a variable for the project on the factory, it wins
+  over the same name in your file. Your file gives the rest.
+- **Never sent:** keys, certificates, and anything in folders such as `.ssh` or `.aws`.
+
+Beluga does not send `.env` files to a Plastic project's task on a factory.
+
+### Mention a place
+
+Type `@` in a message to pick a factory you are in, or one of your computers. For example:
+"@lucebox run the tests and bring the result back". The agent then runs that action there. The
+mention does not move the chat. To move it, ask the agent, or use **Continue On**.
+
+- If a person, a project or a worktree has the same name, the list shows `@factory:lucebox`.
+- In a chat that runs on a factory, you can mention your own computer too. The factory's agent then
+  knows which computer you mean. It can act there only if the factory can reach that computer. If it
+  can't, the agent says so.
+- **What is sent.** Only for a place you mention: its name, its id, if it is online, its local models
+  and what it runs work with.
+
+### What its agent can ask of your computer
+
+An agent on the factory works there, but it can ask your computer for what it needs. It has one tool
+for this, `user_computer`. It can list your projects, read a file or list a folder, and run a command
+in a project's folder. The request comes back over the link your app keeps to the factory. **Your
+computer decides each request.** It does not trust what the factory says about the chat or about what
+you mentioned: it checks its own record of what you sent from there.
+
+| What | What happens |
+| --- | --- |
+| Your projects' names, branches and git status | Sent |
+| A file in a project you typed with @ in that chat | Sent |
+| A file there that looks like it holds a secret (`secrets.yml`, `terraform.tfvars`, a password written in it) | You are asked, each time |
+| Any other file or folder | You are asked. The card shows the exact path, and where a link leads |
+| Any command | You are asked. The card shows the exact command |
+| SSH keys, sign-ins, `.env` files, git's own files, Beluga's folder | Never sent, and you are not asked |
+
+- **Which chats.** Only a chat you wrote in from that computer, up to 12 hours after your last message
+  there. After **Stop**, nothing more goes until you write there again. A message you write on another
+  computer counts for that other computer.
+- **What counts as a mention.** Only a project you typed yourself in a message box of the app. Text that a
+  button or an agent sends does not count, nor does a message that waited while the factory was offline,
+  or one from your phone. Files of the project are then asked for.
+- **Whose run.** Only a turn that your own message started. When another member writes into the same
+  turn, the agent loses access to your computer until your next turn. Another member's run never
+  reaches your computer.
+- **Always for a project.** On a file, it covers the files of that project that hold no secrets. On a
+  command, it covers exactly that command, word for word, in that project. It is not a permission for
+  other commands. A command with shell signs such as `;`, `|` or `>` has no Always. One with `*` or `$` is refused, because you would not see what really runs. Each Always is
+  for one factory. The command still runs what your project says it runs: `npm test` runs the test
+  script in your folder. Take an Always back in **Settings › Your Computers › What factories take
+  without asking**.
+- **A file outside your projects** has no Always. You are asked each time.
+- **Where the card shows.** In the chat's page on the factory, in your own chats, and in **Needs You**
+  on your phone. If you do not answer in 5 minutes, the agent goes on without it. If you decline, the
+  same thing is not asked again until your next message.
+- **Limits.** Text files only, 128 KB of each. A command runs up to 2 minutes. At most 3 cards wait for
+  each factory. One message allows 200 requests and 20 MB.
+- **Offline or asleep.** The agent hears it within seconds, and goes on with what it can do.
+- **What the chat shows.** A line for what was asked for, and one for what was sent. What is sent stays
+  in that chat, so everyone who can open the chat can read it.
+
+Private keys and known kinds of tokens inside a file are left out. A secret with an ordinary name in an
+ordinary file can not be recognized, so do not mention a project that holds one in a committed file.
+**A command you allow runs as you, and can read what you can read.** Beluga refuses a command that
+names a key, a sign-in or a `.env` file, but it can not know what a program does once it runs:
+`grep -r password .` also reads `.env` files. Read the card first.
+
+Both your computer and the factory need a Beluga version that has this.
+
+### Ready to pick up
+
+When your computers are off, the factory can still run work for you: a Slack mention it took, a
+queued run, an unattended run. When you come back, that work waits for you as a **Ready to pick up**
+card in **Needs You**, on your computer and on your phone. Beluga also sends a notification. When
+you open that chat on the factory, a strip under its header says the same thing, with the same two
+buttons. While it moves, the strip shows what comes along.
+
+- **Continue Here** moves it to the computer you pressed it on, with **Continue On**. The branch,
+  the changes you have not committed, the scratch folder and the conversation come along. The
+  factory's copy is archived. The chat then opens, ready for your next message. If its agent is
+  still at work on the factory, the move waits until that turn ends.
+- **Not Now** hides the card on that computer. The chat stays on the factory, and you can still
+  move it later with **Continue On**.
+
+Which chats get a card (the rule the factory keeps):
+
+1. You are away while none of your devices is linked to the factory. Beluga counts you as away 15
+   minutes after your last link went.
+2. When you are back, each chat or worktree you own there that ran while you were away gets a
+   card. It ran if its agent wrote anything in it after you went.
+3. The card goes when the chat leaves the factory (it moved or was archived), or when a new turn
+   starts in it there (you, or someone you let in, wrote in it).
+
+Work the factory owns itself, or that someone else owns, never gets a card for you. Continue Here
+moves what Continue On moves: a worktree, or a chat (with its worktree's branch and changes, or
+alone as a chat). If the move can't be made, a notification says why, and the chat stays
+on the factory as it was.
 
 ## Your agent using the factory
 
@@ -362,19 +668,40 @@ The full steps are in [Slack](slack.md).
 
 ## Use Its Models Here
 
-A factory can keep a local model server, such as Ollama. Members can use that model from their
-own Mac. For how to turn it on, see [Your computers](machines.md#use-its-models-here).
+A factory can keep a local model server on its own computer, such as Ollama, a llama.cpp server,
+vLLM or LM Studio. The factory finds it by itself: when it starts, and every few minutes, it looks
+on its own `127.0.0.1` (Ollama's port and the usual ports of OpenAI-compatible servers). An admin
+can name another port, and save a key for a server that needs one: on the factory's page, click
+**Add…** beside **Add a Local Model**, then use **Model servers found on \<factory\>**. The key
+stays on the factory. It never reaches a member.
+
+Each model it finds is named after the factory, such as **Lucebox · Qwen3 Coder**:
+
+- **Work on the factory.** In the model selector of a chat on the factory, its models are on the
+  **On \<factory\>** tab. The first message already runs on the model you pick.
+- **Work on your Mac.** The models are in the picker under **Local model** too, for chats that run
+  on your Mac. Codex and OpenCode list them in their **Local models** group too. You set up nothing.
+- It is on by default. To turn it off, open the factory's page, and turn off **Use Its Models
+  Here** under **Its Models on This Mac**.
+- While the factory is offline, its models stay in the picker, greyed.
+
+Beluga carries each request to the model's port over Beluga's own end-to-end link. The factory
+opens a member's request only to the ports of its own local models, on its own `127.0.0.1`, and
+never to any other port. A runner on another computer of the network is not offered. The details
+are in [Local models](local-models.md#a-computers-models-use-its-models-here).
 
 ## Desktop
 
 A factory on Linux can show a full desktop, and you can use it from your Mac. The steps are in
 [Your computers](machines.md#desktop). In short:
 
-1. Open the factory's computer page, and click **Start Desktop**.
-2. Pick **View Only** or **Control**.
+1. Open the factory's page, and find **Desktop**.
+2. If it says **Not Set Up Yet**, an admin clicks **Set Up Desktop**. Beluga installs TigerVNC and
+   Xfce there. This takes a few minutes.
+3. Click **Open Desktop**, then pick **View Only** or **Control**.
 
 Control passes to you after a short notice. The desktop stops after two hours with nobody using
-it. Start Desktop works on Linux only.
+it. The desktop works on Linux only.
 
 ## SSH
 
@@ -394,7 +721,8 @@ plans, its queue, and what each one runs with.
 
 Your phone also shows the things that wait for you as **Needs You** items: a knock on your item,
 a join request (for an admin), a question a run parked, a result from a sentinel, and a health
-problem. You can answer a knock and a join request there. You can also use **Continue Here With…**
+problem, and your work that is **Ready to pick up**. You can answer a knock and a join request
+there, and press **Continue Here** to move your work to your computer. You can also use **Continue Here With…**
 and turn an item's **Run Unattended** switch on or off.
 
 The phone has no admin settings. Desktop and SSH for a factory are set up on your Mac, not on
@@ -402,14 +730,34 @@ the phone.
 
 ## Updates
 
-An admin updates the factory from its pane in **Settings › Your Computers**. Click **•••**, then **Update Beluga on \<name\>**.
+An admin updates the factory from its page. Click **•••**, then **Update Beluga on \<name\>…**. Pick
+what to install:
+
+- **The latest release.** Beluga's newest stable version, from GitHub.
+- **Beluga Pre built on This Mac** (or **Beluga built on This Mac**). A server build you made on your
+  own Mac. Beluga sends it to the factory over its link and installs it there. To make one, run
+  `npm run build:pre` in `packages/mac` first.
+
+Then click **Update**. Nothing new starts while it updates, and waiting work keeps its place. The
+factory restarts on the new version.
+
+**Two channels side by side.** Beluga Pre is a separate install with its own folder, service and
+invites (`beluga-pre://`). It can run on the same server as Beluga without touching it. To set one
+up, run `sudo BELUGA_CHANNEL=pre sh install.sh <file>`, then `sudo beluga-pre factory setup`. Beluga
+Pre opens `beluga-pre://` invites, and Beluga opens `beluga://` ones. See
+[Beluga Pre](updates.md#beluga-pre).
 
 An admin can also let the factory update by itself. Open **Upkeep…**, and turn on
 **Update Beluga by itself, when nothing runs**. Beluga then updates only when nothing is running.
 
 **Upkeep** is also set in **Upkeep…**, by an admin:
 
-- **Clean up finished work.** Finished work is archived after a week, two weeks or a month.
+- **Clean up finished work.** Finished work is archived after a week, two weeks or a month with no
+  activity. Beluga archives a worktree only when nothing would be lost: its changes are committed, and
+  its commits are pushed or merged. It never archives one whose chat or thread is at work or waits for
+  you, one with an open pull request, one you kept, or one that another tool made. An archived worktree
+  stays in the archive, and you can restore it. When cleanup keeps an old worktree because it has work that
+  is only there, it says why in that worktree's own chat.
 - **Keep free on disk.** New work waits when the disk has less free than this.
 - **Daily backup.** Choose a folder on the factory. Once a day, Beluga saves the factory's own
   settings there: its name, its members, who owns what, the queue and its limits, what each item

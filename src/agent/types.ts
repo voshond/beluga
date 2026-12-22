@@ -12,6 +12,7 @@ import type { StepRecord } from '../shared/steps.js';
 import type { ArgsRuntime } from '../shared/agent-args.js';
 import type { HonchoReasoning } from '../shared/honcho.js';
 import type { MemoryKind } from '../shared/memory.js';
+import type { LocalTarget } from './runtime/local.js';
 
 /** How far a request may reach on the owner's computer. */
 export type AccessScope = 'folder' | 'full';
@@ -77,6 +78,18 @@ export interface AgentRunInput {
    * not a project's: Claude Code signs in with them, and they are never held back for its shell (sign-in-env.ts).
    */
   readonly signsInFromEnv?: boolean;
+  /**
+   * The endpoint a local-model run goes to, given whole (a factory's local runner: factory/local-run.ts)
+   * rather than named by a model value of this computer's own endpoints. Unset: the model value says.
+   */
+  readonly localTarget?: LocalTarget;
+  /**
+   * A run on a local endpoint, lean (agent/lean-run.ts): Beluga's room tools cut to the chat and reports,
+   * no views, and the short instructions that go with them. Unset: everything.
+   */
+  readonly lean?: boolean;
+  /** Claude Code's built-in tools this run leaves out (the SDK's `disallowedTools`): a lean run's. */
+  readonly leaveOutTools?: readonly string[];
   /** Your own runs: your own MCP servers from Claude Code (agent/owner-mcp.ts); never a friend's or a guest's. */
   readonly ownerMcp?: boolean;
   /**
@@ -106,6 +119,13 @@ export interface AgentRunInput {
    * capabilities and rules forbid). A reason: denied, whatever else would allow it.
    */
   readonly vetTool?: (toolName: string, input: Record<string, unknown>, toolUseId?: string) => string | undefined;
+  /**
+   * Set once work_in_project got this chat a worktree: this turn is over, and the work goes on there
+   * in the next one. The line to end with. A runtime reads it as each tool call returns and then ends
+   * its turn as a normal end, whatever the model would do next; until it has, changes are refused
+   * (tool-gate.ts turnOverVeto). Not a vetTool: that marks a run as a friend's.
+   */
+  readonly turnOver?: () => string | undefined;
   /** Ask the owner whether a non-preapproved tool may run. */
   readonly canUseTool: (toolName: string, input: Record<string, unknown>) => Promise<boolean>;
   /** An external agent asked for this run, and it is your own run: never a friend's limits or a friend's sandbox. */
@@ -406,7 +426,8 @@ export interface ThreadTools {
   status(input: { readonly id?: string; readonly waitSec?: number }): Promise<string>;
   /** A promise when the thread was archived: Beluga restores it first. */
   message(input: { readonly id: string; readonly text: string; readonly mode?: 'queue' | 'steer' }): string | Promise<string>;
-  stop(input: { readonly id: string; readonly reason?: string }): string;
+  /** A promise for a thread on another place (BLG-1683): it's stopped there. */
+  stop(input: { readonly id: string; readonly reason?: string }): string | Promise<string>;
   /** Archive a thread under this chat, with the threads under it (lossless). */
   archive(input: { readonly id: string }): Promise<string>;
   /** Delete a thread under this chat for good, with the threads under it. `discard`: also when that loses work. */
@@ -422,6 +443,10 @@ export interface ThreadStartInput {
   readonly base?: string;
   readonly plan?: boolean;
   readonly key?: string;
+  /** Where it runs (BLG-1667): a place's name or id (one of your computers, a factory), or `here` (none: here). */
+  readonly place?: string;
+  /** The model it runs (a factory's local model too); same as agent.model. */
+  readonly model?: string;
 }
 
 /**
@@ -460,7 +485,7 @@ export interface BoardTools {
     readonly due?: string;
   }): string;
   /** Start a task (as the app's Start): a worktree of its own, in the repo it runs in, with your agent working it. Your own runs only. */
-  start(key: string): Promise<string>;
+  start(key: string, opts?: { /** A place's name or id (a computer of yours, a factory you're in), or `here` (BLG-1666). */ readonly place?: string; /** The model its agent runs (on a factory with a local model: that model). */ readonly model?: string }): Promise<string>;
   /** A board of its own covering a few repos (their names); its key prefix made from its name unless given. */
   createBoard(input: { readonly name: string; readonly repos: readonly string[]; readonly prefix?: string }): string;
   update(
@@ -487,6 +512,8 @@ export interface BoardTools {
   note(key: string | undefined, text: string): string;
   relate(key: string | undefined, relation: 'blocked_by' | 'blocks' | 'related', other: string, remove?: boolean): string;
   attachProof(key: string | undefined, proof: { readonly kind: 'image' | 'url' | 'file' | 'graph' | 'text'; readonly title: string; readonly path?: string; readonly url?: string; readonly body?: string }): string;
+  /** Move To: its worktree goes to a place (a computer, a factory, or `here`), on a factory with `runsWith` (a choice's key). Your own runs only, as archive. */
+  moveTo?(key: string, place: string, runsWith?: string): Promise<string>;
   /** To the Archive (a Done or Canceled task). Your own runs only: never a friend's, an external agent's or a sentinel run's. */
   archive?(key: string): string;
   /** Delete a task for good. Your own runs only, as archive. */
@@ -794,6 +821,8 @@ export interface AgentBackend {
   titlePlan?(goal: string): Promise<string | undefined>;
   /** A title from recent chat content. The call does not use the chat session. */
   titleChat?(content: string): Promise<string | undefined>;
+  /** What a Slack thread hears when its chat's owner clicks Send: a short summary of the chat (a small model, agent/slack-summary.ts). */
+  slackSummary?(content: string): Promise<string | undefined>;
   /** Answer in a friends' chat from its history (one turn, no tools; core/chat/claude.ts). */
   answerChat?(req: ChatAnswerRequest): Promise<string>;
   /** A side question about a conversation (/btw): a fork of its session, no tools, nothing kept (agent/btw.ts). */
@@ -901,6 +930,8 @@ export interface RoomBridge {
   readonly settings?: import('./run-settings-tools.js').RunSettingsBridge;
   /** On a factory: this chat's owner, and the member whose message started this turn. */
   readonly factoryTurn?: () => { readonly owner: string; readonly turnBy: string | undefined } | undefined;
+  /** On a factory: the computer of the member this run works for (BLG-1701); undefined: no member's run. */
+  userComputer?(): import('./user-computer-tool.js').AskUserComputer | undefined;
   /** The same tools bound to one conversation (a run's: chat, asks and their answers go there). */
   inChannel?(channel: string): RoomBridge;
 }

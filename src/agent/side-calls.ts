@@ -10,9 +10,10 @@ import type { Complete } from './runtime/types.js';
 import { fixRun, fixSetup, workOutScripts } from './setup-fixer.js';
 import { draftTask } from './task-drafter.js';
 import { standIn } from './stand-in.js';
+import { slackSummary } from './slack-summary.js';
 import type { AgentBackend } from './types.js';
 
-type SideCalls = Required<Pick<AgentBackend, 'nameTask' | 'titlePlan' | 'titleChat' | 'answerChat' | 'fixSetup' | 'fixRun' | 'workOutScripts' | 'draftTask' | 'describeProject' | 'reviewPr' | 'standIn' | 'refineGoal' | 'defineSuccess' | 'enrichPeople'>>;
+type SideCalls = Required<Pick<AgentBackend, 'nameTask' | 'titlePlan' | 'titleChat' | 'answerChat' | 'fixSetup' | 'fixRun' | 'workOutScripts' | 'draftTask' | 'describeProject' | 'reviewPr' | 'standIn' | 'refineGoal' | 'defineSuccess' | 'enrichPeople' | 'slackSummary'>>;
 
 /**
  * The one-shot calls a backend makes besides runs (BLG-441): naming worktrees and plans, drafting
@@ -38,5 +39,6 @@ export function sideCalls(complete: Complete, cwd: string, model?: string): Side
     refineGoal: (req) => refineGoal(req, { cwd, complete }),
     defineSuccess: (req) => defineSuccess(req, { cwd, complete }),
     enrichPeople: (req) => enrichPeople(req, { cwd, complete }),
+    slackSummary: (content) => slackSummary(content, { cwd: os.tmpdir(), complete }),
   };
 }

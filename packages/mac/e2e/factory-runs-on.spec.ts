@@ -40,10 +40,9 @@ test('Runs on lists build-box under Factory, and a chat started there shows with
   await page.getByRole('button', { name: 'Done' }).click();
   await page.keyboard.press('Escape');
 
-  // The sidebar (BLG-1587): your chat there under its project, with the factory's mark. People: the factory's row.
-  await sidebar(page).getByRole('button', { name: 'Show what\'s in bob-api', exact: true }).first().click();
-  await expect(sidebar(page).getByRole('button', { name: 'How do deploys work?, yours, on build-box' })).toBeVisible();
-  await expect(sidebar(page).locator('[data-factory-people]')).toHaveAccessibleName('build-box, 2 of 3 online');
+  // The sidebar (BLG-1629): your chat there in the factory's group under Factories, with its online count. Not a friend.
+  await expect(sidebar(page).locator('[data-factory-group]').getByRole('button', { name: 'How do deploys work?, yours, on build-box', exact: true })).toBeVisible();
+  await expect(sidebar(page).locator('[data-factory-head]')).toHaveAccessibleName(/^build-box, \d of 3 online$/);
   const side = sidebar(page).locator('[data-factory-row]');
 
   // Runs on: build-box under Factory, with its line.
@@ -60,4 +59,11 @@ test('Runs on lists build-box under Factory, and a chat started there shows with
   await box.press('Enter');
   await expect(side).toHaveCount(rowsBefore + 1, { timeout: 30_000 });
   await page.screenshot({ path: shot('02-sidebar-factory') });
+
+  // Sent: gone from the new chat page when you come back to it, and never in the new chat's own box.
+  await expect(page.getByLabel('Starting on build-box')).toHaveCount(0);
+  await expect(box).toHaveValue('');
+  await sidebar(page).getByRole('button', { name: 'New chat (not tied to a project)' }).click();
+  await expect(page.getByRole('button', { name: /^Runs on build-box/ }).first()).toBeVisible();
+  await expect(box).toHaveValue('');
 });

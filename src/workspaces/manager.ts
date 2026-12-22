@@ -1,3 +1,4 @@
+import { inOtherChannel } from '../core/channel.js';
 import { shortBranch } from '../shared/branch-label.js';
 import { cnbRepoOf } from './cnb.js';
 import { azureRepoOf } from './azure.js';
@@ -16,6 +17,8 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { findProjects, isMainCheckout, isPlasticProject } from './discovery.js';
 import * as g from './git.js';
+import { type LostFolder, type LostWhere, lostFolders, stillLost } from './lost-folders.js';
+import { KEPT_ASKED } from './put-away.js';
 import { type FolderMove, type MoveSteps, moveFolder, moveTmpOf, settleMove } from './folder-move.js';
 import { moveGitOut, setUpSideGit } from './side-git.js';
 import { mergedPrAtHead, prFromCommits } from './pr.js';
@@ -24,7 +27,7 @@ import { type EnvChange, type PlasticEnv, applyEnvChanges, copyEnvFiles, envChan
 import { WorkspaceStore } from './store.js';
 import { migrateMainConversations, repairChatTitles } from './main-migration.js';
 import { within } from './bounded-run.js';
-import { type LeavePreview, NOTHING_OPEN, closeLeftovers, openIn } from './leftovers.js';
+import { type LeavePreview, NOTHING_OPEN, closeLeftovers, openIn, inUse } from './leftovers.js';
 import { applySnapshot, dropSnapshots, forkRef, snapshot, snapshotBase } from './snapshots.js';
 import { archivedChanges, type ArchiveManifest, type ArchivePhase, type ArchivePreview, archiveWorktree, dropArchive, freeSpace, planArchive, previewOf, readManifest, restoreWorktree, samePath, sweepArchivedLeftovers, sweepPartialArchives } from './archive.js';
 import { worktreeOrigin } from './origin.js';
@@ -66,6 +69,7 @@ import { addLeanWorktree, fillIn } from './lean-worktree.js';
 import { Turns } from './turns.js';
 import { type TurnOwner, cantSwitch, forgetTurn, hand } from './turns-git.js';
 import type { CopyChoice, CopyKind, CopyMode } from '../shared/worktree-copy.js';
+import type { WhenDonePick } from '../shared/when-done.js';
 import { formatBytes } from '../shared/format.js';
 import { PROJECT_DIR, sentFolder } from '../shared/scratch-dir.js';
 import { copyScratch, dropSent } from './scratch.js';
@@ -1033,6 +1037,8 @@ export class WorkspaceManager {
       for (const tree of trees) {
         // Hidden worktrees (combining branches for a task's start) aren't the project's.
         if (real(tree.path).startsWith(bases) || tree.path.startsWith(this.basesDir + path.sep)) continue;
+        // The other channel's worktrees (Beluga beside Beluga Pre) are that app's, not made outside Beluga (BLG-1649).
+        if (inOtherChannel(tree.path) || inOtherChannel(real(tree.path))) continue;
         const isMain = real(tree.path) === real(root);
         const rec = isMain ? records.find((r) => r.kind === 'main') : records.find((r) => r.kind === 'worktree' && real(r.path) === real(tree.path));
         const record: WorkspaceRecord = rec ?? {
@@ -1693,6 +1699,11 @@ export class WorkspaceManager {
     return this.adopt(project, { ...record, projectId: project.id, external: false, askOnly: true });
   }
 
+  /** Whether a chat's folder is its own, made by Beluga for it alone (not a folder of yours it reads). */
+  ownsFolder(ws: Pick<Workspace, 'kind' | 'path' | 'projectRoot'>): boolean {
+    return ws.kind === 'chat' && ws.projectRoot === '' && this.isChatScratch(ws.path);
+  }
+
   /** A Claude chat with no project: its own scratch folder for anything Claude makes. */
   async createStandaloneChat(title: string, inDir?: string, thread?: ThreadRecord, agent?: AgentRef, askedBy?: AskedBy): Promise<Workspace> {
     const id = `chat-${randomUUID().slice(0, 8)}`;
@@ -1793,6 +1804,8 @@ export class WorkspaceManager {
       ...(made.plasticTask ? { plasticTask: made.plasticTask } : {}),
       // A fork of work another device asked for is that device's too (BLG-1340).
       ...(source.askedBy ? { askedBy: source.askedBy } : {}),
+      // A member's own env files came along: still not the project's.
+      ...(source.envSent ? { envSent: source.envSent } : {}),
       ...(made.copy ? { copy: made.copy, ...(made.copiedAt ? { copiedAt: made.copiedAt } : {}), ...(made.leftOut ? { leftOut: made.leftOut } : {}) } : {}),
       ...forkSessionOf(source, opts.session),
       // A Plastic task has no env files copied in (and git can't list them there).
@@ -1836,13 +1849,14 @@ export class WorkspaceManager {
    * both ways. The first one (none live yet) becomes its primary, its agent's working folder, and gets
    * the chat's Scratch. A thread's chat gets none: it has its own way (core/threads).
    */
-  async attachWorktree(chatId: string, name: string, opts: { base?: string; project?: string } = {}): Promise<{ wt: Workspace; primary: boolean }> {
+  /** `opts.landOnBase`: Straight to main (see WorkspaceRecord.landOnBase), the project's When done default when it says so. */
+  async attachWorktree(chatId: string, name: string, opts: { base?: string; project?: string; landOnBase?: boolean } = {}): Promise<{ wt: Workspace; primary: boolean }> {
     const chat = this.require(chatId);
     if (chat.kind !== 'chat' || chat.thread) throw new WorkspaceError('Only a chat can work in a worktree');
     const project = opts.project ? this.projects.find((p) => (p.id === opts.project || p.name === opts.project) && p.root) : chat.projectRoot ? this.projectOf(chat) : undefined;
     if (!project) throw new WorkspaceError(opts.project ? 'Project not found' : 'Say which project this chat works in');
     const primary = !this.primaryOf(chat);
-    const made = await this.createWorktree(project.id, name, opts.base === project.base ? undefined : opts.base);
+    const made = await this.createWorktree(project.id, name, opts.base === project.base ? undefined : opts.base, { ...(opts.landOnBase ? { landOnBase: true } : {}), ...(chat.askedBy ? { askedBy: chat.askedBy } : {}) });
     // Its Scratch comes along to its first working folder (links in its old messages open there too); the old one stays.
     if (primary) await copyScratch(chat.path, made.path).catch(() => false);
     this.patchRecord(made.id, { chat: chatId });
@@ -2241,7 +2255,7 @@ export class WorkspaceManager {
     else if (ws.kind === 'worktree') await copyEnvFiles(ws.projectRoot, ws.path);
     // Active again in OpenCode too, when Beluga archived it there (below, once it's back here).
     const inOpenCode = Boolean(this.records.find((r) => r.id === id)?.inOpenCode);
-    this.patchRecord(id, { archived: false, archive: undefined, branchRemoved: undefined, inOpenCode: inOpenCode ? 'restoring' : undefined, ...(branch !== ws.branch ? { branch } : {}), ...(gone?.newest && baseCs !== undefined ? { plasticTask: { ...ws.plasticTask!, baseCs } } : {}) });
+    this.patchRecord(id, { archived: false, archive: undefined, putAway: undefined, branchRemoved: undefined, inOpenCode: inOpenCode ? 'restoring' : undefined, ...(branch !== ws.branch ? { branch } : {}), ...(gone?.newest && baseCs !== undefined ? { plasticTask: { ...ws.plasticTask!, baseCs } } : {}) });
     await this.refresh();
     if (inOpenCode) void this.restoreInOpenCode(id);
     return manifest;
@@ -2478,7 +2492,8 @@ export class WorkspaceManager {
   /** Take Over Here (BLG-1340): work another device asked for becomes this computer's own. */
   clearAskedBy(id: string): void {
     this.require(id);
-    this.patchRecord(id, { askedBy: undefined });
+    // A chat's worktrees go with it: they are its work.
+    for (const r of this.records.filter((x) => x.id === id || (x.chat === id && x.askedBy))) this.patchRecord(r.id, { askedBy: undefined });
   }
 
   /** The chat that started this worktree's task (task_start): its channel, kept across restarts. */
@@ -2502,7 +2517,8 @@ export class WorkspaceManager {
 
   setCarry(id: string, from: string | undefined): void {
     this.require(id);
-    this.patchRecord(id, { carryFrom: from });
+    // A switch of agent since a move: the session that came along is not the newest any more.
+    this.patchRecord(id, { carryFrom: from, movedSession: undefined });
   }
 
   /** The chat whose archive took this one along (undefined: it stands on its own again). */
@@ -2559,6 +2575,60 @@ export class WorkspaceManager {
 
   markHandedOff(id: string, to: string): void {
     this.patchRecord(id, { handedTo: to });
+  }
+
+  /** A chat that came from another computer (BLG-1616): where from, and who its agent takes over from. */
+  markContinuedFrom(id: string, from: string, carryFrom: string): void {
+    this.require(id);
+    this.patchRecord(id, { continuedFrom: from, carryFrom });
+  }
+
+  /** Its agent's session came with it from another computer, filed for `dir` here (BLG-1694). */
+  sessionMovedHere(id: string, session: { readonly id: string; readonly runtime: string }, dir: string, from: string): void {
+    this.rememberSession(id, session.id, session.runtime, dir);
+    this.patchRecord(id, { movedSession: { session: session.id, dir: from } });
+  }
+
+  /** Kept on this factory, and why (BLG-1669); undefined: not kept any more. */
+  markKept(id: string, why: string | undefined): void {
+    this.require(id);
+    this.patchRecord(id, { kept: why ? { why, at: Date.now() } : undefined });
+  }
+
+  /** Keep: Beluga never puts it away by itself. Off takes back a Keep asked any way. */
+  setStay(id: string, on: boolean): void {
+    const ws = this.require(id);
+    if (ws.kind !== 'worktree') throw new WorkspaceError('Only a worktree can be kept');
+    this.patchRecord(id, { stay: on ? { at: Date.now() } : undefined, ...(on || ws.kept?.why !== KEPT_ASKED ? {} : { kept: undefined }) });
+  }
+
+  /** Beluga archived it by itself, and why. */
+  markPutAway(id: string, why: string): void {
+    this.patchRecord(id, { putAway: { why, at: Date.now() } });
+  }
+
+  private get lostWhere(): LostWhere {
+    const listed = this.projects.flatMap((p) => p.workspaces.map((w) => w.path));
+    const making = [...this.claimed].filter((c) => path.isAbsolute(c) && !c.includes('\n'));
+    return { worktrees: this.store.workspacesDir, chats: this.chatsDir, known: [...this.records.map((r) => r.path), ...listed, ...making] };
+  }
+
+  /** Folders of deleted or half-made worktrees and chats that nothing knows any more (lost-folders.ts). */
+  async lostFolders(): Promise<LostFolder[]> {
+    // An unreadable workspaces.json reads as no records: then every folder would look lost.
+    return this.records.length ? lostFolders(this.lostWhere) : [];
+  }
+
+  /** Remove those of `asked` that are still lost and that nothing works in. → how many went. */
+  async removeLostFolders(asked: readonly string[]): Promise<number> {
+    let gone = 0;
+    if (!this.records.length) return gone;
+    for (const dir of await stillLost(this.lostWhere, asked)) {
+      if (await inUse(dir)) continue;
+      await deleteFolderInBackground(dir);
+      gone++;
+    }
+    return gone;
   }
 
   /** Continued on another computer of yours (BLG-808): said on it, in the Archive. */
@@ -2669,6 +2739,17 @@ export class WorkspaceManager {
     // Yours goes either way: saved for the team, the file is what counts.
     const { copy: _old, ...rest } = this.config.scripts?.[project.root] ?? {};
     const yours: ProjectScripts = opts.inRepo || mode === 'auto' ? rest : { ...rest, copy: mode };
+    this.config = { ...this.config, scripts: { ...(this.config.scripts ?? {}), [project.root]: yours } };
+    this.store.saveConfig(this.config);
+    this.projects = this.projects.map((p) => (p.id === project.id ? { ...p, scripts: resolveScripts(p.root, yours) } : p));
+  }
+
+  /** Where a project's new worktrees' work goes when no pick comes with one (shared/when-done.ts); undefined: Settings' When done. Yours only. */
+  setWhenDone(projectId: string, pick: WhenDonePick | undefined): void {
+    const project = this.projects.find((p) => p.id === projectId);
+    if (!project?.root) throw new WorkspaceError('Project not found');
+    const { whenDone: _old, ...rest } = this.config.scripts?.[project.root] ?? {};
+    const yours: ProjectScripts = pick ? { ...rest, whenDone: pick } : rest;
     this.config = { ...this.config, scripts: { ...(this.config.scripts ?? {}), [project.root]: yours } };
     this.store.saveConfig(this.config);
     this.projects = this.projects.map((p) => (p.id === project.id ? { ...p, scripts: resolveScripts(p.root, yours) } : p));
@@ -4172,7 +4253,13 @@ export class WorkspaceManager {
   async envChanges(id: string, withKept = false, files?: readonly string[]): Promise<EnvChange[]> {
     const ws = this.require(id);
     if (ws.kind !== 'worktree' || ws.archived || !existsSync(ws.path)) return [];
-    return envChangesAsync(ws.path, ws.projectRoot, ws.envSnapshot, withKept ? {} : ws.envKept, files);
+    const changes = await envChangesAsync(ws.path, ws.projectRoot, ws.envSnapshot, withKept ? {} : ws.envKept, files);
+    return ws.envSent ? changes.filter((c) => !ws.envSent!.includes(c.file)) : changes;
+  }
+
+  /** These env files are this worktree's owner's alone (a factory's member sent them): Beluga never carries them to the main folder. */
+  noteEnvSent(id: string, files: readonly string[]): void {
+    this.patchRecord(id, { envSent: [...new Set([...(this.require(id).envSent ?? []), ...files])].sort() });
   }
 
   /** The checks that run on their own: kept files left out, with the worktree's env files as just listed. */

@@ -4,8 +4,8 @@ import { isDemoMachine } from '@beluga/machines/demo.js';
 import type { MachineView } from '@beluga/machines/machines.js';
 import { type UiStore, useBeluga } from '../lib/beluga.js';
 import { ensureMachine, machineClientOf, onMachines } from './pane-clients.js';
-import { type RemoteSnapshot, type RemoteSource, onlyItsWork, snapshotOf } from './remote-work.js';
-import { useMachines } from './use-machines.js';
+import { type RemoteSnapshot, type RemoteSource, onlyItsWork, snapshotOf, sourcesOf } from './remote-work.js';
+import { usePlaceMachines } from './places.js';
 import { onStarted, startedOn } from './started.js';
 
 /**
@@ -68,7 +68,7 @@ function watch(machine: MachineView, client: SocketClient): () => void {
     timer = undefined;
     const st = client.store.getState();
     // What the lists draw: the work itself, and what each row waits on (Claude at work, news, a question; BLG-1434).
-    const parts = [st.projects, st.plans, st.sentinel, st.board, st.log, st.unread, st.questions, st.approvals, st.conflicts, st.prs, st.claudeCode, st.triage];
+    const parts = [st.projects, st.plans, st.sentinel, st.board, st.log, st.unread, st.questions, st.approvals, st.conflicts, st.prs, st.claudeCode, st.triage, st.disk];
     if (!force && parts.every((p, i) => p === last[i])) return;
     force = false;
     last = parts;
@@ -98,9 +98,17 @@ function watch(machine: MachineView, client: SocketClient): () => void {
   };
 }
 
+/**
+ * Your computers and the factories you're in (BLG-1587): a factory's work shows with your own, so its
+ * screen is kept open like a computer's. A member's factory isn't one of their paired computers.
+ */
+function useWorkMachines(home: SocketClient): readonly MachineView[] {
+  return usePlaceMachines(home);
+}
+
 /** Keep a screen open to each online computer and its work taken as it changes (mounted once, App). */
 export function useRemoteWork(home: SocketClient, windowUi: UiStore): void {
-  const machines = useMachines(home);
+  const machines = useWorkMachines(home);
   const online = machines.filter((m) => m.status === 'online').map((m) => m.id).join(',');
   useEffect(() => {
     for (const m of machines) if (m.status === 'online') ensureMachine(m.id, home, windowUi);
@@ -127,17 +135,10 @@ export function useRemoteWork(home: SocketClient, windowUi: UiStore): void {
   }, [machines, home]);
 }
 
-/** Every paired computer's work, live or as last seen (none paired: empty). */
+/** Every paired computer's and factory's work, live or as last seen (none: empty). */
 export function useRemoteSources(): readonly RemoteSource[] {
   const { home } = useBeluga();
-  const machines = useMachines(home);
+  const machines = useWorkMachines(home);
   const v = useSyncExternalStore(subscribe, () => version);
-  return useMemo(
-    () =>
-      machines.map((machine) => {
-        const k = kept.get(machine.id);
-        return { machine, live: watching.has(machine.id), ...(k ? { snapshot: k.snapshot, at: k.at } : {}) };
-      }),
-    [machines, v],
-  );
+  return useMemo(() => sourcesOf(machines, kept, (id) => watching.has(id)), [machines, v]);
 }
