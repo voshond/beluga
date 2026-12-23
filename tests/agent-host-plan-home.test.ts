@@ -21,6 +21,7 @@ const CHAT = 'ws:chat';
 
 function setup() {
   const store = new Store(initialState('room', 'auto'));
+  store.dispatch({ type: 'prefs', prefs: { parallelRuns: 4 } });
   const dir = mkdtempSync(path.join(os.tmpdir(), 'beluga-plan-home-'));
   store.dispatch({ type: 'plans_init', state: { enabled: true, style: '', plans: [{ id: 'pl1', projectId: 'p', home: HOME, status: 'active', runs: {}, activity: [] } as unknown as Plan] } });
   const runs: AgentRunInput[] = [];
