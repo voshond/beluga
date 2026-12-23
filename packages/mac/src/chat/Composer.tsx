@@ -24,6 +24,7 @@ import { type AgentRef, defaultAgentOf } from '@beluga/protocol.js';
 import { Icon } from '../components/Icon.js';
 import { HereMark } from '../machines/HereMark.js';
 import { AskedStrip, useAskedPage } from '../machines/AskedBy.js';
+import { FactoryAwayHere } from '../factory/item/AwayStrip.js';
 import { RunsThereStrip } from '../machines/RunsThere.js';
 import { Kbd, Tip, cx } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
@@ -1025,6 +1026,7 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
     <div className={s.wrap}>
       {att.dropTarget}
       {sug.list}
+      <FactoryAwayHere />
       <RunsThereStrip />
       {canBtw ? <BtwCard channel={channel} /> : null}
       <QueueTray queue={queue} selfName={state.self?.name ?? ''} onEdit={(prompt) => void editQueued(prompt)} />

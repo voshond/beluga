@@ -436,6 +436,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'slack.pause': 'drive',
   'slack.channels': 'drive',
   'slack.setReplies': 'drive',
+  'slack.endSummary': 'drive',
   'slack.setRunMentionsOn': 'drive',
   // Factories (BLG-1521): driven like friends and invitations, as if you sat at that computer.
   'factory.list': 'drive',
@@ -451,6 +452,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'factory.update': 'drive',
   // Your own ssh, from the computer you sit at.
   'factory.repair': 'refuse',
+  'factory.connect': 'refuse',
   'factory.access.set': 'drive',
   'factory.knock': 'drive',
   'factory.knock.answer': 'drive',
@@ -485,6 +487,7 @@ export const MACHINE: Record<Method, MachineSide> = {
   'factory.pickUp': 'drive',
   'factory.follow': 'drive',
   'factory.unfollow': 'drive',
+  'factory.sorting.set': 'drive',
   'factory.slack.connect': 'drive',
   'factory.startChat': 'drive',
   'factory.slack.disconnect': 'drive',
@@ -942,6 +945,11 @@ export const MACHINE: Record<Method, MachineSide> = {
   'machines.download.thumb': 'drive',
   // A command your agent on another device of yours runs here, as you (BLG-1414).
   'machines.exec': 'drive',
+  'machines.copies.ready': 'drive',
+  'machines.copies.run': 'drive',
+  'machines.copies.remove': 'drive',
+  'machines.runs.remove': 'drive',
+  'machines.runs.leave': 'drive',
   'machines.runThere': 'drive',
   // A job your agent on another device of yours hands to a chat here, and its answer (BLG-1420).
   'machines.ask': 'drive',
@@ -1064,6 +1072,9 @@ export const MACHINE: Record<Method, MachineSide> = {
   // ---- chats (chat links: a chat's chip, a chat's copy)
   'chats.resolve': 'drive',
   'chats.snapshot': 'drive',
+  'chats.knock': 'drive',
+  'chats.cancelKnock': 'drive',
+  'chats.answerKnock': 'drive',
   // ---- external agents: letting one in stays with the computer itself.
   'external.activity': 'drive',
   'external.agents': 'drive',

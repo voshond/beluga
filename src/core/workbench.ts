@@ -1034,7 +1034,9 @@ export class Workbench {
    * sentence (a review is required, it conflicts…).
    */
   async mergePr(id: string, opts: Omit<MergeOptions, 'method'> & { readonly method?: MergeMethod }): Promise<MergeOutcome> {
-    return this.mergeOnGitHub(id, { ...opts, method: opts.method ?? this.mergeMethodOf(id) }, false);
+    const out = await this.mergeOnGitHub(id, { ...opts, method: opts.method ?? this.mergeMethodOf(id) }, false);
+    if (!out.ok) this.deps.controller.mergeNotDone(id);
+    return out;
   }
 
   /** How a worktree's project merges its pull requests: the project's setting, else squash. */
