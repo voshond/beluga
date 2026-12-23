@@ -19,6 +19,7 @@ import type { Prompt } from './prompts/model.js';
 import type { Project, ProjectGroup } from '../workspaces/types.js';
 import type { EnvChange } from '../workspaces/env.js';
 import type { EnvSendAsk } from '../shared/env-send.js';
+import type { PlaceRun, PlaceRunsSlice } from '../shared/place-runs.js';
 import type { AppUpdateAsk } from '../machines/app-update.js';
 import type { PortForward, PortShare } from '../shared/forwards.js';
 import type { Bitmap } from '../image/bitmap.js';
@@ -873,7 +874,7 @@ export interface MainStuck {
  * Everything Beluga knows that isn't about a screen: the room, people, projects, conversations,
  * approvals… The core (the daemon) owns it and every client sees the same.
  */
-export interface DomainState extends CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice {
+export interface DomainState extends PlaceRunsSlice, CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice {
   readonly room: string;
   readonly projects: readonly Project[];
   /** The first scan of the projects is done: a workspace that isn't in `projects` now is really gone. */
@@ -1034,6 +1035,7 @@ export type Action =
   | { type: 'env_changes'; id: string; changes: readonly EnvChange[] }
   | { type: 'env_asks'; asks: Readonly<Record<string, readonly EnvChange[]>> }
   | { type: 'env_sends'; asks: readonly EnvSendAsk[] }
+  | { type: 'place_runs'; runs: readonly PlaceRun[] }
   | { type: 'app_update_ask'; ask: AppUpdateAsk | undefined }
   | { type: 'forwards'; forwards: readonly PortForward[] }
   | { type: 'port_shares'; shares: readonly PortShare[]; onComputers: Readonly<Record<string, string>> }
@@ -1624,6 +1626,8 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       return { ...state, envChanges: { ...state.envChanges, [action.id]: action.changes } };
     case 'env_asks':
       return { ...state, envAsks: action.asks };
+    case 'place_runs':
+      return { ...state, placeRuns: action.runs };
     case 'env_sends':
       return { ...state, envSends: action.asks };
     case 'app_update_ask': {
@@ -1890,6 +1894,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       return { ...state, ...reduceSync(state, action) };
     case 'fshare_projects':
     case 'fshare_grants':
+    case 'fshare_knocks':
     case 'fshare_delivery':
     case 'fshare_fork':
       return { ...state, ...reduceFriendShare(state, action) };
