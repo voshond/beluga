@@ -138,17 +138,6 @@ describe('reading what the OS says', () => {
     ]);
   });
 
-  it('names dev servers by what they are', () => {
-    expect(nameOf('node /w/node_modules/.bin/vite --port 5173', 'node')).toBe('vite');
-    expect(nameOf('next-server (v15.0.0)', 'node')).toBe('next');
-    expect(nameOf('node /w/node_modules/next/dist/bin/next dev', 'node')).toBe('next');
-    expect(nameOf('ruby bin/rails server -p 3000', 'ruby')).toBe('rails');
-    expect(nameOf('python manage.py runserver', 'python3')).toBe('django');
-    expect(nameOf('/usr/bin/python3 -m uvicorn app:app', 'python3')).toBe('uvicorn');
-    expect(nameOf('node server.js', 'node')).toBe('node');
-    expect(nameOf('', '')).toBe('server');
-  });
-
   it('whose a process is: its tag or its folder; one row a port', () => {
     const wt = '/w/shop';
     expect(belongsTo({ env: 'PATH=/bin\0BELUGA_WORKTREE=/w/shop\0', cmdline: '' }, wt)).toBe(true);

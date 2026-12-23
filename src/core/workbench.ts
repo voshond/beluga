@@ -1778,7 +1778,8 @@ export class Workbench {
     const existing = this.deps.terminals?.get(shellId(wsId));
     if (existing?.running) return existing;
     if (existing) this.deps.terminals?.close(shellId(wsId));
-    return this.openSession(shellId(wsId), ws, undefined, size);
+    // A chat that works in a worktree: there, as its agent does, not in the chat's own folder.
+    return this.openSession(shellId(wsId), this.manager.primaryOf(ws) ?? ws, undefined, size);
   }
 
   /**
@@ -1853,6 +1854,12 @@ export class Workbench {
     if (existing?.running) return existing;
     if (existing) this.deps.terminals?.close(key);
     return this.openSession(key, { path: os.homedir() }, `ssh ${shQuote(host)}`, size);
+  }
+
+  /** One command in a terminal of its own, in your home folder (repairing a factory over ssh). One already there under `key` is closed first. */
+  runInHome(key: string, command: string, title: string, size?: { cols: number; rows: number }): PtyProcess | undefined {
+    if (this.deps.terminals?.get(key)) this.closeTerminal(key);
+    return this.openSession(key, { path: os.homedir() }, command, size, { title });
   }
 
   /**
@@ -2451,6 +2458,16 @@ export class Workbench {
         this.deps.toast(`Setup for ${project.name} is now \`${value}\`: ${why}`, 'success');
         return `Saved: new worktrees of ${project.name} run \`${value}\` (the owner approves it once the first time it runs by itself).`;
       },
+      // B22-111: a task whose work isn't checked in by its agent (pending changes, or Straight to its branch with none of its own).
+      ...(ws.plasticTask && (ws.plasticTask.pendingMode || !ws.branch)
+        ? {
+            checkinMessage: (text: string) => {
+              this.manager.setCheckinDraft(wsId, text, 'agent');
+              this.deps.controller.show();
+              return 'Saved: it is the comment of this task’s next check-in.';
+            },
+          }
+        : {}),
     };
   }
 

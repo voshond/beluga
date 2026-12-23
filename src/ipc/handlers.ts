@@ -1,4 +1,5 @@
 import { setProjectNaming } from '../core/naming-rules.js';
+import { cancelCopy } from '../machines/copy-progress.js';
 import { lastEnd } from '../core/threads/away.js';
 import { liveFrom } from '../core/plans/progress.js';
 import type { LogItem } from '../core/store.js';
@@ -9,6 +10,7 @@ import { git, tryGit } from '../workspaces/git.js';
 import { byYourHand } from '../core/by-hand.js';
 import { type WorktreeMover, worktreeMover } from '../core/worktree-move.js';
 import type { Session } from '../core/session.js';
+import type { EnvVar } from '../shared/env-vars.js';
 import { needFriendShares } from '../core/friend-share/launch.js';
 import { defaultClaudeDir, defaultCodexDir, readFolderUsage } from '../core/usage-files.js';
 import { remoteScratch } from '../core/friend-share/scratch.js';
@@ -123,6 +125,11 @@ const moverIn = (s: Session): WorktreeMover => {
 };
 const rootOf = (s: Session, projectId: string): string | undefined => s.store.getState().projects.find((p) => p.id === projectId)?.root || undefined;
 const expandHome = (p: string): string => p.replace(/^~(?=$|\/)/, os.homedir());
+/** The Plastic workspace a folder is inside (not the folder itself), if any. */
+const plasticAbove = (dir: string): string | undefined => {
+  for (let at = path.dirname(dir); at !== path.dirname(at); at = path.dirname(at)) if (isPlasticWorkspace(at)) return at;
+  return undefined;
+};
 const bench = (s: Session): Workbench | undefined => s.workbench;
 
 /** Pull a file from a friend's share through this session's connection. */
@@ -130,6 +137,22 @@ const fetchShared = (s: Session): FetchShared => (at, max) => fetchBytes(at, s.f
 
 /** A terminal program started (or already running), by key; undefined when it couldn't start. */
 const started = (pty: { id: string } | undefined): string | undefined => pty?.id;
+
+/**
+ * Before a new chat's first message goes: what it runs with on a factory, and the keys kept in its
+ * box (BLG-1737), its own variables, so its first run has them.
+ */
+function chatMade(s: Session, opts: { readonly runsWith?: unknown; readonly vars?: readonly EnvVar[] | undefined } | undefined): Pick<OwnPick, 'made'> {
+  const kept = keptFirst(s, opts?.runsWith).made;
+  const vars = opts?.vars?.filter((v) => v.key) ?? [];
+  if (!vars.length) return kept ? { made: kept } : {};
+  return {
+    made: (id) => {
+      kept?.(id);
+      if (!s.env.presetWorktree(id, vars)) s.env.keepPasted({ workspaceId: id }, vars);
+    },
+  };
+}
 
 export const HANDLERS = {
   // Your prompts count for your stats here, where you typed them (core/stats/counter.ts).
@@ -180,7 +203,7 @@ export const HANDLERS = {
   },
 
   'host.answerApproval': (s, answer, id, typed) => s.answerApproval(answer, id, typed),
-  'host.cancelTransfer': (s, id) => s.remote.transfers.cancel(id, 'you'),
+  'host.cancelTransfer': (s, id) => cancelCopy(id) || s.remote.transfers.cancel(id, 'you'),
   'host.promote': (s, requestId, opts) => s.host.promote(requestId, opts),
   'host.sendNext': (s, requestId) => s.host.sendNext(requestId),
   'host.steerNow': (s, requestId) => s.host.steerNow(requestId),
@@ -302,13 +325,16 @@ export const HANDLERS = {
   'workspaces.refresh': (s) => ctl(s)?.refresh(),
   'workspaces.newWorktree': async (s, projectId, name, opts) => (await ctl(s)?.newWorktree(projectId, name, { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.copy ? { copy: opts.copy } : {}) }))?.id,
   'workspaces.newChat': async (s, projectId, title, dir, opts) => (await ctl(s)?.newChat(projectId, title, dir ?? undefined, opts?.titleFrom ? { titleFrom: opts.titleFrom } : {}))?.id,
-  'workspaces.startChat': (s, projectId, text, dir, opts) => (maybeStatsOf(s)?.prompt(`new-chat:${projectId}`, text), byYourHand(text, () => withPlaces(text, opts?.places, () => bringFirst(s, text, opts?.bring, () => ctl(s)?.startChat(projectId, text, dir ?? undefined, { ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...keptFirst(s, opts?.runsWith) }))))),
+  'workspaces.startChat': (s, projectId, text, dir, opts) => (maybeStatsOf(s)?.prompt(`new-chat:${projectId}`, text), byYourHand(text, () => withPlaces(text, opts?.places, () => bringFirst(s, text, opts?.bring, () => ctl(s)?.startChat(projectId, text, dir ?? undefined, { ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...chatMade(s, opts) }))))),
   // Keys pasted into its first message (BLG-965) are its own variables before it starts, so its first run has them.
   'workspaces.startWorktree': async (s, projectId, text, opts) => {
     const vars = opts?.vars?.filter((v) => v.key) ?? [];
     const preset = vars.length > 0 && Boolean(opts?.id) && s.env.presetWorktree(opts!.id!, vars);
+    // Why it couldn't be made goes back to the screen that asked (the Mac draws no toasts).
+    let why: string | undefined;
     try {
-      const id = (maybeStatsOf(s)?.prompt(`new-worktree:${projectId}`, text, opts?.agent?.runtime), await byYourHand(text, () => withPlaces(text, opts?.places, () => bringFirst(s, text, opts?.bring, () => ctl(s)?.startWorktree(projectId, text, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.quiet ? { quiet: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.id ? { id: opts.id } : {}), ...(opts?.land ? { land: true } : {}), ...(opts?.pending !== undefined ? { pending: opts.pending } : {}), ...(opts?.copy ? { copy: opts.copy } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...keptFirst(s, opts?.runsWith), nameLater: true })))))?.id;
+      const id = (maybeStatsOf(s)?.prompt(`new-worktree:${projectId}`, text, opts?.agent?.runtime), await byYourHand(text, () => withPlaces(text, opts?.places, () => bringFirst(s, text, opts?.bring, () => ctl(s)?.startWorktree(projectId, text, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.quiet ? { quiet: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.id ? { id: opts.id } : {}), ...(opts?.land ? { land: true } : {}), ...(opts?.pending !== undefined ? { pending: opts.pending } : {}), ...(opts?.copy ? { copy: opts.copy } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...keptFirst(s, opts?.runsWith), nameLater: true, failed: (w: string) => (why = w) })))))?.id;
+      if (!id && why) throw new Error(why);
       if (id && preset && opts?.id === id) s.env.listInExample(id, vars);
       else if (id && vars.length) s.env.keepPasted({ workspaceId: id }, vars);
       // Made under another id (or not at all): the preset goes.
@@ -322,7 +348,7 @@ export const HANDLERS = {
   'workspaces.branches': (s, projectId) => ctl(s)?.branches(projectId),
   'workspaces.takeOver': (s, id) => ctl(s)?.takeOver(id),
   'workspaces.fork': async (s, id, name, opts) => (await ctl(s)?.fork(id, name, opts?.copy ? { copy: opts.copy } : {}))?.id,
-  'workspaces.editPrompt': (s, id, line, text, mode) => ctl(s)?.editPrompt(id, line, text, mode),
+  'workspaces.editPrompt': (s, id, line, text, mode) => byYourHand(text, () => ctl(s)?.editPrompt(id, line, text, mode)),
   'workspaces.continueInWorktree': async (s, id, opts) =>
     // Claude starts there once whatever runs in the conversation now has finished (its session is complete then).
     (await ctl(s)?.continueInWorktree(id, (prompt, rule, project) => s.nameTask(prompt, rule, project), { ...(opts?.task ? { task: opts.task } : {}), ...(opts?.base ? { base: opts.base } : {}), ...(opts?.name ? { name: opts.name } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.project ? { project: opts.project } : {}), after: s.host.idle(`ws:${id}`) }))?.id,
@@ -361,9 +387,10 @@ export const HANDLERS = {
   'workspaces.merge': (s, id, opts) => ctl(s)?.merge(id, opts),
   'workspaces.land': (s, id) => ctl(s)?.land(id),
   'workspaces.setLandOnBase': (s, id, on) => ctl(s)?.setLandOnBase(id, on),
-  'workspaces.checkInPending': (s, id, comment) => ctl(s)?.checkInPending(id, comment),
+  'workspaces.checkInPending': (s, id, comment, follow) => ctl(s)?.checkInPending(id, comment, follow),
+  'workspaces.setCheckInDraft': (s, id, text) => ctl(s)?.setCheckInDraft(id, text),
   'workspaces.prepareRemoval': (s, id) => ctl(s)?.prepareRemoval(id),
-  'workspaces.applyEnvBack': (s, id, removed) => ctl(s)?.applyEnvBack(id, removed),
+  'workspaces.applyEnvBack': (s, id, removed, listed) => ctl(s)?.applyEnvBack(id, removed, listed),
   'workspaces.keepEnvHere': (s, id) => ctl(s)?.keepEnvHere(id),
   'workspaces.saveEnvInBeluga': (s, id) => ctl(s)?.saveEnvInBeluga(id),
   'workspaces.checkEnv': (s, projectId) => ctl(s)?.checkEnv(projectId, false),
@@ -581,6 +608,13 @@ export const HANDLERS = {
       return added.project && isPlasticWorkspace(abs) && existsSync(path.join(abs, '.git')) ? { ...added, tasks: { use: 'full', via: 'folder_git' } } : added;
     }
     if (findProjects([abs]).length) return (await ctl(s)?.addFolder(abs)) ?? {};
+    // A folder inside a Plastic workspace: the workspace is the project, and git set up here would be a private folder in it.
+    const workspace = plasticAbove(abs);
+    if (workspace) {
+      const error = `${path.basename(abs)} is inside the Plastic workspace ${workspace}. Add that folder instead`;
+      s.toast(error, 'warn');
+      return { error };
+    }
     const plain = existsSync(abs);
     const error = plain ? `${path.basename(abs)} isn't a git project yet` : `${abs} isn't there`;
     s.toast(error, 'warn');
@@ -663,7 +697,11 @@ export const HANDLERS = {
     if (!assistant) throw new Error('Your PC’s assistant needs the Beluga app');
     const choice = await c.manager.copyChoice(projectId);
     const w = choice.weight;
+    // The Dev Drive the sheet showed, so the assistant moves onto it instead of making another (B22-37).
+    const plan = await c.manager.devDrivePlan(projectId).catch(() => undefined);
     const brief = devDriveBrief({
+      ...(project.plastic?.native ? { plastic: true } : {}),
+      ...(plan?.kind === 'use' ? { devDrive: plan.drive } : {}),
       name: project.name,
       root: project.root,
       trackedBytes: w?.trackedBytes ?? 0,

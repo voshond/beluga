@@ -4,6 +4,7 @@ import { slackOf } from '../core/slack/launch.js';
 import { oneYouHere } from '../machines/one-you-phone.js';
 import { BringCourier } from '../machines/bring-courier.js';
 import { mentionedProjects, taggedHere } from '../machines/bring-mentioned.js';
+import { chromeOffByFlags } from '../agent/chrome.js';
 import { FactoryAsks, attachFactoryAsks } from '../machines/factory-asks.js';
 import { FactoryChats, TypedWords, attachTypedWords } from '../machines/factory-chats.js';
 import { mentionedPlaces } from '../machines/mentioned-places.js';
@@ -44,6 +45,7 @@ import { demoMachines } from '../machines/demo.js';
 import { attachFactoryHost, attachMemberPolicy, factoryChanged, factoryExtensionOf } from '../factory/host.js';
 import { boardOf } from '../core/board/registry.js';
 import { lazyPort } from '../factory/port.js';
+import { memberPortsOf } from '../factory/member-ports.js';
 import { runnerPorts } from '../shared/factory-models.js';
 import { FactoryHere, factoryHost, isFactory } from '../factory/service.js';
 import { lockedNow } from '../factory/lock.js';
@@ -55,6 +57,8 @@ import { TaskHere } from '../factory/task-here.js';
 import { watchFactoryNews } from '../factory/follow.js';
 import { watchPickUps } from '../factory/pick-up.js';
 import { pickUpHere } from '../factory/pick-up-here.js';
+import { gitNameAsk } from '../machines/git-name-ask.js';
+import { tryGit } from '../workspaces/git.js';
 import { ShortLived, sweepShortLived } from '../factory/run-there.js';
 import { localRunThereDeps } from '../machines/run-there-local.js';
 import { startResidue } from '../factory/residue-run.js';
@@ -335,6 +339,13 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
       const answer = await opts.session.host.askForFactory(card, signal);
       return answer === 'always' ? 'yes' : answer;
     },
+    chatTitle: (id, chat) => (opts.store.getState().factories ?? []).find((x) => x.id.startsWith(id))?.items.find((it) => `ws:${it.item.id}` === chat)?.title,
+    bring: (id, chat) => {
+      const record = machines.factories().find((r) => deviceId(r.cert) === id);
+      if (record) pickUp(record.cert.device, record.name, chat.replace(/^ws:/, ''));
+    },
+    tools: () => opts.session.backend?.ownTools,
+    chrome: () => !chromeOffByFlags(opts.store.getState().prefs.claudeArgs),
     file: path.join(dir, 'factory-asks.json'),
     ...(opts.log ? { log: opts.log } : {}),
   });
@@ -380,8 +391,8 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
     // Be Me While My Devices Sleep: a synced setting, so every device of yours agrees (BLG-1440).
     setStandby: (ids) => opts.session.setPrefs({ standbyComputers: [...ids] }),
     keyChanged: ({ joined }) => restartNetwork(joined),
-    // A member's models link opens only the factory's own local runners' ports (BLG-1626).
-    ...(!opts.demo && isFactory(dir) ? { factory: { ...lazyPort(() => factory), modelPorts: () => new Set(runnerPorts(factoryExtensionOf(opts.session)?.runnerList?.() ?? []).map((p) => p.port)), modelConnect: (port: number) => factoryExtensionOf(opts.session)?.memberModelConnect?.(port) ?? netConnect(port, '127.0.0.1') } } : {}),
+    // A member's tunnels link opens only the factory's own local runners' ports (BLG-1626) and their own work's dev servers (BLG-1702).
+    ...(!opts.demo && isFactory(dir) ? { factory: { ...lazyPort(() => factory), memberPort: (peer: string, port: number) => memberPortsOf(opts.session).reach(peer, port), modelPorts: () => new Set(runnerPorts(factoryExtensionOf(opts.session)?.runnerList?.() ?? []).map((p) => p.port)), modelConnect: (port: number) => factoryExtensionOf(opts.session)?.memberModelConnect?.(port) ?? netConnect(port, '127.0.0.1') } } : {}),
     youName: () => opts.store.getState().self?.name || macName(),
     // The factories you're in, as each last showed itself (their knocks and requests for NeedsYou, BLG-1569).
     onFactories: (factories) => {
@@ -658,6 +669,26 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
         if (opts.store.getState().dismissedNeeds?.includes(need)) return;
         opts.session.notifier.notify({ kind: 'needsYou', tag: 'ran', title: 'Ready to pick up', body: `“${p.title}” ran on ${f.name} while you were away. Bring it here to continue yourself.`, need, key: need });
       });
+  // The name on your commits on a factory, asked once (BLG-1746).
+  const lookGitName = gitNameAsk({
+    file: path.join(dir, 'factory-git-names.json'),
+    here: async () => {
+      const [name, email] = await Promise.all(['user.name', 'user.email'].map(async (key) => (await tryGit(os.homedir(), ['config', '--global', key]))?.trim()));
+      return name && email ? { name, email } : undefined;
+    },
+    ask: async (name, who) => {
+      let late = false;
+      const words = { yes: 'Use This Name', no: 'Not Now' };
+      const answer = await opts.session.host.ask('request', `Use your git name for your commits on ${name}?`, `${who.name} <${who.email}>`, undefined, 'room', { once: true, words, onExpired: () => void (late = true), onFull: () => void (late = true) });
+      return late ? undefined : answer !== 'no';
+    },
+    set: (fid, who) => {
+      const record = machines.factories().find((r) => r.cert.device === fid);
+      return record ? machines.callFactory(deviceId(record.cert), 'factory.git.identity', [fid, who]) : Promise.reject(new Error('You aren’t in that factory any more.'));
+    },
+    ...(opts.log ? { log: opts.log } : {}),
+  });
+  const offGitName = opts.demo ? undefined : opts.store.subscribe(() => lookGitName(opts.store.getState().factories ?? []));
   const pickUp = pickUpHere({
     local: localCaller(opts.session),
     factory: (fid) => ({
@@ -702,6 +733,7 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
     offResidue?.();
     offFactoryNews?.();
     offPickUps?.();
+      offGitName?.();
     clearInterval(whereTimer);
     offNetwork();
     offOwn();

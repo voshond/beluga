@@ -8,7 +8,7 @@ import type { BoardWork } from '../board/work.js';
 import type { Action, Store } from '../store.js';
 import { openMilestone } from './apply.js';
 import { openMilestoneEpic } from './epics.js';
-import { type MilestoneAlong, type Plan, type PlanMerge, type PlanMilestone, type PlanPr, type PlanRescue, allTasks, isMultiRepo, milestoneAgent, milestoneOfTask, milestoneRepos, openMilestones, planAutonomy, planBranchFor, planBranchName, planPrFor, planRepos, prRef, shipOrder, shippedIn, startsByItself, stuckLine } from './model.js';
+import { type MilestoneAlong, type Plan, type PlanKeepSide, type PlanMainKeepSide, type PlanMainMerge, type PlanMerge, type PlanMilestone, type PlanPr, type PlanRescue, allTasks, isMultiRepo, milestoneAgent, milestoneOfTask, milestoneRepos, openMilestones, planAutonomy, planBranchFor, planBranchName, planPrFor, planRepos, prRef, shipOrder, shippedIn, startsByItself, stuckLine } from './model.js';
 import type { PlanGit } from './plan-git.js';
 import { CLOSED, type Plans } from './plans.js';
 import { agentMoves } from './agent-sync.js';
@@ -156,6 +156,10 @@ const milestoneName = (plan: Plan, id: string): string => milestoneOf(plan, id)?
 const WS_PREFIX = 'ws:';
 const firstLine = (err: unknown): string => (err instanceof Error ? err.message : String(err)).split('\n')[0] ?? '';
 
+/** The sides you kept of files that aren't text, as a Plastic merge takes them: the plan's branch's, or the one merged in. */
+const keptSides = (keep: Readonly<Record<string, PlanKeepSide | PlanMainKeepSide>> | undefined): Readonly<Record<string, 'branch' | 'merging'>> | undefined =>
+  keep ? Object.fromEntries(Object.entries(keep).map(([file, side]) => [file, side === 'plan' ? ('branch' as const) : ('merging' as const)])) : undefined;
+
 /**
  * How far a plan has got: tasks finished out of how many, milestones passed, checks recorded. A
  * rescue goes up its ladder while this stays the same, and starts over once it moves (a nudge that
@@ -178,7 +182,8 @@ export type StallKind = 'checking' | 'stalled' | 'working' | 'failed' | 'merging
  * pass on Check-ins, a task for you, a step-by-step start).
  */
 export function stallOf(view: PlanView, m: MilestoneView): StallKind | undefined {
-  if (m.state === 'merging') return 'merging';
+  // A binary file both changed waits for you to keep a side (B22-60): no agent can merge it.
+  if (m.state === 'merging') return m.merging?.conflict?.binary?.length ? undefined : 'merging';
   if (m.state === 'failed') return m.autonomy === 'autopilot' ? 'failed' : undefined;
   if (m.tasks.some((t) => t.state === 'asking')) return undefined;
   if (m.tasks.some((t) => t.state === 'stalled' && !t.watch?.answered)) return 'stalled';
@@ -540,12 +545,23 @@ export class PlanPilot {
    * Pass a milestone. With a plan branch, its task branches are merged into it first (it passes once
    * they're in); then those that waited on it open (their tasks come out of the Backlog), or the plan is done.
    */
-  pass(planId: string, milestoneId: string, by: Actor): Plan {
+  pass(planId: string, milestoneId: string, by: Actor, keep?: Readonly<Record<string, PlanKeepSide>>): Plan {
     // A closed plan passes nothing new: only a merge already under way finishes (see merge()).
     const plan = this.deps.plans.open(planId);
     if (!plan.body?.milestones.some((m) => m.id === milestoneId)) throw new Error('That milestone isn’t in the approved plan');
     if (plan.runs[milestoneId]?.passedAt) return plan;
-    if (plan.merging?.[milestoneId]) return plan;
+    const merging = plan.merging?.[milestoneId];
+    // Stopped at files that aren't text (Plastic, B22-60): passed again with a side for each, the merge goes on.
+    if (merging?.conflict?.binary?.length && keep) {
+      const kept = { ...merging.keep, ...keep };
+      const left = merging.conflict.binary.filter((b) => !kept[b.file]).map((b) => b.file);
+      if (left.length) throw new Error(`Keep a side of ${left.join(', ')} too`);
+      const { conflict: _c, ...rest } = merging;
+      const next = this.deps.plans.setMerging(planId, milestoneId, { ...rest, keep: kept });
+      this.stepMerges(next);
+      return next;
+    }
+    if (merging) return plan;
     // Merging retires its tasks' worktrees and branches: never while a Claude still works in one.
     const m = this.deps.git && plan.branch ? this.view(plan).milestones.find((x) => x.milestone.id === milestoneId) : undefined;
     const busy = m ? stillWorking(m) : undefined;
@@ -1521,10 +1537,14 @@ export class PlanPilot {
 
   /** Main merging into the plan's branch, stopped at a conflict: tried again once the head Claude's fix-up came and went (or, stuck, every so often). */
   private stepMainMerge(plan: Plan): void {
-    const c = plan.mainMerge?.conflict;
+    const merge = plan.mainMerge;
+    const c = merge?.conflict;
     const key = `main:${plan.id}`;
-    if (!c || this.mergingNow.has(key) || plan.shipped) return;
-    if (c.stuck) {
+    // A Plastic final merge still to happen is stepped even with no conflict left (B22-61).
+    if (!merge || (!c && merge.then !== 'merge') || this.mergingNow.has(key) || plan.shipped) return;
+    // Files that aren't text wait for your side of each (mergeLocal with keep), never for an agent.
+    if (c?.binary?.length) return;
+    if (c?.stuck) {
       const wait = (this.stuckTried.get(key) ?? c.at) + STUCK_RETRY_MS - Date.now();
       if (wait > 0) return void this.wakeIn(wait);
       this.stuckTried.set(key, Date.now());
@@ -1557,22 +1577,30 @@ export class PlanPilot {
     const beluga: Actor = { kind: 'beluga' };
     try {
       const main = plan.mainMerge?.main ?? (await git.mainRef(at));
-      if (!plan.mainMerge) this.deps.plans.setMainMerge(planId, { at: Date.now(), main, ...where });
+      const merging: PlanMainMerge = plan.mainMerge ?? { at: Date.now(), main, ...where };
+      if (!plan.mainMerge) this.deps.plans.setMainMerge(planId, merging);
       let res: CombineResult;
       try {
-        res = await git.mergeInto(at, branch, [main]);
+        res = await git.mergeInto(at, branch, [main], keptSides(merging.keep));
       } catch (err) {
         this.deps.plans.setMainMerge(planId, undefined);
         throw new Error(`Couldn’t merge ${main} into ${label}: ${firstLine(err)}`);
+      }
+      if (!res.ok && res.binary?.length) {
+        // Plastic can't merge these, and neither can an agent: you keep a side of each on the plan's page (B22-61).
+        const binary = res.binary.map((b) => ({ file: b.file, plan: b.branch, main: b.merging }));
+        this.deps.plans.setMainMerge(planId, { ...merging, conflict: { at: Date.now(), dir: res.dir, files: res.files, binary } });
+        this.deps.plans.note(planId, 'problem', `merging ${main} into ${label}: both changed ${res.files.join(', ')}, which can’t be merged as text: keep a side of each on the plan’s page`, beluga);
+        return this.deps.plans.need(planId);
       }
       if (!res.ok) {
         const asks = this.fixAsked.get(key)?.asks ?? 0;
         const stuck = asks >= FIXUP_ASKS;
         const was = this.deps.plans.need(planId).mainMerge?.conflict;
-        this.deps.plans.setMainMerge(planId, { at: plan.mainMerge?.at ?? Date.now(), main, ...where, conflict: { at: was?.stuck && stuck ? was.at : Date.now(), dir: res.dir, files: res.files, ...(stuck ? { stuck } : {}) } });
+        this.deps.plans.setMainMerge(planId, { ...merging, conflict: { at: was?.stuck && stuck ? was.at : Date.now(), dir: res.dir, files: res.files, ...(stuck ? { stuck } : {}) } });
         if (!stuck) {
           if (!asks) this.deps.plans.note(planId, 'problem', `merging ${main} into ${label}: it conflicts in ${res.files.join(', ')}; Claude is fixing it`, beluga);
-          await this.askFixup(planId, mainFixupPrompt(branch, main, planPrFor(plan, at)?.number, res), res.dir, key, asks);
+          await this.askFixup(planId, mainFixupPrompt(branch, main, planPrFor(plan, at)?.number, res, merging.then === 'merge'), res.dir, key, asks);
         } else if (!was?.stuck) {
           this.deps.plans.note(planId, 'problem', `merging ${main} into ${label}: the conflict in ${res.files.join(', ')} is still there; fix it and it goes on`, beluga);
         }
@@ -1583,6 +1611,11 @@ export class PlanPilot {
       this.stuckTried.delete(key);
       this.deps.plans.setMainMerge(planId, undefined);
       this.deps.plans.note(planId, 'passed', `merged ${main} into ${label}`, beluga);
+      // The final merge that conflicted (Plastic, B22-61): with ${main} in, it goes on now. One that stops again is said, or starts over.
+      if (merging.then === 'merge') {
+        await this.mergeLocal(planId, at, { direct: true }).catch((err: unknown) => void this.deps.plans.note(planId, 'problem', `merged ${main} into ${label}, but couldn’t merge it into ${main}: ${firstLine(err)}`, beluga));
+        return this.deps.plans.need(planId);
+      }
       // Only where its pull request is open: in a repo that is only here, or before it's opened, nothing is up to bring along.
       if (planPrFor(plan, at)?.state !== 'OPEN') {
         void this.publish(planId);
@@ -1662,6 +1695,8 @@ export class PlanPilot {
       const key = `merge:${plan.id}:${id}`;
       if (this.mergingNow.has(key)) continue;
       const c = merge.conflict;
+      // Files that aren't text wait for your side of each (pass with keep), never for an agent.
+      if (c?.binary?.length) continue;
       if (c?.stuck) {
         const wait = (this.stuckTried.get(key) ?? c.at) + STUCK_RETRY_MS - Date.now();
         if (wait > 0) {
@@ -1738,7 +1773,7 @@ export class PlanPilot {
       let res: CombineResult;
       try {
         // A milestone's one Claude: its tasks share one branch per repo, merged once (one already in is skipped).
-        res = await git.mergeInto(repo, into, [...new Set([...mine.map((t) => t.issue!.branch!), ...along.filter((a) => a.projectId === repo).map((a) => a.branch!)])]);
+        res = await git.mergeInto(repo, into, [...new Set([...mine.map((t) => t.issue!.branch!), ...along.filter((a) => a.projectId === repo).map((a) => a.branch!)])], keptSides(merge.keep));
       } catch (err) {
         // Not a conflict (a dirty checkout, no git identity): kept on the milestone (its gate says why), and you pass it again.
         const why = err instanceof Error ? err.message : String(err);
@@ -1755,6 +1790,13 @@ export class PlanPilot {
       const asks = this.fixAsked.get(key)?.asks ?? 0;
       const stuck = asks >= FIXUP_ASKS;
       const was = merge.conflict;
+      if (res.binary?.length) {
+        // Plastic can't merge these, and neither can an agent: you keep a side of each on the plan's page (B22-60).
+        const binary = res.binary.map((b) => ({ file: b.file, task: b.merging, plan: b.branch }));
+        this.deps.plans.setMerging(planId, milestoneId, { ...merge, conflict: { at: Date.now(), dir: res.dir, ...(repo !== plan.projectId ? { projectId: repo } : {}), merging: res.merging, key: conflictKey, files: res.files, plastic: true, binary } });
+        this.deps.plans.note(planId, 'problem', `merging “${m.milestone.title}” into ${this.branchIn(plan, repo)}: ${conflictKey} and ${into} both changed ${res.files.join(', ')}, which can’t be merged as text: keep a side of each on the plan’s page`, beluga);
+        return;
+      }
       const conflict = { at: was?.stuck && stuck ? was.at : Date.now(), dir: res.dir, merging: res.merging, key: conflictKey, files: res.files, ...(repo !== plan.projectId ? { projectId: repo } : {}), ...(stuck ? { stuck } : {}), ...(res.plastic ? { plastic: res.plastic } : {}) };
       this.deps.plans.setMerging(planId, milestoneId, { ...merge, conflict });
       if (!stuck) {
@@ -2158,11 +2200,29 @@ export class PlanPilot {
     return plan.mainMerge?.conflict?.dir ?? Object.values(plan.merging ?? {}).find((m) => m.conflict)?.conflict?.dir ?? Object.values(plan.combining ?? {}).find((c) => c.conflict)?.conflict?.dir;
   }
 
-  /** Merge the plan's branch into main here; across repos, one repo's, or (no repo) each in order. */
-  async mergeLocal(planId: string, repo?: string): Promise<Plan> {
+  /**
+   * Merge the plan's branch into main here; across repos, one repo's, or (no repo) each in order.
+   * A Plastic project whose board says so asks for a Plastic review instead, unless `direct`.
+   * `pick`: a repo, or (Plastic, B22-61) the side kept of each file that isn't text that stopped its merge.
+   */
+  async mergeLocal(planId: string, pick?: string | Readonly<Record<string, PlanMainKeepSide>>, opts: { readonly direct?: boolean } = {}): Promise<Plan> {
     const plan = this.deps.plans.open(planId);
+    const repo = typeof pick === 'string' ? pick : undefined;
+    const keep = typeof pick === 'string' ? undefined : pick;
+    const waiting = plan.mainMerge;
+    if (keep && waiting?.conflict?.binary?.length) {
+      const kept = { ...waiting.keep, ...keep };
+      const left = waiting.conflict.binary.filter((b) => !kept[b.file]).map((b) => b.file);
+      if (left.length) throw new Error(`Keep a side of ${left.join(', ')} too`);
+      const { conflict: _c, ...rest } = waiting;
+      this.deps.plans.setMainMerge(planId, { ...rest, keep: kept });
+      return this.bringInMain(planId, waiting.projectId);
+    }
+    // Under way already (its conflict being solved): it merges by itself once that's in.
+    if (waiting?.then === 'merge' && !opts.direct) return plan;
     // A Plastic project's plan (one project only) goes to a Plastic review when its board says so.
-    if (!isMultiRepo(plan) && this.deps.store.getState().board.projects[plan.projectId]?.plasticFinish === 'review') {
+    // Its review open already (B22-63): a review doesn't merge, so this is the merge, from here.
+    if (!opts.direct && !isMultiRepo(plan) && planPrFor(plan, plan.projectId)?.state !== 'OPEN' && this.deps.store.getState().board.projects[plan.projectId]?.plasticFinish === 'review') {
       const { git, branch } = this.shippable(planId);
       const review = await git.review?.(plan.projectId, branch, this.view(plan).body?.title ?? branch);
       if (review) {
@@ -2179,6 +2239,8 @@ export class PlanPilot {
       } catch (err) {
         throw this.stoppedAt(planId, r, firstLine(err));
       }
+      // Stopped to solve a Plastic conflict first: the repos after it wait for that one.
+      if (this.deps.plans.need(planId).mainMerge?.then === 'merge') break;
     }
     return this.deps.plans.need(planId);
   }
@@ -2212,16 +2274,27 @@ export class PlanPilot {
 
   private async mergeLocalOne(planId: string, repo: string): Promise<Plan> {
     const { git, plan, branch } = this.shippable(planId, repo);
+    const where = isMultiRepo(plan) ? ` in ${this.repoName(repo)}` : '';
     const res = await git.mergeLocal(repo, branch);
     if (!res.ok) {
       if (res.reason === 'wrong_branch') throw new Error(`The main folder is on ${res.current}, not ${res.expected}: switch it to ${res.expected} first`);
       if (res.reason === 'dirty') throw new Error(`The main folder has uncommitted changes that clash with the plan's work (${res.files.slice(0, 3).join(', ')}): nothing was merged and they are as they were; commit or stash them first`);
-      throw new Error(`Merging ${branch} into main conflicts in ${res.files.slice(0, 3).join(', ')}: nothing was changed`);
+      // A Plastic plan's branch is made under the branch it merges into (/main/dev/beluga-plan-x → /main/dev).
+      const into = branch.startsWith('/') ? branch.slice(0, branch.lastIndexOf('/')) || '/main' : 'main';
+      // Plastic (B22-61): nothing changed in `into`; it comes into the plan's branch in a hidden workspace, the plan's agent solves it there, and then it merges.
+      if (branch.startsWith('/') && res.reason === 'conflict') {
+        this.deps.plans.setMainMerge(planId, { at: Date.now(), main: into, then: 'merge', ...(isMultiRepo(plan) ? { projectId: repo } : {}) });
+        this.deps.plans.note(planId, 'problem', `merging ${branch} into ${into}${where} conflicts in ${res.files.slice(0, 3).join(', ')}: nothing was changed there; ${into} comes into the plan’s branch first, and it merges once that’s solved`, { kind: 'beluga' });
+        return this.bringInMain(planId, repo);
+      }
+      throw new Error(`Merging ${branch} into ${into} conflicts in ${res.files.slice(0, 3).join(', ')}: nothing was changed`);
     }
     this.ship(plan, 'local', undefined, repo);
+    // A Plastic merge happens on the server: what the main folder did is said on the plan when it didn't follow.
+    const mainFolder = 'mainFolder' in res ? res.mainFolder : undefined;
+    if (mainFolder && mainFolder.kind !== 'updated' && mainFolder.kind !== 'up_to_date') this.deps.plans.note(planId, mainFolder.kind === 'failed' ? 'problem' : 'done', `merged ${branch}${where} on Plastic. ${mainFolder.message}`, { kind: 'beluga' });
     // An origin that isn't GitHub (cnb.cool, GitLab…): main goes up too, so the plan reaches it, not only this Mac.
     if (git.pushMain) {
-      const where = isMultiRepo(plan) ? ` in ${this.repoName(repo)}` : '';
       try {
         const main = await git.pushMain(repo);
         if (main) this.deps.plans.note(planId, 'note', `pushed ${main} to origin${where}`, { kind: 'beluga' });

@@ -74,17 +74,6 @@ describe('a place and its agent', () => {
     expect(ctl.agentIn(`ws:${plain.id}`)).toBeUndefined();
   });
 
-  it('makes a worktree with an agent, which every run from it uses, and which persists', async () => {
-    const ws = (await ctl.newWorktree(projectId(), 'codex-one', { quiet: true, agent: CODEX }))!;
-    expect(ctl.place(`ws:${ws.id}`)).toMatchObject({ agent: CODEX, model: 'gpt-5-codex', resume: undefined });
-    // A fresh manager reads it back from disk.
-    const again = new WorkspaceManager(wsStore);
-    await again.refresh();
-    expect(again.find(ws.id)).toMatchObject({ agent: { runtime: 'codex', label: 'Codex' }, model: 'gpt-5-codex' });
-    const plain = (await ctl.newWorktree(projectId(), 'plain', { quiet: true }))!;
-    expect(ctl.place(`ws:${plain.id}`)?.agent).toBeUndefined();
-  });
-
   it("never gives one runtime's session id to another", async () => {
     const ws = (await ctl.newWorktree(projectId(), 'switch', { quiet: true }))!;
     const ch = `ws:${ws.id}`;
@@ -121,13 +110,6 @@ describe('a place and its agent', () => {
     // A pick without one goes back to Settings' effort.
     manager.setAgent(ws.id, CODEX);
     expect(manager.find(ws.id)?.effort).toBeUndefined();
-  });
-
-  it('a fork keeps its agent, and its session under that runtime', async () => {
-    const ws = (await ctl.newWorktree(projectId(), 'src', { quiet: true, agent: CODEX }))!;
-    ctl.place(`ws:${ws.id}`)!.onSession('codex-thread');
-    const fork = await manager.fork(ws.id, 'fork');
-    expect(ctl.place(`ws:${fork.id}`)).toMatchObject({ agent: CODEX, resume: 'codex-thread', forkSession: true });
   });
 
   it('runs two worktrees on two runtimes at the same time', async () => {

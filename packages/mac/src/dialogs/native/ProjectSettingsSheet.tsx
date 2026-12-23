@@ -90,7 +90,7 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
   const hint = (kind: Kind, what: string) => (!edited(kind) && scripts[kind]?.source === 'detected' ? `${what} Guessed from the project: check it.` : !edited(kind) && scripts[kind]?.source === 'claude' ? `${what} Your agent worked it out from the project: check it.` : what);
   const changed = edited('setup') || edited('run') || naming.changed || copy.changed || whenDone.changed || planDone.changed || subscriptions.changed || team || auto !== autoSetup;
 
-  const save = (): void => {
+  const save = async (): Promise<string | undefined> => {
     for (const kind of ['setup', 'run'] as const) {
       const value = values[kind].trim();
       // Saving for the team writes both commands into beluga.json, or the older klaud.json it has (and drops your own ones).
@@ -98,12 +98,15 @@ export function ProjectSettings({ projectId, tab: first, close }: { projectId: s
       else if (!team && edited(kind)) void api.workbench.setScript(project.id, kind, value);
     }
     naming.save(team);
-    copy.save(team);
+    // Refused (open tasks, a branch gone from the server): said in the sheet, which stays open.
+    const refused = await copy.save(team);
+    if (refused) return refused;
     whenDone.save();
     planDone.save();
     subscriptions.save();
     if (auto !== autoSetup) void api.session.setPrefs({ autoSetup: auto });
     close();
+    return undefined;
   };
 
   const general = tab === 'general';

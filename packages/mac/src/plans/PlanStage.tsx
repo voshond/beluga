@@ -1,7 +1,8 @@
 import { shortBranch } from '@beluga/shared/branch-label.js';
+import { planTarget } from '@beluga/shared/plan-done.js';
 import { useRunAllOnItem } from './MilestoneRunsOn.js';
 import { type ReactElement, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AUTONOMIES, AUTONOMY_INFO, type Autonomy, FULL_AUTOPILOT_INFO, type Plan, type PlanRole, TESTS_AT, TESTS_AT_INFO, isMultiRepo, planPrFor, planRepos, prRef, reviewState, shownBody, startsByItself } from '@beluga/core/plans/model.js';
+import { AUTONOMIES, AUTONOMY_INFO, type Autonomy, FULL_AUTOPILOT_INFO, type Plan, type PlanRole, TESTS_AT, TESTS_AT_INFO, isMultiRepo, planMainMerge, planPrFor, planRepos, prRef, reviewState, shownBody, startsByItself } from '@beluga/core/plans/model.js';
 import { type PlanView, tidyOffer } from '@beluga/core/plans/progress.js';
 import { CONTINUE_PROMPT, decodeFailure, resetWords } from '@beluga/shared/run-failure.js';
 import { formatDuration } from '@beluga/shared/text.js';
@@ -30,7 +31,7 @@ import { PlanRepos } from './PlanRepos.js';
 import { ReviewLine } from './ReviewLine.js';
 import { DEFAULT_PLAN_LAYOUT, type Display, PLAN_LAYOUT_KEY, type PlanLayout, readPlanLayout } from './plan-layout.js';
 import { PlanReadOnly } from './read-only.js';
-import { barColumns, changeWords, headline, nextWords, planSubscriptionProject, projectsOf, shipAction, shipAllAction, titleOf } from './plans-model.js';
+import { barColumns, changeWords, headline, nextWords, planSubscriptionProject, plasticReviewPr, projectsOf, shipAction, shipAllAction, titleOf } from './plans-model.js';
 import { useCheckerChat, useConversationLoaded, usePlanActions, usePlanDone, usePlanStep, usePlanView, usePlans, useProjectName } from './use-plans.js';
 import { parallelOptions } from './use-plan-defaults.js';
 import { parallelWarning } from '@beluga/shared/plan-defaults.js';
@@ -42,6 +43,7 @@ import { useActions } from '../lib/actions.js';
 import { onMachine } from '../machines/pane-model.js';
 import { useMoveTo } from './move-to.js';
 import { PlanAgentsButton } from './AgentRoles.js';
+import { BinaryPicks } from '../dialogs/native/WorkConfirm.js';
 import { planWayOutItems } from './plan-way-out.js';
 import { planRequestCount } from '@beluga/core/triage/facts.js';
 
@@ -266,12 +268,13 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     void step.run(auto ? 'merge every repo’s pull request as its checks pass' : 'merge every repo’s pull request', auto ? 'Turning On…' : 'Merging All…', () => api.mergePr(plan.id, auto ? { auto: true } : {}), auto ? 'Each pull request merges in order once its checks pass' : 'Every repo’s pull request is merged: the plan’s tasks are Done');
   const bringMainInto = (projectId: string): void => void step.run(`bring main into ${nameOf(projectId)}’s plan branch`, 'Bringing Main In…', () => api.bringInMain(plan.id, projectId));
   // A Plastic-mode project's plan merges into the branch it was made under, on Plastic, or goes to a Plastic review (its board's Finished tasks).
-  // A Plastic-mode project's plan merges into the branch it was made under, on Plastic, or goes to a Plastic review (its board's Finished tasks).
   const soleProject = isMultiRepo(plan) ? undefined : plan.projectId;
   const plastic = useApp((s) => soleProject !== undefined && s.projects.find((x) => x.id === soleProject)?.plastic?.native === true);
   const plasticReview = useApp((s) => soleProject !== undefined && s.board.projects[soleProject]?.plasticFinish === 'review');
-  const mergeHere = (branch: string): void => {
+  // `reviewed`: its Plastic review is open, so this is the merge itself (B22-63).
+  const mergeHere = (branch: string, reviewed?: number): void => {
     const into = branch.slice(0, branch.lastIndexOf('/'));
+    if (reviewed !== undefined) return openSheet({ kind: 'confirm', title: `Merge ${branch} into ${into}?`, message: `It merges on Plastic, and the plan’s tasks go to Done. Plastic review #${reviewed} stays as it is.`, confirm: 'Merge', run: () => void step.run(`merge ${branch} into ${into}`, 'Merging…', () => api.mergeLocal(plan.id), `Merged into ${into}: the plan’s tasks are Done`) });
     if (plastic && plasticReview) return openSheet({ kind: 'confirm', title: `Request a Plastic review of ${branch}?`, message: `The plan’s tasks go to Done once it’s merged into ${into} in Plastic.`, confirm: 'Request Review', run: () => void step.run(`request a Plastic review of ${branch}`, 'Requesting…', () => api.mergeLocal(plan.id), 'Plastic review requested') });
     if (plastic) return openSheet({ kind: 'confirm', title: `Merge ${branch} into ${into}?`, message: 'It merges on Plastic. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into ${into}`, 'Merging…', () => api.mergeLocal(plan.id), `Merged into ${into}: the plan’s tasks are Done`) });
     openSheet({ kind: 'confirm', title: `Merge ${branch} into main here?`, message: 'The main folder must be on main with no uncommitted changes. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into main here`, 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main: the plan’s tasks are Done') });
@@ -344,6 +347,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
       case 'merging': {
         // Merging runs by itself; a conflict goes to Claude, and only one it couldn't fix waits for you.
         const c = next.milestone.merging?.conflict;
+        if (c?.binary?.length) return { label: 'Keep a Side of Each File', busy: false };
         if (c?.stuck) return { label: `Ask ${who} Again`, icon: agentMark(mine), run: askAgain };
         return { label: c ? `${who} Is Fixing the Conflict` : 'Merging…', busy: true };
       }
@@ -367,6 +371,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
               if (all.action.kind === 'resolve') return { label: `Resolve Conflicts in ${where}`, icon: 'merge', run: () => bringMainInto(all.projectId) };
               if (all.action.kind === 'stuck') return { label: `Ask ${who} Again`, icon: agentMark(mine), run: askAgain };
               if (all.action.kind === 'fixing') return { label: `${who} Is Fixing ${where}`, busy: true };
+              if (all.action.kind === 'pick') return { label: 'Keep a Side of Each File', busy: false };
               if (all.action.kind === 'draft' && all.pr) return { label: `Mark ${where} Ready on GitHub`, icon: 'external', run: () => void openExternal(all.pr!.url) };
               return { label: 'Bringing Main In…', busy: true };
             }
@@ -376,6 +381,11 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
         }
         // One pull request for the whole plan (plan/<slug> → main): opened, brought up to date with main when it conflicts, merged.
         const a = shipAction(plan, next.pr, done);
+        // A Plastic review doesn't merge: Merge into P here (a merge in Plastic is followed all the same).
+        if ((a.kind === 'wait' || a.kind === 'merge' || a.kind === 'draft') && next.pr && plasticReviewPr(next.pr)) {
+          const { number } = next.pr;
+          return { label: `Merge into ${shortBranch(next.branch.slice(0, next.branch.lastIndexOf('/')))}`, icon: 'merge', run: () => mergeHere(next.branch, number) };
+        }
         switch (a.kind) {
           case 'local':
             return { label: plastic ? (plasticReview ? 'Request Plastic Review' : `Merge into ${shortBranch(next.branch.slice(0, next.branch.lastIndexOf('/')))}`) : 'Merge into Main', icon: 'merge', run: () => mergeHere(next.branch) };
@@ -388,7 +398,9 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
           case 'open':
             return { label: a.again ? 'Open PR Again' : 'Open PR', icon: 'pr', run: openPr };
           case 'catching_up':
-            return { label: 'Bringing Main In…', busy: true };
+            return { label: next.branch.startsWith('/') ? `Bringing ${planTarget(next.branch)} In…` : 'Bringing Main In…', busy: true };
+          case 'pick':
+            return { label: 'Keep a Side of Each File', busy: false };
           case 'fixing':
             return { label: `${who} Is Fixing the Conflict`, busy: true };
           case 'stuck':
@@ -618,6 +630,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
       <ConflictLine view={view} onShow={setPicked} />
       {readOnly ? null : (
         <>
+          <BinaryLine view={view} onPass={(id, title, keep) => void step.run(`merge “${title}”`, 'Merging…', () => api.pass(plan.id, id, keep))} onMerge={(keep) => void step.run(`merge ${plan.branch}`, 'Merging…', () => api.mergeLocal(plan.id, keep))} />
           <MergeFailed view={view} onPass={(id, title) => void step.run(`pass “${title}”`, 'Passing…', () => api.pass(plan.id, id))} />
           <LimitPause view={view} />
           <TidyOffer view={view} />
@@ -804,7 +817,8 @@ function ConflictLine({ view, onShow }: { view: PlanView; onShow: (id: string) =
   const projectName = useProjectName();
   const main = plan.mainMerge?.conflict;
   const c = main ?? merging?.[1].conflict;
-  if (!c) return null;
+  // Files that aren't text wait for your side of each (BinaryLine), not for an agent.
+  if (!c || (main ? main.binary?.length : merging?.[1].conflict?.binary?.length)) return null;
   const m = merging ? view.milestones.find((x) => x.milestone.id === merging[0]) : undefined;
   const what = main ? `${plan.mainMerge!.main} into ${plan.branch}` : `${merging![1].conflict!.key ?? merging![1].conflict!.merging} (“${m?.milestone.title ?? 'a milestone'}”) into ${plan.branch}`;
   const where = main ? (plan.mainMerge!.projectId ?? plan.projectId) : merging?.[1].conflict?.projectId;
@@ -824,6 +838,40 @@ function ConflictLine({ view, onShow }: { view: PlanView; onShow: (id: string) =
       {!c.stuck ? <Working /> : null}
       <Button size="small" variant="quiet" onClick={() => onShow(main ? BRANCH : `gate:${merging![0]}`)}>
         Details
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * A Plastic plan's merge stopped at files that aren't text, changed on both sides: a milestone's
+ * task against the plan's branch (B22-60), or the plan's branch against the branch it merges into
+ * (B22-61). Each file with both sides and the task's picker; Keep and Merge goes on.
+ */
+function BinaryLine({ view, onPass, onMerge }: { view: PlanView; onPass: (milestoneId: string, title: string, keep: Record<string, 'task' | 'plan'>) => void; onMerge: (keep: Record<string, 'plan' | 'main'>) => void }) {
+  const { plan } = view;
+  const merging = Object.entries(plan.merging ?? {}).find(([, m]) => m.conflict?.binary?.length);
+  const toMain = planMainMerge(plan)?.merge;
+  const [keep, setKeep] = useState<Record<string, 'task' | 'branch'>>({});
+  const main = toMain?.conflict?.binary?.length ? toMain : undefined;
+  if (!merging && !main) return null;
+  const into = planTarget(plan.branch);
+  // The picker's "task" side is the one merged in; its "branch" side the plan's branch.
+  const sides = main ? main.conflict!.binary!.map((b) => ({ file: b.file, task: b.main, branch: b.plan })) : merging![1].conflict!.binary!.map((b) => ({ file: b.file, task: b.task, branch: b.plan }));
+  const title = merging ? (view.milestones.find((x) => x.milestone.id === merging[0])?.milestone.title ?? 'a milestone') : '';
+  const all = sides.every((s) => keep[s.file]);
+  const go = (): void => {
+    if (main) onMerge(Object.fromEntries(Object.entries(keep).map(([f, side]) => [f, side === 'branch' ? 'plan' : 'main'])));
+    else onPass(merging![0], title, Object.fromEntries(Object.entries(keep).map(([f, side]) => [f, side === 'branch' ? 'plan' : 'task'])));
+  };
+  return (
+    <div className={cx(p.changes, p.trouble)} role="group" aria-label="Files to keep a side of">
+      <Icon name="merge" size={13} />
+      <strong>{main ? `Merging ${into} into ${plan.branch}` : `Merging ${merging![1].conflict!.key ?? merging![1].conflict!.merging} (“${title}”) into ${plan.branch}`}</strong>
+      <BinaryPicks sides={sides} keep={keep} pick={(file, side) => setKeep((k) => ({ ...k, [file]: side }))} {...(main ? { labels: [`Keep ${into}’s`, 'Keep the plan’s'] as const } : {})} />
+      <span className={p.grow} />
+      <Button size="small" variant="primary" disabled={!all} onClick={go}>
+        Keep and Merge
       </Button>
     </div>
   );

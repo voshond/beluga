@@ -3,7 +3,7 @@ import type { PortForward, PortShare } from '@beluga/shared/forwards.js';
 import type { WorktreePort } from '@beluga/workspaces/ports.js';
 import { Icon } from '../../components/Icon.js';
 import { Button, Tip } from '../../components/ui.js';
-import { useApp, useBeluga } from '../../lib/beluga.js';
+import { AtHome, useApp, useBeluga, useMachine } from '../../lib/beluga.js';
 import { useDevServer } from '../../lib/dev-servers.js';
 import { sameDeep } from '../../lib/stable.js';
 import { openExternal } from '../../lib/system.js';
@@ -35,15 +35,26 @@ interface Row {
   readonly log?: string;
 }
 
+/** What's forwarded and shared is this window's own daemon's, also on a computer's or a factory's page. */
 export function PortsTab({ wsId }: { wsId: string }) {
+  const machine = useMachine();
+  return (
+    <AtHome>
+      <Servers wsId={wsId} {...(machine ? { machine } : {})} />
+    </AtHome>
+  );
+}
+
+function Servers({ wsId, machine }: { wsId: string; machine?: string }) {
   const { client } = useBeluga();
   const dev = useDevServer(wsId);
-  const forwarded = useApp((st) => (st.forwards ?? NONE).filter((f) => f.workspaceId === wsId), sameDeep);
+  const forwarded = useApp((st) => (st.forwards ?? NONE).filter((f) => f.workspaceId === wsId && (!machine || f.machineId === machine)), sameDeep);
   const [here, setHere] = useState<readonly WorktreePort[]>([]);
   const onComputer = useApp((st) => st.onComputers?.[wsId]);
   const shares = useApp((st) => (st.portShares ?? NO_SHARES).filter((p) => p.workspaceId === wsId), sameDeep);
-  // A worktree on this Mac: its own ports, looked at while the tab shows.
+  // A worktree on this computer: its own ports, looked at while the tab shows. Elsewhere, only what is forwarded opens here.
   useEffect(() => {
+    if (machine) return;
     let live = true;
     const look = oneAtATime(() => client.call('workspaces.ports', wsId).then((p) => live && setHere(p as readonly WorktreePort[]), () => undefined));
     look();
@@ -53,7 +64,7 @@ export function PortsTab({ wsId }: { wsId: string }) {
       live = false;
       stop();
     };
-  }, [client, wsId]);
+  }, [client, wsId, machine]);
   const rows: Row[] = [
     ...forwarded.map((f) => ({ key: `${f.machineId}:${f.port}`, name: f.name, port: f.port, local: f.local, where: f.machineName })),
     ...here.filter((p) => !forwarded.some((f) => f.local === p.port)).map((p) => ({ key: `here:${p.port}`, name: p.name, port: p.port, local: p.port, here: true, ...(p.log ? { log: p.log } : {}) })),

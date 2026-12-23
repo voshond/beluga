@@ -645,7 +645,8 @@ export class Plans {
     const at = this.now();
     const name = multi ? this.repoName(inRepo) : undefined;
     const branch = planBranchFor(plan, inRepo) ?? 'the plan’s branch';
-    if (!before || before.number !== pr.number) notes.push(event({ kind: 'beluga' }, 'note', name ? `opened pull request ${prRef(pr)}: ${branch} → main in ${name}` : `opened pull request #${pr.number}: ${branch} → main`, at));
+    // A Plastic review has no URL.
+    if (!before || before.number !== pr.number) notes.push(event({ kind: 'beluga' }, 'note', !pr.url ? `found Plastic review #${pr.number}${name ? ` in ${name}` : ''} of ${branch}` : name ? `opened pull request ${prRef(pr)}: ${branch} → main in ${name}` : `opened pull request #${pr.number}: ${branch} → main`, at));
     if (pr.state === 'CLOSED' && before?.state !== 'CLOSED') notes.push(event({ kind: 'beluga' }, 'problem', name ? `${name}’s pull request ${prRef(pr)} was closed without merging: its tasks stay merged into the plan` : `pull request #${pr.number} was closed without merging: its tasks stay merged into the plan`, at));
     const primary = inRepo === plan.projectId;
     return this.change(plan, { ...(primary ? { pr } : {}), ...(multi ? { prs: { ...plan.prs, [inRepo]: pr } } : {}) }, notes);

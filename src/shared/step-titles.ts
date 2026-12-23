@@ -125,6 +125,11 @@ function belugaTool(name: string, input: Readonly<Record<string, unknown>>): Hum
     }
     // On a factory: the computer of the member it works for (agent/user-computer-tool.ts).
     case 'user_computer':
+      if (str(input.tool)) {
+        const named = clip(str(input.tool).split('__').slice(2).join('__') || str(input.tool), 60);
+        return both(`Used ${named} on the user’s computer`, `Asking to use ${named} on the user’s computer`);
+      }
+      if (str(input.find)) return both(`Looked for ${clip(str(input.find), 60)} in the user’s tools`, `Looking for ${clip(str(input.find), 60)} in the user’s tools`);
       return str(input.command)
         ? both(`Ran ${clip(str(input.command), 60)} on the user’s computer`, `Asking to run ${clip(str(input.command), 60)} on the user’s computer`)
         : str(input.path)
@@ -155,6 +160,12 @@ function belugaTool(name: string, input: Readonly<Record<string, unknown>>): Hum
       return str(input.ref) ? both(`Sent a message to chat:${refWord(str(input.ref))}`, `Sending a message to chat:${refWord(str(input.ref))}`) : both('Sent a message to another chat', 'Sending a message to another chat');
     case 'wait_for_chat':
       return both('Waited for another chat', 'Waiting for another chat');
+    case 'archive_chat':
+      return both('Archived a chat', 'Archiving a chat');
+    case 'restore_chat':
+      return both('Restored a chat', 'Restoring a chat');
+    case 'delete_chat':
+      return both('Deleted a chat', 'Deleting a chat');
     case 'settle_chat':
       return same('Asked to settle this chat when the turn ends');
     default:

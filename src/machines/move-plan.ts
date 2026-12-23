@@ -49,7 +49,8 @@ export interface MovePlanInput {
 /** It can't move as asked: what to ask you first (Pause and Move, Commit Them and Move), in words. */
 export class MoveAsk extends Error {
   constructor(
-    readonly kind: 'running' | 'dirty',
+    /** running: its agent is at work; dirty: changes not committed; checkin: a Plastic task's pending files must be checked in first (they go through the server). */
+    readonly kind: 'running' | 'dirty' | 'checkin',
     readonly items: readonly string[],
     message: string,
   ) {
