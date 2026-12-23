@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 84 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 87 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -214,6 +214,12 @@ export const COMPANION_PROTO = { major: 1, minor: 84 } as const;
  * An older Mac sends none; an older phone drops them.
  * 1.84 (upstream's 1.78): `FactoryItemView.chat` and `.worktreeOf`: a worktree on a factory that a chat works in opens that chat. An older
  * phone drops them.
+ * 1.85 (upstream's 1.79, BLG-1703): `NeedsYou.readFirst`: a yes is given only where all of the detail shows. An
+ * older phone drops it.
+ * 1.86 (upstream's 1.80): `BranchView.threads` counts the worktrees a chat works in, which go with it, and says how many they are
+ * (`worktrees`). An older phone calls them threads.
+ * 1.87 (upstream's 1.81, B22-90): `plans.mergeLocal` from a Needs You card: a Plastic plan's final merge keeps a side of its binary files.
+ * An older Mac never makes that card.
  */
 export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80 } as const;
 
@@ -415,6 +421,8 @@ export const NeedsYou = z.object({
   group: z.object({ of: z.number().int().min(2), steps: z.array(NeedStep).min(1).max(5) }).optional(),
   /** 1.76 (BLG-1408): a page to open on this phone (a sign-in for one of your computers), and the code to give it. An older phone shows the detail, which says both. */
   link: z.object({ url: z.string().url().max(2000), label: z.string().max(40), code: z.string().max(40).optional() }).optional(),
+  /** 1.85 (BLG-1703): the detail is exactly what a yes lets happen: a yes is given where all of it shows. */
+  readFirst: z.boolean().optional(),
 });
 export type NeedsYou = z.infer<typeof NeedsYou>;
 
@@ -673,7 +681,7 @@ export const ConvSummary = z.object({
   askedBy: z.string().max(64).optional(),
   /** 1.82: a chat that works in worktrees: the projects they are in, for its chips. */
   worksIn: z.array(z.string().max(200)).max(20).optional(),
-  /** 1.82: a worktree a chat works in, listed in its project: that chat's title. Its topic is the chat's, so it opens the chat. */
+  /** 1.82: a chat listed once more, in another project it works in: that chat's title. Its topic is the chat's. (Up to 3.15 such a row had the worktree's name.) */
   worktreeOf: z.string().max(300).optional(),
 });
 export type ConvSummary = z.infer<typeof ConvSummary>;
@@ -844,7 +852,7 @@ export type BranchStepView = z.infer<typeof BranchStepView>;
 
 /** 1.6: where a worktree's branch stands, as the Mac's toolbar shows it (core/branch-state.ts), and its next step in words. */
 /** How many threads a step would touch, and how many of them work now (for the question's words). */
-export const ThreadCountView = z.object({ count: z.number().int().min(0), running: z.number().int().min(0) });
+export const ThreadCountView = z.object({ count: z.number().int().min(0), running: z.number().int().min(0), /** 1.86: how many of `count` are worktrees the chat works in, not threads. */ worktrees: z.number().int().min(0).optional() });
 export type ThreadCountView = z.infer<typeof ThreadCountView>;
 
 export const BranchView = z.object({

@@ -2,7 +2,7 @@ import { namingFor } from '../shared/naming.js';
 import { configureHeavyWork } from '../workspaces/heavy-work.js';
 import { actingVia, asActingAgent } from './acting-agent.js';
 import { type Bringing, keepProjects, needsProjects, takeProjects } from './bring.js';
-import { takeYourHand } from './by-hand.js';
+import { isYourHand, takeYourHand } from './by-hand.js';
 import { carriedPlaces } from './mentioned-places.js';
 import { type PlaceMention, placesNote } from '../shared/place-mentions.js';
 import { mentionedPlaces } from '../machines/mentioned-places.js';
@@ -70,7 +70,7 @@ import { createRoomBridge } from './agent-bridge.js';
 import { createSessionParts } from './session-parts.js';
 import { type Intent, IntentBus } from './intents.js';
 import { AttentionRegistry } from './attention.js';
-import { currentClient } from './client-context.js';
+import { currentAsker, currentClient } from './client-context.js';
 import { ATTACHMENT_SHARE } from './attachments.js';
 import { Notifier } from './notify.js';
 import { Workbench } from './workbench.js';
@@ -732,7 +732,10 @@ export class Session {
     if (channel !== 'room') {
       // Workspace conversations stay on this computer, plus the people you invited into them.
       const id = chatMessageId(this.selfId, mid, '');
-      this.store.dispatch({ type: 'chat', id, from: this.selfId, text: text.slice(0, MAX_TEXT), ts: Date.now(), byAgent, channel, ...agent, ...via, ...(request ? { request } : {}), ...(steer ? { steer: true as const } : {}), ...(queued ? { queued: true as const } : {}), ...(written ? { written } : {}) });
+      // On a factory: the member whose words these are, from their link's certificate (shared/written-by.ts).
+      const asker = !byAgent && !by && isYourHand(text) ? currentAsker() : undefined;
+      const member = asker?.kind === 'member' ? { by: { id: asker.id, name: asker.name } } : {};
+      this.store.dispatch({ type: 'chat', id, from: this.selfId, text: text.slice(0, MAX_TEXT), ts: Date.now(), byAgent, channel, ...agent, ...via, ...member, ...(request ? { request } : {}), ...(steer ? { steer: true as const } : {}), ...(queued ? { queued: true as const } : {}), ...(written ? { written } : {}) });
       for (const to of this.sharing.recipients(channel)) this.send({ kind: 'chat', text: text.slice(0, MAX_TEXT), byAgent, channel, mid, ...agent, ...via }, { to });
       return;
     }
@@ -847,6 +850,16 @@ export class Session {
     if (!shared && (bring || ahead)) {
       if (echo && !shown) this.sendChat(typeof echo === 'string' ? echo : prompt, false, channel, requestId);
       this.askOnceBrought(prompt, channel, urgent, requestId, chain, bring, ahead);
+      return requestId;
+    }
+    // A pending changes task in a Plastic main folder (B22-41) waits its turn there: shown now, asked once its turn begins.
+    const waits = shared ? undefined : this.workspaces?.holdForMainFolder?.(channel, shown);
+    if (waits) {
+      if (echo && !shown) this.sendChat(typeof echo === 'string' ? echo : prompt, false, channel, requestId);
+      this.workspaces!.holdAsk(channel, {
+        go: () => void this.askOwnClaude(prompt, channel, urgent, false, requestId, chain),
+        drop: () => this.toast(`${waits.name} went before it got the main folder, so your message wasn’t sent`, 'warn'),
+      });
       return requestId;
     }
     // How a worktree is as you send this, so editing the message later can go back to it (BLG-385).

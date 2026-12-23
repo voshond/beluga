@@ -8,7 +8,7 @@ import type { MachineView } from '../../../../src/machines/machines.js';
 import { sameRepo } from '../../../../src/shared/repo-key.js';
 import { ownerChatOf, stateOf } from '../../../../src/ui/workspace-models.js';
 import type { Workspace } from '../../../../src/workspaces/types.js';
-import { type Signal, workspaceSignal } from '../layout/attention-model.js';
+import { type CategoryPlace, type Signal, categoryPlaceOf, workspaceSignal } from '../layout/attention-model.js';
 import { type Nesting, nestingElsewhere } from '../layout/nesting.js';
 import { type PlaceWorktrees, placeWorktrees } from '../views/worktrees/worktree-facts.js';
 import { seenAgo } from './model.js';
@@ -38,6 +38,8 @@ export interface RemoteWorkspace {
   readonly chat?: string;
   /** The chat its row sits under (layout/nesting.ts): the one above, or the one that started its task. */
   readonly under?: string;
+  /** Its category there and its place in it, for the Inbox. None: a main folder, or a snapshot from an older app. */
+  readonly place?: CategoryPlace;
 }
 
 export interface RemoteProject {
@@ -97,7 +99,8 @@ function rowOf(state: AppState, w: Workspace, nesting: Nesting, now: number): Re
   const signal = workspaceSignal(state, w, now);
   const st = stateOf(state, w, 0, now);
   const chat = w.kind === 'worktree' ? ownerChatOf(state.projects, w)?.id : undefined;
-  const under = nesting.under.get(w.id);
+  // An app from before a chat's worktrees lost their rows draws this one under its chat.
+  const under = nesting.under.get(w.id) ?? chat;
   return {
     id: w.id,
     name: w.name,
@@ -106,6 +109,7 @@ function rowOf(state: AppState, w: Workspace, nesting: Nesting, now: number): Re
     ...(GIT_TONES.has(st.tone) ? { git: { tone: st.tone as RemoteGit['tone'], label: st.label } } : {}),
     ...(chat ? { chat } : {}),
     ...(under ? { under } : {}),
+    ...(w.kind === 'main' ? {} : { place: categoryPlaceOf(state, w, signal) }),
   };
 }
 
@@ -123,17 +127,23 @@ export function tasksOf(issues: readonly BoardIssue[]): RemoteSnapshot['tasks'] 
   return open.slice(Math.max(0, open.length - TASK_LIMIT)).map((i) => ({ id: i.id, key: i.key, title: i.title, status: i.status, projectId: i.projectId }));
 }
 
-/** What the lists need of a computer's state (nothing else is kept). A chat's threads stay off them, as on that computer; the worktrees under a chat's row are there with their chat. */
+/** What the lists need of a computer's state (nothing else is kept). A chat's threads stay off them, as on that computer; the worktrees a chat works in go along, so the chat shows their projects and git state there. */
 export function snapshotOf(state: AppState, now = Date.now()): RemoteSnapshot {
   const holders = rowHolders(state);
   const nesting = nestingElsewhere(state);
+  const listed = (w: Workspace): boolean => !holders.has(w.id) || nesting.under.has(w.id);
+  /** Part of a chat that goes along. A thread's doesn't: nothing there could hold it. */
+  const withChat = (w: Workspace): boolean => {
+    const chat = ownerChatOf(state.projects, w);
+    return chat !== undefined && listed(chat);
+  };
   return {
     projects: state.projects.slice(0, LIMIT).map((p) => ({
       id: p.id,
       name: p.name,
       ...(p.origin ? { origin: p.origin } : {}),
       workspaces: p.workspaces
-        .filter((w) => !w.archived && (!holders.has(w.id) || nesting.under.has(w.id)))
+        .filter((w) => !w.archived && (listed(w) || withChat(w)))
         .slice(0, LIMIT)
         .map((w) => rowOf(state, w, nesting, now)),
     })),

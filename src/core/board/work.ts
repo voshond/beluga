@@ -755,7 +755,7 @@ export class BoardWork {
    * all are your Claude's). Nobody is asked anything: the caller sends the brief. → the workspace.
    * `agent`: the agent it runs (a plan's own, BLG-497); none: your default.
    */
-  async startShared(refs: readonly string[], name: string, opts: { readonly base?: string; readonly quiet?: boolean; readonly agent?: AgentPick } = {}): Promise<Workspace> {
+  async startShared(refs: readonly string[], name: string, opts: { readonly base?: string; readonly quiet?: boolean; readonly agent?: AgentPick; /** The id it gets (newWorktreeId). */ readonly id?: string; /** false: linked only, its tasks stay where they are on the board. */ readonly begin?: boolean; /** Tried before under this name: one left half recorded is taken. */ readonly resume?: boolean } = {}): Promise<Workspace> {
     const controller = this.deps.controller;
     if (!controller) throw new Error('Worktrees need a project folder');
     if (!refs.length) throw new Error('No tasks to start');
@@ -769,7 +769,7 @@ export class BoardWork {
     let ws: Workspace | undefined;
     let why: string | undefined;
     try {
-      ws = await controller.newWorktree(first.projectId, slug, { ...(opts.base ? { base: opts.base } : {}), ...(opts.quiet ? { quiet: true } : {}), ...(opts.agent ? { agent: opts.agent } : {}), failed: (w) => (why = w) });
+      ws = await controller.newWorktree(first.projectId, slug, { ...(opts.id ? { id: opts.id } : {}), ...(opts.resume ? { resume: true } : {}), ...(opts.base ? { base: opts.base } : {}), ...(opts.quiet ? { quiet: true } : {}), ...(opts.agent ? { agent: opts.agent } : {}), failed: (w) => (why = w) });
     } finally {
       const at = this.expecting.indexOf(ticket);
       if (at >= 0) this.expecting.splice(at, 1);
@@ -777,9 +777,16 @@ export class BoardWork {
     if (!ws) throw new Error(cantCreate(why));
     this.noteAgentStarted(ws.id);
     for (const issue of issues) this.linkShared(issue.id, ws);
+    if (opts.begin === false) return ws;
     const now = this.board.need(first.id);
     if (now.status === 'backlog' || now.status === 'todo') this.board.update(first.id, { status: 'in_progress' }, this.me());
     return ws;
+  }
+
+  /** An id for a worktree about to be made (startShared's `id`). */
+  newWorktreeId(): string {
+    if (!this.deps.controller) throw new Error('Worktrees need a project folder');
+    return this.deps.controller.manager.newWorktreeId();
   }
 
   /** One more task for a worktree that does several (a milestone's Claude): linked, the others kept. */
@@ -1238,10 +1245,22 @@ export class BoardWork {
     }
   }
 
+  /**
+   * The worktree a conversation works in for this task: itself, or for a chat that works in worktrees
+   * of its own, the one in the task's repo, else its first (its agent's working folder).
+   */
+  private worktreeHere(channel: string, issue: Issue): Workspace | undefined {
+    const all = this.workspaces();
+    const at = channel.startsWith(WS) ? all.find((w) => w.id === channel.slice(WS.length)) : undefined;
+    if (at?.kind !== 'chat') return at?.kind === 'worktree' ? at : undefined;
+    const own = (at.worktrees ?? []).flatMap((id) => all.find((w) => w.id === id && w.kind === 'worktree' && !w.archived && !w.pending) ?? []);
+    return own.find((w) => w.projectId === issue.projectId) ?? own[0];
+  }
+
   /** This conversation's worktree carries a task Claude moved along here (when the task has no worktree of its own still there). */
   private carryHere(channel: string, issueId: string): void {
-    const ws = channel.startsWith(WS) ? this.workspaces().find((w) => w.id === channel.slice(WS.length)) : undefined;
-    if (ws?.kind !== 'worktree') return;
+    const ws = this.worktreeHere(channel, this.board.need(issueId));
+    if (!ws) return;
     this.board.carry(issueId, ws, (id) => this.workspaces().some((w) => w.id === id && !w.archived));
   }
 
@@ -1441,7 +1460,7 @@ export class BoardWork {
         if (away !== 'here') return this.startOnFor(issue, away, o?.model, by());
         // The task's own agent, else the one starting it: a Codex run starts Codex, not your default.
         const agent = o?.model ? this.withModel(issue, o.model) : (issue.agent ?? runAgent);
-        const wsId = await this.start(issue.id, { claude: true, by: by(), ...(agent ? { agent } : {}) });
+        const wsId = await this.start(issue.id, { claude: true, quiet: true, by: by(), ...(agent ? { agent } : {}) });
         const started = this.workspaces().find((w) => w.id === wsId);
         const repos = reposOf(state(), boardOf(issue));
         const inRepo = repos.length > 1 || issue.projectId !== wsProject() ? ` in ${named(issue.projectId)}` : '';

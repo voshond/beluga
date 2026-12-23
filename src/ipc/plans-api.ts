@@ -91,7 +91,8 @@ export const PLANS_API = {
   'plans.setFullAuto': { args: z.tuple([id, z.boolean()]) },
   'plans.tidyUp': { args: z.tuple([id, z.boolean()]) },
   // Pass a milestone (the next one opens), or send it back to the head Claude with what's missing.
-  'plans.pass': { args: z.tuple([id, ref]) },
+  // keep: a milestone stopped at Plastic files that aren't text (its conflict's binary): the side kept of each (B22-60).
+  'plans.pass': { args: z.tuple([id, ref, z.record(z.string().min(1).max(1000), z.enum(['task', 'plan'])).optional()]) },
   // Ask the plan's Claude to check a milestone again.
   'plans.recheck': { args: z.tuple([id, ref]) },
   'plans.sendBack': { args: z.tuple([id, ref, z.string().min(1).max(4000)]) },
@@ -100,7 +101,8 @@ export const PLANS_API = {
   // auto: GitHub merges it once its checks and reviews pass.
   // Across repos: one repo's (project id), or none for Merge All, upstream repos first.
   'plans.mergePr': { args: z.tuple([id, z.object({ auto: z.boolean().optional() }).strict().optional(), id.optional()]) },
-  'plans.mergeLocal': { args: z.tuple([id, id.optional()]) },
+  // Or, for a Plastic final merge stopped at files that aren't text (its main merge's binary): the side kept of each (B22-61).
+  'plans.mergeLocal': { args: z.tuple([id, z.union([id, z.record(z.string().min(1).max(1000), z.enum(['plan', 'main']))]).optional()]) },
   // The project's own last step (beluga.json "planDone"): move the plan's tasks to a status, or ask its agent → the plan.
   'plans.finish': { args: z.tuple([id]) },
   // Its pull request conflicts with main: main merged into the plan's branch, a conflict fixed by the plan's Claude.

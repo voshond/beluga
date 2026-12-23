@@ -11,7 +11,7 @@ import { FACTORY_NOT_READY, type FactoryView, type Invite, type Role } from '../
 import type { DomainState } from '../core/store.js';
 import { askedByOf } from '../shared/asked-by.js';
 import type { Access, FactoryItem, ItemRef, PickUp, Waiting } from '../shared/factory.js';
-import { AccessBook, type BoardPort, FACTORY_OWNER, NOT_HERE, type OwnedItem, type TaskLike, memberRefuses, workOwner } from './access.js';
+import { AccessBook, type BoardPort, FACTORY_OWNER, NOT_HERE, type OwnedItem, type TaskLike, memberRefuses, workOwner, worksIn } from './access.js';
 import type { FactoryHost, FactoryMethod, MemberPolicy } from './host.js';
 import { type FactoryAbout, InviteBook, JoinHost, type JoinResult } from './invites.js';
 import { FactoryError, MemberBook } from './members.js';
@@ -26,7 +26,7 @@ import type { FactoryPort } from './port.js';
 import type { RelayRoute } from '../companion/relay.js';
 import { FactoryTaskLinks } from './task-link.js';
 import { FollowBook, NewsBook, recipients } from './follow.js';
-import { maySee } from '../shared/factory.js';
+import { maySee, mayWork } from '../shared/factory.js';
 import type { TaskHere } from './task-here.js';
 import { PickUpBook, runTimes } from './pick-up.js';
 import { liveFrom } from '../core/plans/progress.js';
@@ -185,6 +185,11 @@ export class FactoryHere {
     hidden: (peer) => (this.members.isAdmin(peer) ? new Set<string>() : this.access.hiddenFrom(this.opts.state(), peer)),
     admins: () => this.members.admins().map((m) => m.peerId),
     workOwner: (id) => workOwner(this.opts.state(), this.access, id),
+    worksIn: (peer, id) => Boolean(this.members.get(peer)) && !this.door.gone(peer) && worksIn(this.opts.state(), this.access, peer, id),
+    mayPostIn: (peer, id) => {
+      const w = this.opts.state().projects.flatMap((p) => p.workspaces).find((x) => x.id === id);
+      return w !== undefined && Boolean(this.members.get(peer)) && !this.door.gone(peer) && mayWork(this.access.owned(w), peer);
+    },
     arrived: (workspaceId, access) => this.setAccess({ kind: 'worktree', id: workspaceId }, access),
   };
 

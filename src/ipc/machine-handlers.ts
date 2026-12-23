@@ -24,6 +24,7 @@ import { factoryAsksOf } from '../machines/factory-asks.js';
 import { type MemberEnv, envHere, envHereFor, needEnvSend, receiveEnv, receiveEnvFor } from '../machines/env-send.js';
 import { checkDrop, downloadThere, readPieceHere, receivePiece, sendPiece } from '../machines/uploads.js';
 import { placeFolder, walkFolder } from '../machines/upload-folders.js';
+import { showCopy } from '../machines/copy-progress.js';
 import { editorHere } from '../machines/open.js';
 import { PREVIEW_PX, previewHere } from '../machines/previews.js';
 import { execHere } from '../machines/exec.js';
@@ -35,6 +36,7 @@ import { existsSync } from 'node:fs';
 import { portsByFolder } from '../workspaces/ports.js';
 import { type MachinePort, type MachinePorts, needForwarder } from '../machines/forward.js';
 import { memberPolicyOf } from '../factory/host.js';
+import { memberPortsOf } from '../factory/member-ports.js';
 import { FACTORY_NOT_READY } from '../shared/factory.js';
 import { desktopHandlers } from '../machines/desktop/handlers.js';
 import { desktopHere } from '../machines/desktop/host.js';
@@ -183,7 +185,11 @@ export const MACHINE_HANDLERS = {
   'machines.setup.status': (s, id) => setupWatchOf(s).status(id),
   'machines.setup.paste': (s, id, code) => setupWatchOf(s).paste(id, code),
   'machines.setup.stop': (s, id) => setupWatchOf(s).stop(id),
-  'machines.ports': async (s) => machinePorts(s.store.getState(), await previewServing(s)),
+  // On a factory: only the asking member's own (who asks comes from the link's certificate).
+  'machines.ports': async (s) => {
+    const by = currentAsker();
+    return by?.kind === 'member' ? memberPortsOf(s).list(by.id) : machinePorts(s.store.getState(), await previewServing(s));
+  },
   'machines.forwards': (s) => s.store.getState().forwards,
   'machines.share': (s, wsId, port) => needForwarder(s).share(wsId, port),
   'machines.unshare': (s, wsId, port) => needForwarder(s).unshare(wsId, port),
@@ -209,7 +215,9 @@ export const MACHINE_HANDLERS = {
   'machines.download.copy': (s, id, file, opts) => {
     const machines = needMachines(s);
     const name = machines.book.get(id)?.name ?? 'That computer';
-    return machines.copies.fetch(id, name, file, (method, args) => machines.door.call(id, method, args), opts?.maxBytes ? { maxBytes: opts.maxBytes } : {});
+    const shown = opts?.show ? showCopy(s.store, machines.copies, id, name, file) : undefined;
+    const got = machines.copies.fetch(id, name, file, (method, args) => machines.door.call(id, method, args), { ...(opts?.maxBytes ? { maxBytes: opts.maxBytes } : {}), ...(shown ? { onProgress: shown.progress } : {}) });
+    return shown ? shown.until(got) : got;
   },
   'machines.editor': () => editorHere(process.env, (app) => existsSync(app === 'cursor' ? '/Applications/Cursor.app' : '/Applications/Visual Studio Code.app')),
   'machines.env.here': (s, wsId) => {

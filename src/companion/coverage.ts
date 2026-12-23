@@ -178,6 +178,8 @@ export const PHONE: Record<Method, Side> = {
   'workspaces.setLandOnBase': 'mac',
   // The phone checks a pending-changes task in through its branch step (companion.branchStep: checkin_pending).
   'workspaces.checkInPending': 'mac',
+  // Editing a comment: the phone's step checks in with the draft as it is (branchStep checkin_pending).
+  'workspaces.setCheckInDraft': 'mac',
   'workspaces.prepareRemoval': 'mac',
   'workspaces.applyEnvBack': 'mac',
   'workspaces.keepEnvHere': 'mac',
@@ -436,6 +438,7 @@ export const PHONE: Record<Method, Side> = {
   'factory.rename': 'mac',
   'factory.setIcon': 'mac',
   'factory.update': 'mac',
+  'factory.repair': 'mac',
   'factory.access.set': 'mac',
   'factory.knock': 'mac',
   'factory.knock.answer': 'phone',
@@ -654,7 +657,8 @@ export const PHONE: Record<Method, Side> = {
   'plans.sendBack': 'phone',
   'plans.openPr': 'mac',
   'plans.mergePr': 'mac',
-  'plans.mergeLocal': 'mac',
+  // Only from the Needs You card of a final merge waiting for a side of a binary file (B22-90).
+  'plans.mergeLocal': 'phone',
   'plans.finish': 'mac',
   'projects.setPlanDone': 'mac',
   'plans.bringInMain': 'mac',
@@ -698,6 +702,9 @@ export const PHONE: Record<Method, Side> = {
   'triage.snooze': 'phone',
   'triage.wake': 'phone',
   'triage.setAutoSettle': 'phone',
+  // The card above the box is the Mac's (BLG-76): the phone shows its asks in Needs You.
+  'triage.mute': 'mac',
+  'triage.unmute': 'mac',
   // Team boards: answering an offer is the phone's (a NeedsYou card); leaving a team is the Mac's.
   'team.answer': 'phone',
   'team.leave': 'mac',
@@ -736,7 +743,8 @@ export const PHONE: Record<Method, Side> = {
   'git.stashAndUpdate': 'mac',
   'git.moveAndUpdate': 'mac',
   'git.switchToDefault': 'mac',
-  'git.askClaude': 'mac',
+  // The bell's row for a Plastic main folder that didn't update after a merge hands it to the agent (B22-69).
+  'git.askClaude': 'phone',
   'git.syncFork': 'mac',
   'git.syncForkWithClaude': 'mac',
   'git.github': 'mac',
@@ -747,6 +755,7 @@ export const PHONE: Record<Method, Side> = {
   'git.commit': 'mac',
   'git.filters': 'mac',
   'git.worktreeAt': 'mac',
+  'git.label': 'mac',
   'view.fetch': 'mac',
   // A live preview builds and runs code on the Mac for its own window's frame; the phone shows a plain card.
   'preview.open': 'mac',

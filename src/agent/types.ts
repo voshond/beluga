@@ -1,3 +1,4 @@
+import type { VarsChange } from '../core/run-vars.js';
 import type { MergeHowMethod } from '../shared/merge-how.js';
 import type { ChatRef } from '../shared/chat-ref.js';
 import type { LeanPlace, TurnPlace } from './lean-prompt.js';
@@ -73,6 +74,9 @@ export interface AgentRunInput {
   readonly maxTurns?: number;
   /** Your environment variables for this run, over Beluga's own (only for runs you asked for). */
   readonly env?: Readonly<Record<string, string>>;
+  /** What changed in your variables since this run started (core/run-vars.ts); a runtime that gives it to the run's commands says so with `onLiveVars`. */
+  readonly varsChange?: () => VarsChange;
+  readonly onLiveVars?: () => void;
   /**
    * The sign-in variables in `env` are Claude Code's own (a local model's endpoint key, agent/runtime/local.ts),
    * not a project's: Claude Code signs in with them, and they are never held back for its shell (sign-in-env.ts).
@@ -90,6 +94,10 @@ export interface AgentRunInput {
   readonly lean?: boolean;
   /** Claude Code's built-in tools this run leaves out (the SDK's `disallowedTools`): a lean run's. */
   readonly leaveOutTools?: readonly string[];
+  /** The system prompt starts the same in every chat, for a local server's prefix cache (lean-run.ts stableStart). */
+  readonly stablePrompt?: boolean;
+  /** What only this chat's prompt says, sent with its first message rather than in the system prompt. */
+  readonly opening?: string;
   /** Your own runs: your own MCP servers from Claude Code (agent/owner-mcp.ts); never a friend's or a guest's. */
   readonly ownerMcp?: boolean;
   /**
@@ -126,6 +134,8 @@ export interface AgentRunInput {
    * (tool-gate.ts turnOverVeto). Not a vetTool: that marks a run as a friend's.
    */
   readonly turnOver?: () => string | undefined;
+  /** Before a tool the policy lets run: a reason refuses it (a Plastic task's locks, B22-94). It may run cm first (the checkout that takes a lock). */
+  readonly beforeTool?: (toolName: string, input: Record<string, unknown>) => Promise<string | undefined>;
   /** Ask the owner whether a non-preapproved tool may run. */
   readonly canUseTool: (toolName: string, input: Record<string, unknown>) => Promise<boolean>;
   /** An external agent asked for this run, and it is your own run: never a friend's limits or a friend's sandbox. */
@@ -535,6 +545,8 @@ export interface SetupTools {
   name?(name: string): Promise<string>;
   /** How this worktree's setup is going, in words; `wait`: until it ends (or a few minutes pass). */
   status?(wait: boolean): Promise<string>;
+  /** A Plastic task whose work Beluga or the owner checks in (B22-111): its agent's message for that check-in (set_checkin_message). */
+  checkinMessage?(text: string): string;
 }
 
 /**
@@ -864,6 +876,8 @@ export interface AgentBackend {
   mcpAppCall?(projects: readonly string[], server: string, tool: string, args: Readonly<Record<string, unknown>>): Promise<import('../shared/mcp-apps.js').AppToolResult>;
   /** MCP Apps: an app's resources/read of a `ui://` resource. */
   mcpAppRead?(projects: readonly string[], server: string, uri: string): Promise<import('../shared/mcp-apps.js').AppReadResult>;
+  /** Every tool of your MCP servers, and calling one with no model turn (BLG-1703). The caller has your yes. */
+  readonly ownTools?: import('./own-tools.js').OwnTools;
   /** A sign-in to it is waiting for the browser now (started from Settings, the MCP chip or a run's mcp_sign_in). */
   mcpSigningIn?(name: string, runtime?: string): boolean;
   /** Turn one on or off where its agent keeps it (Codex: config.toml). Only rows with canTurnOff. */
@@ -1028,6 +1042,12 @@ export interface ChatTools {
   merge?(ref: string | undefined, opts: { readonly push?: boolean }): Promise<string>;
   /** Full Autopilot on or off in a chat of yours (none: this run's own). Your own runs only. */
   autopilot?(on: boolean, ref?: string): string;
+  /** Archive any chat or worktree of yours, whatever started it (core/chat-links/put-away.ts). `stop`: also when it works. Your own runs only. */
+  archive?(ref: string, opts: { readonly stop?: boolean }): Promise<string>;
+  /** Bring an archived chat or worktree of yours back. Your own runs only. */
+  restore?(ref: string): Promise<string>;
+  /** Delete one for good. Work it would lose refuses it, unless `discard`. Your own runs only. */
+  remove?(ref: string, opts: { readonly stop?: boolean; readonly discard?: boolean }): Promise<string>;
 }
 
 /** A preview checked before it's shown (preview/check.ts): whether it draws, in words, and where its picture is. */

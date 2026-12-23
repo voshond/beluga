@@ -1,4 +1,4 @@
-import { planInto } from '../../../../src/shared/plan-done.js';
+import { planInto, planTarget } from '../../../../src/shared/plan-done.js';
 import type { BoardState } from '../../../../src/core/board/model.js';
 import type { Actor } from '../../../../src/core/board/model.js';
 import { AUTONOMY_INFO, type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanBody, type PlanEvent, type PlanMilestone, type PlanPr, type PlansState, diffBodies, draftRepoPlan, isMultiRepo, milestoneDeps, milestoneRepos, planBranchFor, planRepos, planTitle, prRef, proposedRepos, reviewState, shownBody, startsByItself, stuckLine } from '../../../../src/core/plans/model.js';
@@ -181,6 +181,7 @@ export function nextWords(next: NextStep): { readonly title: string; readonly de
       return { title: next.text, detail: `“${next.milestone.milestone.title}” passes once its work is merged into the plan’s branch` };
     case 'ship':
       if (next.repos) return shipAllWords(next.repos);
+      if (next.pr?.state === 'OPEN' && plasticReviewPr(next.pr)) return { title: `Plastic review #${next.pr.number}: ${plasticReviewStatus(next.pr)}`, detail: `Merge ${next.branch} into ${planTarget(next.branch)} here or in Plastic` };
       if (next.pr?.state === 'OPEN') return { title: `Pull request #${next.pr.number} is open`, detail: `${next.branch} → main: ${prWords(next.pr)}` };
       if (next.pr?.state === 'CLOSED') return { title: `Pull request #${next.pr.number} was closed`, detail: 'Closed without merging: the plan’s tasks stay merged into the plan' };
       return { title: 'Ready for Main', detail: `Every milestone passed: ${next.branch} has all the plan’s work` };
@@ -305,7 +306,7 @@ export interface Headline {
 /** The plan's branch bits, when the plan carries them (plan-branch-flow): read loosely. */
 interface BranchBits {
   readonly branch?: string;
-  readonly merging?: Readonly<Record<string, { readonly catchUp?: boolean; readonly conflict?: { readonly key?: string; readonly merging?: string; readonly files?: readonly string[]; readonly stuck?: boolean } }>>;
+  readonly merging?: Readonly<Record<string, { readonly catchUp?: boolean; readonly conflict?: { readonly key?: string; readonly merging?: string; readonly files?: readonly string[]; readonly stuck?: boolean; readonly binary?: readonly string[] } }>>;
 }
 const branchBits = (plan: Plan): BranchBits => plan as Plan & BranchBits;
 
@@ -320,6 +321,7 @@ function mergingLine(view: PlanView): Headline | undefined {
   if (conflict) {
     const c = conflict[1].conflict!;
     const what = c.key ?? c.merging ?? 'the plan’s branch';
+    if (c.binary?.length) return { who: 'you', text: `Keep a side of ${c.files?.slice(0, 2).join(', ') ?? 'the file'} in ${what}` };
     return c.stuck ? { who: 'you', text: `Fix the merge conflict in ${what}${c.files?.length ? ` (${c.files.slice(0, 2).join(', ')})` : ''}` } : { who: 'claude', text: `Fixing a merge conflict in ${what}` };
   }
   const first = entries[0];
@@ -644,7 +646,7 @@ export function milestoneLink(m: MilestoneView | undefined): MilestoneLink {
   if (!m) return { state: 'waiting', label: 'Unlocks' };
   if (m.state === 'merging') {
     const c = m.merging?.conflict;
-    return { state: 'ready', label: c ? (c.stuck ? 'Conflict: needs you' : 'Fixing a conflict') : 'Merging' };
+    return { state: 'ready', label: c ? (c.stuck || c.binary?.length ? 'Conflict: needs you' : 'Fixing a conflict') : 'Merging' };
   }
   if (m.state === 'passed' || m.run.passedAt) return { state: 'done', label: 'Unlocked' };
   return { state: m.state === 'gate' || m.state === 'checking' ? 'ready' : 'waiting', label: 'Unlocks' };
@@ -711,10 +713,16 @@ export function settingUp(view: Pick<PlanView, 'plan'>, starting: readonly Miles
 
 // ---- the plan's branch and pull request
 
+/** A plan's Plastic code review stands where a pull request would (plan-plastic.ts gives it no URL). */
+export const plasticReviewPr = (pr: PlanPr): boolean => !pr.url;
+/** A Plastic review's state in Plastic's words (B22-63). */
+export const plasticReviewStatus = (pr: PlanPr): string => (pr.review === 'APPROVED' ? 'Reviewed' : pr.review === 'CHANGES_REQUESTED' ? 'Rework required' : 'Under review');
+
 /** What stands in the way of the plan's pull request, in a few words (“checks pending · needs a review”). */
 export function prWords(pr: PlanPr): string {
   if (pr.state === 'MERGED') return 'merged into main';
   if (pr.state === 'CLOSED') return 'closed without merging';
+  if (plasticReviewPr(pr)) return plasticReviewStatus(pr);
   const bits: string[] = [];
   if (pr.draft) bits.push('a draft');
   if (pr.conflicts) bits.push('conflicts with main');
@@ -743,6 +751,8 @@ export type ShipAction =
   | { readonly kind: 'catching_up'; readonly main: string }
   | { readonly kind: 'fixing'; readonly files: readonly string[] }
   | { readonly kind: 'stuck'; readonly files: readonly string[] }
+  /** Plastic: files that aren't text both changed wait for your side of each (B22-61). */
+  | { readonly kind: 'pick'; readonly files: readonly string[] }
   | { readonly kind: 'resolve' }
   | { readonly kind: 'draft' }
   | { readonly kind: 'queued' }
@@ -755,6 +765,7 @@ const PR_DONE: PlanDone = { do: 'pr' };
 /** `done`: what the project's plans do at the end (beluga.json "planDone", see usePlanDone); a PR it has already is still followed. */
 export function shipAction(plan: Plan, pr: PlanPr | undefined, done: PlanDone = PR_DONE): ShipAction {
   const main = plan.mainMerge;
+  if (main?.conflict?.binary?.length) return { kind: 'pick', files: main.conflict.files };
   if (main?.conflict) return { kind: main.conflict.stuck ? 'stuck' : 'fixing', files: main.conflict.files };
   if (main) return { kind: 'catching_up', main: main.main };
   if (done.do !== 'pr' && (!pr || pr.state === 'CLOSED')) return done.do !== 'merge' && lastStepRan(plan.activity) ? { kind: 'ran' } : done.do === 'merge' ? { kind: 'local' } : done.do === 'status' ? { kind: 'status', status: done.status } : { kind: 'agent' };
@@ -813,6 +824,9 @@ const fileList = (files: readonly string[]): string => files.slice(0, 2).join(',
 function shipHeadline(plan: Plan, branch: string, pr: PlanPr | undefined, done: PlanDone): Headline {
   const a = shipAction(plan, pr, done);
   const n = pr ? `#${pr.number}` : 'the pull request';
+  // A Plastic review (no URL, plan-plastic.ts): it is merged in Plastic, by anyone, never from here.
+  if (pr && plasticReviewPr(pr) && (a.kind === 'wait' || a.kind === 'merge' || a.kind === 'draft'))
+    return { who: 'you', text: `Plastic review #${pr.number}: ${plasticReviewStatus(pr)}. Merge ${branch} into ${planTarget(branch)} here or in Plastic, and the plan’s tasks go to Done` };
   switch (a.kind) {
     case 'local':
       return { who: 'you', text: `Every milestone passed: merge ${branch} ${planInto(branch)}` };
@@ -825,9 +839,11 @@ function shipHeadline(plan: Plan, branch: string, pr: PlanPr | undefined, done: 
     case 'open':
       return a.again ? { who: 'you', text: `${n} was closed without merging: open it again, or merge locally` } : { who: 'you', text: `Open the plan’s pull request: ${branch} → main` };
     case 'catching_up':
-      return { who: 'beluga', text: `Merging ${a.main} into ${branch}, so ${n} merges cleanly` };
+      return { who: 'beluga', text: `Merging ${a.main} into ${branch}, so ${pr ? n : branch.startsWith('/') ? 'the plan' : n} merges cleanly` };
     case 'fixing':
-      return { who: 'claude', text: `Your agent is fixing the conflict with main in ${fileList(a.files)}` };
+      return { who: 'claude', text: `Your agent is fixing the conflict with ${planTarget(branch)} in ${fileList(a.files)}` };
+    case 'pick':
+      return { who: 'you', text: `Keep a side of ${fileList(a.files)}: ${branch} and ${planTarget(branch)} both changed ${a.files.length === 1 ? 'it' : 'them'}` };
     case 'stuck':
       return { who: 'you', text: `The conflict with main in ${fileList(a.files)} is still there: ask your agent again, or fix it in its folder` };
     case 'resolve':

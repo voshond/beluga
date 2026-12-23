@@ -228,8 +228,8 @@ const EnvRows = z.array(z.object({ key: z.union([z.literal(''), z.string().regex
 
 const WorkspaceTab = z.enum(['chat', 'files', 'review', 'terminal']);
 const Policy = z.enum(['ask', 'auto', 'deny']);
-/** 'project': always, for this project (a .env approval, and your agent's Chrome in a project). */
-const Answer = z.enum(['yes', 'no', 'always', 'project']);
+/** 'project': always, for this project (a .env approval, and your agent's Chrome in a project). 'message': a factory agent's other commands too, for this message. */
+const Answer = z.enum(['yes', 'no', 'always', 'project', 'message']);
 const LinkOptions = z.object({ scope: id, can: GuestCan, knock: bool, singleUse: bool, expiresInMs: z.number().int().min(0) });
 const GuestPatch = z.object({ addProject: opt(id), room: opt(bool), can: opt(GuestCan) });
 /** A project (by id) or a group (by name) in the sidebar's arrangement. */
@@ -412,7 +412,7 @@ export const API = {
   // `titleFrom`: the first message its title was cut from, so a small model's title may take its place (prefs.generateChatTitles; left out: the title stays).
   'workspaces.newChat': args(id, z.string().max(200), opt(path.nullable()), opt(z.object({ titleFrom: opt(str) }))),
   // `terminal`: you see it as its agent's terminal, so that opens on the message (BLG-553). `agent`: start with a non-default agent (BLG-83).
-  'workspaces.startChat': args(id, str, opt(path.nullable()), opt(z.object({ terminal: opt(bool), plan: opt(bool), tasks: opt(bool), agent: opt(AgentRef), runsWith: opt(RunsWith), builder: opt(BuildWithPick), starters: StarterPicks, bring: opt(Bring), places: opt(PlaceMentions), ...OwnPick }))),
+  'workspaces.startChat': args(id, str, opt(path.nullable()), opt(z.object({ terminal: opt(bool), plan: opt(bool), tasks: opt(bool), agent: opt(AgentRef), vars: opt(EnvRows), starters: StarterPicks, runsWith: opt(RunsWith), builder: opt(BuildWithPick), bring: opt(Bring), places: opt(PlaceMentions), ...OwnPick }))),
   // → the new worktree's id. `plan`: its Claude plans first. `tasks`: Plan with Tasks, its conversation is a
   // draft plan's home, written from the first message. `quiet`: started from the phone, the Mac's window stays put.
   // `id`: the id it gets, chosen by the screen that shows it as being made already (BLG-942; taken only when free).
@@ -480,10 +480,13 @@ export const API = {
   'workspaces.land': args(id),
   // Straight to main on or off for a worktree: on, each finished turn of its agent lands on its base in the main folder.
   'workspaces.setLandOnBase': args(id, bool),
-  // A Plastic task in pending changes mode: check in, from the main folder, the files it put there, with this comment → { checkedIn, changeset? }.
-  'workspaces.checkInPending': args(id, z.string().min(1).max(2000)),
+  // A Plastic task in pending changes mode: check in, from the main folder, the files it put there, with this comment → whether it was.
+  // `follow`: the main folder is on an older changeset, and the owner asked to merge its branch's newest in first (B22-58).
+  'workspaces.checkInPending': args(id, z.string().min(1).max(2000), opt(bool)),
+  // The owner's own comment in Check In…, kept when they close it without checking in (B22-111).
+  'workspaces.setCheckInDraft': args(id, z.string().max(2000)),
   'workspaces.prepareRemoval': args(id),
-  'workspaces.applyEnvBack': args(id, opt(bool)),
+  'workspaces.applyEnvBack': args(id, opt(bool), opt(bool)),
   // A worktree's env changes stay there: not asked about again until they change (BLG-369).
   'workspaces.keepEnvHere': args(id),
   // Save a worktree's env changes as the project's own variables in Beluga (every worktree gets them; the main .env is left alone).

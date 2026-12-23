@@ -20,7 +20,7 @@ import { coherenceWarnings, warningsText } from './coherence.js';
 import { DraftReviewer } from './draft-review.js';
 import { dropEpics, syncEpics } from './epics.js';
 import { type BodyInput, type PlanOp, PlanError, type RepoChangeInput, type TaskInput } from './edit.js';
-import { type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanRole, type TestsAt, activeDecisions, allTasks, autonomyOf, checkerOf, decisionText, findMilestone, isMultiRepo, milestoneAgent, milestoneRepos, planAutonomy, planForHome, planRepos, planTaskOfIssue, planTitle, plansOfHome, proposedRepos, reviewerOf, roleAgent, runOf } from './model.js';
+import { type Autonomy, MAX_PLAN_REPOS, type Plan, type PlanKeepSide, type PlanMainKeepSide, type PlanRole, type TestsAt, activeDecisions, allTasks, autonomyOf, checkerOf, decisionText, findMilestone, isMultiRepo, milestoneAgent, milestoneRepos, planAutonomy, planForHome, planRepos, planTaskOfIssue, planTitle, plansOfHome, proposedRepos, reviewerOf, roleAgent, runOf } from './model.js';
 import { PlanMover } from './move-work.js';
 import { folderNameFor, isProjectless } from './own-folder.js';
 import { answersTo, issueForWorkspace } from '../board/model.js';
@@ -801,8 +801,8 @@ export class PlansWork {
     return plan;
   }
 
-  pass(id: string, milestone: string): Plan {
-    return this.pilot.pass(id, milestone, this.me());
+  pass(id: string, milestone: string, keep?: Readonly<Record<string, PlanKeepSide>>): Plan {
+    return this.pilot.pass(id, milestone, this.me(), keep);
   }
 
   /** “Tidy up N merged task worktrees?”: only Yes merges and clears them away (see PlanPilot.tidyUp). */
@@ -863,8 +863,8 @@ export class PlansWork {
     return this.pilot.mergePr(id, opts, repo);
   }
 
-  mergeLocal(id: string, repo?: string): Promise<Plan> {
-    return this.pilot.mergeLocal(id, repo);
+  mergeLocal(id: string, pick?: string | Readonly<Record<string, PlanMainKeepSide>>): Promise<Plan> {
+    return this.pilot.mergeLocal(id, pick);
   }
 
   /** The project's own last step (beluga.json "planDone"): tasks to a status, or the plan's agent asked. */

@@ -112,6 +112,8 @@ export interface PlasticTrigger {
   readonly kind: 'plastic';
   readonly branch?: string;
   readonly minutes?: number;
+  /** Leave out the changesets Beluga made itself (a task's check-in, a merge it ran). Unset: they fire, as before this choice existed. */
+  readonly skipOwn?: boolean;
 }
 
 export type Trigger = ScheduleTrigger | OnceTrigger | ManualTrigger | AfterTrigger | BelugaTrigger | GitHubTrigger | UptimeTrigger | SentryTrigger | WebhookTrigger | PlasticTrigger;

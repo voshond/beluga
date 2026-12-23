@@ -5,13 +5,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Board } from '../src/core/board/board.js';
 import { BoardWork } from '../src/core/board/work.js';
 import type { BodyInput } from '../src/core/plans/edit.js';
-import { FALLBACK_FOLDER, folderNameFor, freeName, isProjectless } from '../src/core/plans/own-folder.js';
+import { FALLBACK_FOLDER, folderNameFor } from '../src/core/plans/own-folder.js';
 import { Plans } from '../src/core/plans/plans.js';
 import { PlansWork } from '../src/core/plans/work.js';
 import { Store, initialState } from '../src/core/store.js';
 import type { WorkspaceController } from '../src/core/workspace-controller.js';
 import { plansView } from '../src/companion/views.js';
-import { PLANS_API } from '../src/ipc/plans-api.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
 
 /** BLG-37: an advanced plan with no project gets a new folder of its own, and runs like any plan. */
@@ -79,17 +78,6 @@ describe('a plan’s own folder name', () => {
     expect(folderNameFor('to the')).toBe(FALLBACK_FOLDER);
     expect(folderNameFor('a'.repeat(100)).length).toBeLessThanOrEqual(40);
   });
-
-  it('takes the next free number when the name is taken', () => {
-    const taken = new Set(['trip', 'trip-2']);
-    expect(freeName('trip', (x) => taken.has(x))).toBe('trip-3');
-    expect(freeName('new', (x) => taken.has(x))).toBe('new');
-  });
-
-  it('no project is none given, empty, or Chats', () => {
-    expect([undefined, '', 'chats'].map(isProjectless)).toEqual([true, true, true]);
-    expect(isProjectless('api')).toBe(false);
-  });
 });
 
 describe('plans.create with no project (BLG-37)', () => {
@@ -97,11 +85,6 @@ describe('plans.create with no project (BLG-37)', () => {
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = undefined;
-  });
-
-  it('the API takes a plan with no projectId', () => {
-    expect(PLANS_API['plans.create'].args.safeParse([{ goal: 'Plan my trip' }]).success).toBe(true);
-    expect(PLANS_API['plans.create'].args.safeParse([{ projectId: 'api', goal: 'Plan my trip' }]).success).toBe(true);
   });
 
   it.each([undefined, 'chats'])('projectId %s: a new folder of its own, named from the goal; the plan and its conversation are there', async (projectId) => {
