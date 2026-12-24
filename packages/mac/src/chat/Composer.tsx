@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react';
+import { useStill } from '../lib/use-still.js';
 import { noteTyped } from '../lib/note-typed.js';
 import { joinOnPaste } from '../factory/join/join-sheet.js';
 import type { BuildWithPick } from '@beluga/shared/settings-schema.js';
@@ -29,6 +31,7 @@ import { RunsThereStrip } from '../machines/RunsThere.js';
 import { Kbd, Tip, cx } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
 import { recipientLabel, recipientPrefix, toast, useApi, useApp, useBeluga, useUi, useMachine, useScopedKey } from '../lib/beluga.js';
+import { fitHeight } from '../lib/fit-height.js';
 import { makeAhead, makeFailed } from '../lib/make-ahead.js';
 import { agentName, useAgentIn, useAgentNameIn, useMyAgentName } from '../lib/agent-words.js';
 import { sameDeep, sameFields } from '../lib/stable.js';
@@ -90,6 +93,7 @@ import { handleInvite } from '../lib/invite-command.js';
 import { canSchedule, scheduleCommand } from './schedule-model.js';
 import { useScheduleMode } from './schedule-mode.js';
 import { usePlanBeside } from '../lib/panel.js';
+import { suggestedNext, takesSuggestion } from './next-message.js';
 import s from './composer.module.css';
 import m from './max.module.css';
 import d from './draft.module.css';
@@ -236,7 +240,7 @@ function sameComposer<T extends { readonly compose: object }>(a: T, b: T): boole
 /** Work another device asked for is watch-only here: its strip takes the box's place (machines/AskedBy.tsx, BLG-1342). */
 export function Composer({ autoFocus = true }: { autoFocus?: boolean }) {
   const asked = useAskedPage();
-  // Someone else's Claimed item on a factory (BLG-1529): watch-only, with Knock.
+  // Someone else's item on a factory you may only see (BLG-1529): watch-only, with Knock.
   const watchOnly = useFactoryWatchOnly();
   if (watchOnly) return <div className={s.wrap}><FactoryWatchStrip /></div>;
   return asked ? <div className={s.wrap}><AskedStrip id={asked.id} by={asked.by} /></div> : <ComposerBox autoFocus={autoFocus} />;
@@ -274,6 +278,7 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
       project: projectOfView(full),
       placeholder: placeholderOf(full, pending ? { pending } : {}, factoryModel),
       answering: answeringIn(full.questions, channelOf(full.view)),
+      suggestion: full.prefs.promptSuggestions ? full.suggestions?.[channelOf(full.view)] : undefined,
     }),
     sameComposer,
   );
@@ -316,6 +321,7 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
   // A plan or a question waiting above the box: what you type answers it (the turn is waiting on you, not working).
   const answering = state.answering;
   // During a turn, the preference selects the main action. The secondary action uses the other choice.
+  const still = useStill();
   const queueing = compose.busy && !answering && (compose.typing || !buffer.trim());
   // Plan First and agents that can't steer queue with either key (a plan message would stop the turn).
   const steerBlock = useSteerBlock(channel);
@@ -561,8 +567,7 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = '0px';
-    el.style.height = `${Math.min(el.scrollHeight, 12 * 20 + 16)}px`;
+    fitHeight(el, 12 * 20 + 16);
   }, [buffer]);
   // Each chat keeps its own unsent words: going to another puts its words in the box, never these.
   useLayoutEffect(() => {
@@ -940,6 +945,10 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
     if (picked.caret !== undefined) caretAfterDraw(ref, caretAfter(picked, written));
   }
 
+  // What your agent thinks you'll say next, as grey text in the empty box; Tab writes it there (BLG-1799).
+  const plainBox = !shared && !readOnly && !pending && !aside && !sched.on && !to && !answering && mode !== 'tasks' && !switching?.pending;
+  const next = suggestedNext({ suggestion: state.suggestion, buffer, working: compose.busy || compose.queued > 0, plainBox, waiting: commentsWaiting || att.files.length > 0 });
+
   const onKey = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     // Enter while an input method is composing (Japanese, Chinese…) picks the characters.
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
@@ -956,6 +965,11 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
     // A message that starts with a time: Tab makes it a schedule, esc hides the offer (BLG-1376).
     if (e.key === 'Tab' && !e.shiftKey && !modKey && !aside && !pending && sched.take()) {
       e.preventDefault();
+      return;
+    }
+    if (next && takesSuggestion(e)) {
+      e.preventDefault();
+      set(next);
       return;
     }
     if (e.key === 'Escape' && !aside && !pending && sched.decline()) return;
@@ -1117,12 +1131,12 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
           <MentionHighlighter text={buffer} world={mentionWorld} input={ref} className={s.input ?? ""} keys={keys.names} entering={keys.entering} commands={commandNames} time={sched.span} />
           <textarea
             ref={ref}
-            className={`${s.input} ${s.overHighlight} selectable`}
+            className={cx(s.input, s.overHighlight, next && s.suggested, 'selectable')}
             data-composer
             rows={1}
             value={buffer}
             disabled={readOnly}
-            placeholder={sched.on ? 'What to send into this chat then…' : aside ? `Ask ${agentHere} something on the side…` : to ? `Message ${recipientLabel(to)}` : mode === 'tasks' && !livePlan?.body && !livePlan?.draft?.milestones.length ? `Describe what to build: ${agent} plans it into milestones and tasks` : switching?.pending && switching.target ? `Your next message continues this on ${switching.target.place.name}` : state.placeholder}
+            placeholder={next ? next : sched.on ? 'What to send into this chat then…' : aside ? `Ask ${agentHere} something on the side…` : to ? `Message ${recipientLabel(to)}` : mode === 'tasks' && !livePlan?.body && !livePlan?.draft?.milestones.length ? `Describe what to build: ${agent} plans it into milestones and tasks` : switching?.pending && switching.target ? `Your next message continues this on ${switching.target.place.name}` : state.placeholder}
             onChange={(e) => {
               const before = buffer;
               set(e.target.value);
@@ -1137,6 +1151,7 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
             }}
             spellCheck
           />
+          {next ? <span className={s.suggestedKey} aria-hidden><Kbd>Tab</Kbd></span> : null}
           {keys.ghost}
         </div>
         <div className={s.bar} data-busy={queueing || compose.busy ? '' : undefined}>
@@ -1258,9 +1273,10 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
           )}
         </div>
       </div>
-      {/* Keys are shown only when they change what Return does (Mac apps don't keep a legend up). */}
+      {/* Keys are shown only when they change what Return does (Mac apps don't keep a legend up). They fade in the box's own bottom margin, so the box never moves for them. */}
+      <AnimatePresence initial={false}>
       {(queueing && !aside && !sched.on) || draftProject ? (
-      <div className={s.legend}>
+      <motion.div className={s.legend} initial={{ opacity: 0 }} animate={{ opacity: 0.85 }} exit={{ opacity: 0 }} transition={{ duration: still ? 0 : 0.2, ease: 'easeOut' }}>
         {queueing ? (
           <>
             <Kbd>{sendKeys}</Kbd> {mainAction} ·{canSteer && shortcutKeys('composer-steer') ? (
@@ -1294,8 +1310,9 @@ function ComposerBox({ autoFocus = true }: { autoFocus?: boolean }) {
             <Kbd>{sendKeys}</Kbd> create the worktree · <Kbd>esc</Kbd> cancel
           </>
         )}
-      </div>
+      </motion.div>
       ) : null}
+      </AnimatePresence>
     </div>
   );
 }

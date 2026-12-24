@@ -1,18 +1,33 @@
 import { memo, useEffect, useState } from 'react';
-import { CLAUDE_CHANGED, RUN_STATE_INFO, type RunSummary, type Sentinel, type SentinelState, lastRunOf, pausedWords } from '@beluga/core/sentinel/model.js';
+import { CLAUDE_CHANGED, RUN_STATE_INFO, type RunSummary, type Sentinel, type SentinelState, type TriggerKind, lastRunOf, pausedWords } from '@beluga/core/sentinel/model.js';
 import { Markdown } from '../chat/Markdown.js';
-import { Icon } from '../components/Icon.js';
+import { Icon, type IconName } from '../components/Icon.js';
 import { ProjectIcon } from '../components/ProjectIcon.js';
 import { type ActionItem, ActionsContext, ActionsDropdown } from '../components/SpecMenu.js';
 import { IconButton, Tip } from '../components/ui.js';
 import { useApi, useApp } from '../lib/beluga.js';
 import { ago } from '../tasks/tasks-model.js';
-import { Disc, RunPill, TriggerDisc } from './marks.js';
-import { doesLine, dotsOf, durationText, headlineOf, iconOf, runDuration, rowOf } from './sentinel-model.js';
+import { RunPill } from './marks.js';
+import { TRIGGER_ICON, doesLine, dotsOf, durationText, headlineOf, iconOf, runDuration, rowOf } from './sentinel-model.js';
 import { sentinelMenu, type SentinelActions } from './use-sentinel.js';
 import s from './home.module.css';
 
 const LATEST_FIRST = 6;
+
+/** An icon in a soft circle, tinted by what it is (`data-tone`). */
+function Disc({ icon, tone, size }: { icon: IconName; tone: 'clock' | 'hand' | 'event' | 'paused'; size: number }) {
+  return (
+    <span className={s.disc} data-tone={tone} style={{ width: size, height: size }} aria-hidden="true">
+      <Icon name={icon} size={Math.round(size * 0.5)} />
+    </span>
+  );
+}
+
+/** A trigger's mark: a clock for schedules, a hand for by hand, the service's mark for events. */
+function TriggerDisc({ kind, paused, size }: { kind: TriggerKind; paused: boolean; size: number }) {
+  const tone = paused ? 'paused' : kind === 'schedule' ? 'clock' : kind === 'manual' ? 'hand' : 'event';
+  return <Disc icon={paused ? 'pause' : TRIGGER_ICON[kind]} tone={tone} size={size} />;
+}
 
 /** A sentinel's row: what it is and does above, what it found last as the main line, its recent runs as dots, when it runs next. */
 type WatchRowProps = {

@@ -31,7 +31,8 @@ export function PlacesBar() {
     setPrefs({ sidebarMode: next });
     open();
   };
-  const go = (kind: 'overview' | 'sentinel' | 'files') => () => actions.run({ type: 'view', view: { kind } });
+  // Sentinel opens on the dashboard you looked at last (SentinelHome).
+  const go = (kind: 'overview' | 'dashboard' | 'files') => () => actions.run({ type: 'view', view: { kind } });
   // Out of Chats, the Overview's row is out of sight: its count shows on the Chats tile.
   const news = mode === 'chats' ? 0 : overview.count;
   return (
@@ -41,7 +42,7 @@ export function PlacesBar() {
       </Place>
       {work ? <Place icon="task" label="Work" hint={work.hint} selected={mode === 'work' && !plans?.selected} onClick={pick('work', work.open)} /> : null}
       {plans ? <Place icon="flag" label="Plans" hint={plans.hint} selected={plans.selected} onClick={pick('work', plans.open)} /> : null}
-      <Place icon="sentinel" label="Sentinel" hint={sentinel.tip} selected={mode === 'sentinel'} said={sentinel.mark && MARK_WORDS[sentinel.mark]} mark={sentinel.mark} onClick={pick('sentinel', go('sentinel'))}>
+      <Place icon="sentinel" label="Sentinel" hint={sentinel.tip} selected={mode === 'sentinel'} said={sentinel.mark && MARK_WORDS[sentinel.mark]} mark={sentinel.mark} onClick={pick('sentinel', go('dashboard'))}>
         {sentinel.mark ? <Mark mark={sentinel.mark} /> : null}
       </Place>
       <Place icon="folder" label="Files" hint={files.hint} selected={mode === 'files'} said={files.count ? `${files.count} new` : undefined} onClick={pick('files', go('files'))}>

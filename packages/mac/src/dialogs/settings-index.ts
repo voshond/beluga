@@ -227,7 +227,8 @@ export const SETTINGS: readonly Entry[] = [
   ...rows('workspaces', undefined, [
     ['Run setup in new worktrees', 'The project’s setup command runs in each new worktree.', 'npm install setup command auto setup'],
     ['Branch prefix', 'What new worktrees’ branches start with.', 'git branch name prefix naming rule worktree'],
-    ['Generate chat titles', 'A small, fast model titles each new chat from your first message.', 'chat title name naming automatic auto haiku summary rename'],
+    ['Name chats automatically', 'A small, fast model names each new chat from your first message.', 'chat title name naming automatic auto generate haiku summary rename'],
+    ['Model for chat names', 'Which model writes the name of a new chat.', 'chat title name naming model haiku agent'],
     ['Pull request titles', 'A rule your agent follows when it titles a pull request.', 'pr title naming rule conventional commits format'],
     ['New projects go in', 'The folder new projects and clones start in.', 'default projects folder path clone location home directory github'],
     ['Fetch in the background', 'How often Beluga fetches each project’s remote on its own, or never.', 'git fetch remote origin interval minutes ssh key vault password prompt popup off'],
@@ -419,12 +420,13 @@ export const SETTINGS: readonly Entry[] = [
   // Voice
   ...rows('voice', 'Writing it down', [
     ['Microphone', 'The microphone you speak into.', 'microphone mic input device airpods headset usb'],
-    ['Model', 'The model that writes down what you say.', 'whisper parakeet speech model transcribe'],
+    ['Model', 'The model that writes down what you say.', 'claude anthropic whisper parakeet speech model transcribe'],
     ['Language', 'The language you speak.', 'language english turkish auto'],
   ]),
   ...rows('voice', 'Talk shortcut', [
     ['Shortcut', 'The key you hold to talk.', 'talk push to talk hotkey key'],
-    ['From any app', 'The shortcut works wherever you are.', 'global system wide anywhere'],
+    ['From any app', 'The shortcut works wherever you are, and writes where you’re typing.', 'global system wide anywhere pill widget overlay paste clipboard'],
+    ['Words in the pill', 'Your last words glide by as you speak.', 'subtitle captions teleprompter live words'],
     ['Send right away', 'Written down, it’s sent.', 'auto send message'],
   ]),
 

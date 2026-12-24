@@ -11,6 +11,7 @@ import type { SessionOptions, Session } from './session.js';
 import { appContextsOf } from '../mcp-apps/contexts.js';
 import { threadsOf } from './threads/launch.js';
 import { selfControlFor } from './chat-links/self-control.js';
+import { factoryChatsThere } from '../factory/chats-there.js';
 import { memberPolicyOf } from '../factory/host.js';
 import { needTriage } from './triage/launch.js';
 import type { ModelChoice } from './work-store.js';
@@ -251,6 +252,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
         fixRun: (dir, failed, output) => session.fixRun(dir, failed, output),
         workOutScripts: (dir, want) => (session.worksOutScripts ? session.workOutScripts(dir, want) : undefined),
         hasClaude: () => session.hasAgent,
+        externalLevel: (requester) => session.host.externalLevel(requester),
       });
     }
     const questions = new QuestionBroker({
@@ -337,7 +339,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       commandTimes: new CommandTimes(opts.commandTimesFile ? { file: opts.commandTimesFile } : {}),
       isGuest: (peerId) => invites.isRestricted(peerId),
       board: (channel, from, o) => boardOf(session)?.forRun(channel, from, o),
-      sentinel: (channel, from) => sentinelOf(session)?.forRun(channel, from),
+      sentinel: (channel, from, member) => sentinelOf(session)?.forRun(channel, from, member),
       shareFolders: () => ({
         myShares: () => session.myShares,
         shareFolder: (dir, writable, only, o) => session.shareFolder(dir, writable, only, o.sync ? { sync: true } : {}),
@@ -352,6 +354,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       initiativeModel: (channel) => initiativesOf(session)?.chats.modelOf(channel),
       plans: (channel, from, said, chain) => plansOf(session)?.forRun(channel, from, said, chain),
       threads: (channel) => threadsOf(session)?.forRun(channel),
+      factoryChats: factoryChatsThere(session),
       ...selfControlParts(session, workspaces),
       settleAfterRun: (channel, by) => needTriage(session).settleAfterRun(channel, by),
       appContext: (channel) => appContextsOf(session).take(channel),
@@ -367,7 +370,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       callNotes: () => callNotesToolsOf(session),
       servedTo: () => servedLan(session)?.host,
       phoneUse: () => companionOf(session)?.control.useLevel() ?? 'off',
-      setup: (channel) => workbench?.setupForRun(channel.slice(3)),
+      setup: (channel, askedOf) => workbench?.setupForRun(channel.slice(3), askedOf),
       initiativeReport: (channel) => {
         const initiatives = initiativesOf(session);
         const ws = workbench?.worktreeForRun(channel.slice(3));
@@ -558,6 +561,7 @@ function selfControlParts(session: Session, ctl: WorkspaceController | undefined
         // Asked in the chat that ordered it, before anything happens (core/slack/endings.ts).
         merge: async (id, o) => (await ctl.askEndSummary(id, 'merge', channel), ctl.merge(id, o)),
         setAutopilot: (c, on) => session.setAutopilot(c, on),
+        rename: (id, name) => ctl.renameByAgent(id, name),
         archive: async (id) => (await ctl.askEndSummary(id, 'archive', channel), ctl.archive(id)),
         restore: (id, failed) => ctl.restore(id, failed, { stay: true }),
         remove: async (id, told) => (await ctl.askEndSummary(id, 'delete', channel), ctl.remove(id, { told })),
@@ -567,7 +571,7 @@ function selfControlParts(session: Session, ctl: WorkspaceController | undefined
           if (!policy) return undefined;
           // A factory holds several members' chats: the member whose message this run answers decides, by the app's own rule.
           const run = session.host.memberRun(channel);
-          return run ? policy.refuses(run.member, method, [id]) : 'On a factory, only a turn that one member started can archive, restore or delete chats.';
+          return run ? policy.refuses(run.member, method, [id]) : 'On a factory, only a turn that one member started can rename, archive, restore or delete chats.';
         },
       }),
     restoreChat: (id) => ctl.restoreForMessage(id),

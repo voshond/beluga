@@ -131,7 +131,7 @@ export function factorySource(src: RemoteSource, factory: Pick<FactoryView, 'id'
     // An older factory names no chat: its own screen may.
     const chat = it.chat ?? seen?.chat;
     const under = chat ?? seen?.under;
-    add(projectOf(it, chatsThere), { id: it.item.id, name: it.title, kind: it.item.kind, ...(seen?.signal ? { signal: seen.signal } : {}), ...(seen?.git ? { git: seen.git } : {}), ...(chat ? { chat } : {}), ...(under ? { under } : {}), ...(seen?.place ? { place: seen.place } : {}), ...working });
+    add(projectOf(it, chatsThere), { id: it.item.id, name: it.title, kind: it.item.kind, ...(seen?.signal ? { signal: seen.signal } : {}), ...(seen?.git ? { git: seen.git } : {}), ...(chat ? { chat } : {}), ...(under ? { under } : {}), ...(seen?.place ? { place: seen.place } : {}), ...(seen?.line ? { line: seen.line } : {}), ...working });
     const person = personOf(it.owned.owner, you);
     const m = mark(person, person === ME ? 'You' : nameOf(factory, it.owned.owner), it.owned.owner, it.owned.access);
     marks.set(it.item.id, it.kept ? { ...m, kept: keptLine(factory.name, it.kept.why), ...(it.kept.why === KEPT_ASKED ? { keptAsked: true as const } : {}) } : m);
@@ -170,9 +170,9 @@ export function peopleOf<F extends Pick<FactoryView, 'members'>>(factories: read
   return [{ id: ME, label: 'You' }, ...[...seen].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label))];
 }
 
-/** A row's access as one icon's tooltip: Claimed or Private say so; open says nothing. */
+/** A row's access as one icon's tooltip: only to see, or private; one people can edit says nothing. */
 export function accessTip(mark: Pick<FactoryMark, 'access' | 'owner'>): string | undefined {
-  if (mark.access === 'claimed') return mark.owner === 'You' ? 'Claimed by you: others watch and Knock' : `Claimed by ${mark.owner}: you can watch and Knock`;
+  if (mark.access === 'claimed') return mark.owner === 'You' ? 'People can see it; only you, and whom you let in, edit it' : `You can see it; ${mark.owner} edits it. Knock to ask`;
   if (mark.access === 'private') return mark.owner === 'You' ? 'Private: only you and whom you let in see it' : `Private to ${mark.owner}: you were let in`;
   return undefined;
 }

@@ -146,7 +146,9 @@ export const PrefsPatch = z
     // How pull request titles are written (null: no rule), and a project's own rules by project name (BLG-1033).
     prTitleRule: z.string().trim().max(PR_TITLE_RULE_MAX).nullable().optional(),
     worktreeNameRule: z.string().trim().max(WORKTREE_NAME_RULE_MAX).nullable().optional(),
-    generateChatTitles: bool,
+    nameChats: bool,
+    // Who names chats (null: Haiku, or the small model of your default agent).
+    chatNameAgent: AgentRef.nullable().optional(),
     projectNaming: z.record(z.string().min(1).max(80), NamingRules),
     // Checks after a merge whose failure doesn't fail the deploy, by project name (core/ci/deploy.ts checkKey).
     uncountedChecks: z.record(z.string().min(1).max(80), z.array(z.string().max(UNCOUNTED_CHECK_MAX)).max(UNCOUNTED_CHECKS_MAX)),
@@ -195,6 +197,7 @@ export const PrefsPatch = z
     reflectionSkillModel: z.string().trim().min(1).max(REFLECTION_MODEL_MAX),
     initiativeModel: z.string().trim().max(REFLECTION_MODEL_MAX),
     sentinelModel: z.string().trim().max(REFLECTION_MODEL_MAX),
+    promptSuggestions: bool,
     panelWrap: bool,
     chatPlans: bool,
     writingStyle: z.enum(WRITING_STYLES),
@@ -409,7 +412,7 @@ export const API = {
   'workspaces.regenerateTitle': args(id),
   // Remind Me Later: a chat or worktree stays quiet (its news, failing checks, conflicts) until then (epoch ms), then you're reminded once. Null or left out: show it again now.
   'workspaces.newWorktree': args(id, z.string().max(200), opt(z.object({ base: opt(z.string().min(1).max(250)), agent: opt(AgentRef), copy: opt(CopyKindArg) }))),
-  // `titleFrom`: the first message its title was cut from, so a small model's title may take its place (prefs.generateChatTitles; left out: the title stays).
+  // `titleFrom`: the first message its title was cut from, so a small model's title may take its place (prefs.nameChats; left out: the title stays).
   'workspaces.newChat': args(id, z.string().max(200), opt(path.nullable()), opt(z.object({ titleFrom: opt(str) }))),
   // `terminal`: you see it as its agent's terminal, so that opens on the message (BLG-553). `agent`: start with a non-default agent (BLG-83).
   'workspaces.startChat': args(id, str, opt(path.nullable()), opt(z.object({ terminal: opt(bool), plan: opt(bool), tasks: opt(bool), agent: opt(AgentRef), vars: opt(EnvRows), starters: StarterPicks, runsWith: opt(RunsWith), builder: opt(BuildWithPick), bring: opt(Bring), places: opt(PlaceMentions), ...OwnPick }))),
@@ -435,12 +438,14 @@ export const API = {
   // Packed to go: its branch pushed (or bundled), its conversation; changes not committed only with commit → { token, chunks }.
   // snapshot (BLG-1538, run_there): a copy to run a command on, while its agent works on; nothing here is archived. noPush: its branch goes over the link, never to origin.
   'workspaces.movePack': args(id, z.object({ commit: opt(bool), to: z.string().min(1).max(80), snapshot: opt(bool), noPush: opt(bool) }).strict()),
+  // A copy of someone else's chat or worktree on a factory you may see (BLG-1768): nothing there changes → { token, chunks, project, chat? }.
+  'workspaces.copyPack': args(id),
   'workspaces.moveChunk': args(z.string().uuid(), z.number().int().min(0).max(200)),
   // There: one piece coming in, then landed as a worktree on its branch in that project → its id (the .env ask follows).
   'workspaces.moveReceive': args(z.string().uuid(), z.number().int().min(0).max(200), z.number().int().min(1).max(201), z.string().max(2 * 1024 * 1024)),
   // On a factory (BLG-1536): Private if the mover picked it, and what it runs with there.
   // threads (BLG-1694): the threads that landed before it, by their ids there → here: linked to it again.
-  'workspaces.moveLand': args(z.string().uuid(), id, z.string().min(1).max(80), opt(z.object({ access: opt(z.enum(['open', 'private'])), runsWith: opt(RunsWith), threads: opt(z.record(z.string().min(1).max(100), id)) }).strict())),
+  'workspaces.moveLand': args(z.string().uuid(), id, z.string().min(1).max(80), opt(z.object({ access: opt(z.enum(['open', 'private'])), runsWith: opt(RunsWith), threads: opt(z.record(z.string().min(1).max(100), id)), copy: opt(z.object({ of: z.string().min(1).max(120) }).strict()) }).strict())),
   // Here: the new one runs there, this one is archived (saying where it went). There: a landed one whose move didn't finish, archived again.
   'workspaces.moveDone': args(id, z.string().min(1).max(80)),
   'workspaces.moveUndo': args(id),

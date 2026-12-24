@@ -85,11 +85,23 @@ describe('git and GitHub as the work’s owner', () => {
   it('Beluga’s own git there: the member who asks as themselves, else the owner; nobody’s sign-in outside a chat’s folder', () => {
     const { book: b, helper } = book();
     let asker: string | undefined;
-    const store = { getState: () => ({ projects: [{ workspaces: [{ id: 'main', kind: 'main', path: '/srv/app' }, { id: 'w', kind: 'worktree', path: '/srv/wt/a' }] }] }) };
-    const runs = Object.assign(Object.create(FactoryRuns.prototype) as object, { deps: { git: { book: b, helper }, store, asker: () => asker }, ownerOf: () => A }) as unknown as FactoryRuns;
+    const store = { getState: () => ({ projects: [{ workspaces: [{ id: 'main', kind: 'main', path: '/srv/app' }, { id: 'w', kind: 'worktree', path: '/srv/wt/a' }, { id: 'win', kind: 'worktree', path: 'C:\\wt\\a' }] }] }) };
+    const runs = Object.assign(Object.create(FactoryRuns.prototype) as object, { deps: { git: { book: b, helper }, store, asker: () => asker }, turnOf: () => A }) as unknown as FactoryRuns;
     expect(runs.gitAs('/srv/wt/a/src')?.GH_TOKEN).toBe(TOKEN_A);
+    // Windows' paths too, whichever computer the tests run on.
+    expect(runs.gitAs('C:\\wt\\a\\src')?.GH_TOKEN).toBe(TOKEN_A);
+    expect(runs.gitAs('C:\\wt\\ab')).toBeUndefined();
     asker = B;
     expect(runs.gitAs('/srv/wt/a')?.GH_TOKEN).toBe(TOKEN_B);
+    // An unlocked sentinel is no member: the factory's own, whoever owns it.
+    b.setToken(FACTORY_GIT, TOKEN_F);
+    asker = `team:sn_1:${A}`;
+    expect(Object.assign(Object.create(runs) as FactoryRuns, { turnOf: () => '' }).gitAs('/srv/wt/a')?.GH_TOKEN).toBe(TOKEN_F);
+    // What a sentinel commits or merges (nobody asks) is the sentinel's, whoever's turn its chat had last.
+    asker = undefined;
+    const made = { getState: () => ({ projects: [{ workspaces: [{ id: 'w', kind: 'worktree', path: '/srv/wt/a', askedBy: { kind: 'member', id: `team:sn_1:${A}`, name: 'Ours', sentinel: true } }] }] }) };
+    const its = Object.assign(Object.create(FactoryRuns.prototype) as object, { deps: { git: { book: b, helper }, store: made, asker: () => undefined }, turnOf: () => A }) as unknown as FactoryRuns;
+    expect(its.gitAs('/srv/wt/a')?.GH_TOKEN).toBe(TOKEN_F);
     expect(runs.gitAs('/srv/wt/ab')).toBeUndefined();
     expect(runs.gitAs('/srv/app')).toBeUndefined();
   });

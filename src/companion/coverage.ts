@@ -152,6 +152,7 @@ export const PHONE: Record<Method, Side> = {
   'workspaces.archive': 'mac',
   'workspaces.moveCheck': 'mac',
   'workspaces.movePack': 'mac',
+  'workspaces.copyPack': 'mac',
   'workspaces.moveChunk': 'mac',
   'workspaces.moveReceive': 'mac',
   'workspaces.moveLand': 'mac',
@@ -477,10 +478,17 @@ export const PHONE: Record<Method, Side> = {
   'factory.follow': 'mac',
   'factory.unfollow': 'mac',
   'factory.sorting.set': 'mac',
+  // Your own agent's chat tools ask them: no screen does.
+  'factory.chats.list': 'mac',
+  'factory.chats.read': 'mac',
+  'factory.chats.search': 'mac',
+  'factory.chats.send': 'mac',
+  'factory.chats.wait': 'mac',
   'factory.slack.connect': 'mac',
   'factory.startChat': 'phone',
   'factory.slack.disconnect': 'mac',
   'factory.slack.take': 'mac',
+  'factory.slack.mine': 'mac',
 
   // ---- supporting Beluga: the star ask is the Mac's (it opens GitHub there)
   'support.answer': 'mac',
@@ -965,6 +973,12 @@ export const PHONE: Record<Method, Side> = {
   'usageGateway.check': 'mac',
   // BLG-101: the phone reads Honcho's picture of you (Settings › Memory); the rest of Honcho stays on the Mac.
   'honcho.picture': 'phone',
+  'voice.claude': 'mac',
+  'voice.claudeWarm': 'mac',
+  'voice.claudeStart': 'mac',
+  'voice.claudeWords': 'mac',
+  'voice.claudeStop': 'mac',
+  'voice.claudeCancel': 'mac',
   // Calls (BLG-706): the Mac's window makes the sound. The phone answers one on your Mac, declines
   // it, or hangs up; starting one, muting, sharing and the WebRTC setup are the Mac's.
   'calls.start': 'mac',
@@ -1033,6 +1047,11 @@ export const PHONE: Record<Method, Side> = {
   'sentinel.dataReveal': 'mac',
   // An action cell's button runs a sentinel with its row, as Run Now does from the phone.
   'sentinel.runRow': 'phone',
+  // Between a factory and its members' computers: the phone reads the copy its computer has.
+  'sentinel.syncList': 'mac',
+  'sentinel.syncRuns': 'mac',
+  'sentinel.syncMetric': 'mac',
+  'sentinel.syncNow': 'mac',
   'dashboard.refresh': 'phone',
   'dashboard.create': 'mac',
   'dashboard.update': 'mac',

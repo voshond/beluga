@@ -1168,6 +1168,14 @@ export class Session {
     return { own: { complete: (req) => own.complete({ ...req, for: at }), cwd: this.opts.agentCwd, ...(agent.model ? { model: agent.model } : {}) }, claude };
   }
 
+  /** Where a side call on an agent you picked for it goes: there alone, never to another when it isn't here or fails. */
+  private pickedRoute(agent: AgentRef, at: CallFor): SideRoute {
+    const route = this.sideRouteOn(agent, at);
+    if (route.own) return { own: route.own };
+    const runsHere = agent.runtime === CLAUDE_AGENT.runtime || !this.runtime || !this.opts.runtime;
+    return runsHere ? route : {};
+  }
+
   /** Claude's runtime is here and, when it can say, signed in (asked again after a minute). */
   private claudeSignedIn(): Promise<boolean> {
     const claude = this.runtimeOf(CLAUDE_AGENT.runtime);
@@ -1189,8 +1197,13 @@ export class Session {
     return routeSideCall(this.sideRoute({ project }), (on) => on.titlePlan?.(goal), undefined);
   }
 
-  /** Name a chat from its recent content with a separate side call. */
+  /**
+   * Name a chat from its recent content with a separate side call. A model you picked for names is the
+   * only one asked: when it can't answer, there is no name, and no other model is asked instead.
+   */
   async titleChat(content: string, channel?: string): Promise<string | undefined> {
+    const picked = this.store.getState().prefs.chatNameAgent;
+    if (picked) return routeSideCall(this.pickedRoute(picked, { channel }), (on) => on.titleChat?.(content, picked.model ?? ''), undefined);
     return routeSideCall(this.sideRoute({ channel }), (on) => on.titleChat?.(content), undefined);
   }
 
@@ -2053,7 +2066,7 @@ export class Session {
     this.sayWhoAnswers(from, body);
     // Your Claude asked from a workspace: follow the friend's Claude there (only from the one you asked).
     const channel = waiter?.mirror && waiter.peer === from && body.requester === this.selfId ? waiter.mirror : body.channel;
-    if (!this.workspaces?.deletedChannel(channel)) this.store.dispatch({ type: 'agent_event', owner: from, requestId: body.requestId, requester: body.requester, event: body.event, text: body.text, ts, channel, ...(body.slotWait ? { slotWait: body.slotWait } : {}), ...(body.agent ? { agent: body.agent } : {}), ...(body.via ? { via: body.via } : {}), ...(body.fromChat ? { fromChat: body.fromChat } : {}) });
+    if (!this.workspaces?.deletedChannel(channel)) this.store.dispatch({ type: 'agent_event', owner: from, requestId: body.requestId, requester: body.requester, event: body.event, text: body.text, ts, channel, ...(body.slotWait ? { slotWait: body.slotWait } : {}), ...(body.agent ? { agent: body.agent } : {}), ...(body.via ? { via: body.via } : {}), ...(body.fromChat ? { fromChat: body.fromChat } : {}), ...(body.ran ? { ran: body.ran } : {}) });
     if (!waiter || waiter.peer !== from || !['done', 'error', 'denied'].includes(body.event)) return;
     clearTimeout(waiter.timer);
     this.agentWaiters.delete(body.requestId);

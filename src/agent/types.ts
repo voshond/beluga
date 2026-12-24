@@ -51,6 +51,11 @@ export interface AgentRunInput {
   readonly sandbox?: boolean;
   /** The request's first answer, as soon as it's there (the run may stay open for background agents). */
   readonly onAnswered?: (text: string) => void;
+  /**
+   * Someone may answer from the message box: ask the agent for the next message it expects, and say
+   * it here once a turn has ended (BLG-1799). It can come after the run returned, or never. Unset: none is asked for.
+   */
+  readonly onSuggestion?: (text: string) => void;
   /** Asked by a guest invited into one project: the room tools (other people, their files, the room chat) are off. */
   readonly guest?: boolean;
   /** A friend's run with the board (BLG-701): which board tools ask you first ('writes': changes; 'all': every one). */
@@ -316,22 +321,22 @@ export interface SentinelTools {
    */
   create(draft: import('../core/sentinel/tool-draft.js').ToolDraft): string | Promise<string>;
   /** Runs it now. A paused one only from your own chats (it stays paused); never from a sentinel run or an external agent. */
-  run(ref: string): string;
+  run(ref: string): string | Promise<string>;
   /** Test its sources once, paused or not, without turning it on; what they find is kept → a preview. */
   test(ref: string): Promise<string>;
   /** Run a view source once, read-only, to look before writing a sentinel's query (the schema, a try) → its first rows. */
   trySource(source: unknown, project?: string): Promise<string>;
-  pause(ref: string): string;
+  pause(ref: string): string | Promise<string>;
   /** Turns a paused one on: your own agent in your chats only, never a sentinel run or an external agent. */
-  resume(ref: string): string;
+  resume(ref: string): string | Promise<string>;
   /** The whole sentinel, as material. */
   get(ref: string): string;
   /** Change it (a change to what it can do pauses one that was on); a source it adds or changes runs once first. */
   update(ref: string, patch: import('../core/sentinel/tool-draft.js').ToolPatch): string | Promise<string>;
   /** Delete it (through your approval: never in ALWAYS_OK). */
-  remove(ref: string): string;
+  remove(ref: string): string | Promise<string>;
   /** Its runs, newest first: id, when, how it ended, its line, whether its agent's chat is kept (BLG-577). */
-  runs(ref: string): string;
+  runs(ref: string): string | Promise<string>;
   /** Delete some of its runs' chats, or the runs themselves (through your approval, always) → what was done. */
   deleteRuns(ref: string, which: { readonly runs?: readonly string[]; readonly state?: string; readonly before?: string }, what: 'chat' | 'run'): Promise<string>;
   /** This conversation changes that sentinel (sentinel.ask): its id. */
@@ -675,6 +680,11 @@ export interface AgentPlace {
   readonly cwd: string;
   readonly additionalDirectories: readonly string[];
   readonly autoEdit: boolean;
+  /**
+   * A chat with no project: `cwd` is the folder Beluga made for this chat alone. Codex's sandbox lets your own
+   * run write there (sandbox.ts). It changes no permission mode and no policy, as `autoEdit` would.
+   */
+  readonly ownFolder?: OwnFolder;
   /** The agent that runs here (unset: your default). Each run from this place goes to its runtime. */
   readonly agent?: AgentRef;
   /** The conversation to continue: always one `agent`'s runtime made (see session-carry.ts resumeFor). */
@@ -729,6 +739,11 @@ export interface AgentPlace {
   readonly lean?: LeanPlace;
   /** A task holding its turn in the main folder (BLG-1068): its branch there. */
   readonly turn?: TurnPlace;
+}
+
+/** A chat's own folder (AgentPlace.ownFolder). `keep`: what stays read-only inside it, as Beluga runs git there: your projects' main folders, and the `.git` of worktrees. */
+export interface OwnFolder {
+  readonly keep: readonly string[];
 }
 
 /** What a fork brought from its owner's computer and what it left there (core/friend-share/carry.ts ForkNote). */
@@ -829,8 +844,8 @@ export interface AgentBackend {
   nameTask?(prompt: string, rule?: string): Promise<string>;
   /** A short name for a new plan from its goal (a small model names it; undefined when it couldn't). */
   titlePlan?(goal: string): Promise<string | undefined>;
-  /** A title from recent chat content. The call does not use the chat session. */
-  titleChat?(content: string): Promise<string | undefined>;
+  /** A title from recent chat content. The call does not use the chat session. `model`: the one you picked for names (empty: the agent's own default; unset: a small one). */
+  titleChat?(content: string, model?: string): Promise<string | undefined>;
   /** What a Slack thread hears when its chat's owner clicks Send: a short summary of the chat (a small model, agent/slack-summary.ts). */
   slackSummary?(content: string): Promise<string | undefined>;
   /** Answer in a friends' chat from its history (one turn, no tools; core/chat/claude.ts). */
@@ -1033,15 +1048,17 @@ export interface ChatTools {
   /** Settle this run's own chat when the run ends. Its answer says so, or it throws why it can't. */
   settle(): string;
   /** The chats this run may read, newest activity first. */
-  list(opts: { readonly query?: string; readonly state?: 'idle' | 'working' | 'archived'; readonly limit?: number }): string;
+  list(opts: { readonly query?: string; readonly state?: 'idle' | 'working' | 'archived'; readonly limit?: number }): string | Promise<string>;
   /** A page of one chat, oldest first. `after` is the `next` position of the page before; `around` centres the page on a position (a search hit). */
-  read(ref: string, opts: { readonly view?: 'messages' | 'activity'; readonly after?: string; readonly around?: string; readonly limit?: number }): string;
+  read(ref: string, opts: { readonly view?: 'messages' | 'activity'; readonly after?: string; readonly around?: string; readonly limit?: number }): string | Promise<string>;
   /** Past messages from the chats this run may read, the best one per chat (core/chat-links/recall.ts): each hit with its chat, when, and the lines around it. */
-  search(query: string, opts: { readonly state?: 'idle' | 'working' | 'archived'; readonly limit?: number; readonly order?: 'relevance' | 'newest' | 'oldest'; readonly after?: string; readonly before?: string }): string;
+  search(query: string, opts: { readonly state?: 'idle' | 'working' | 'archived'; readonly limit?: number; readonly order?: 'relevance' | 'newest' | 'oldest'; readonly after?: string; readonly before?: string }): string | Promise<string>;
   /** Merge a worktree of yours (a chat ref, a worktree id or name; none: this run's own) into its main folder. Your own runs only (core/chat-links/self-control.ts). */
   merge?(ref: string | undefined, opts: { readonly push?: boolean }): Promise<string>;
   /** Full Autopilot on or off in a chat of yours (none: this run's own). Your own runs only. */
   autopilot?(on: boolean, ref?: string): string;
+  /** Give this run's own chat another name, unless you named it yourself. Your own runs only, in a chat (a worktree's name is its branch), with automatic names on. */
+  rename?(name: string): Promise<string>;
   /** Archive any chat or worktree of yours, whatever started it (core/chat-links/put-away.ts). `stop`: also when it works. Your own runs only. */
   archive?(ref: string, opts: { readonly stop?: boolean }): Promise<string>;
   /** Bring an archived chat or worktree of yours back. Your own runs only. */

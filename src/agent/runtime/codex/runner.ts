@@ -333,7 +333,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
           const writableRoots = planning || !autoEdit ? (fixup ? [fixup] : []) : [cwd, ...extraDirs, ...(fixup ? [fixup] : [])];
           const gitDirs = writableRoots.includes(cwd) ? await worktreeGitDirs(cwd) : undefined;
           const launch = codexLaunch(input.launchArgs?.codex ?? []);
-          const confined = codexConfinement(origin, input.scope, { cwd, folders: [...extraDirs, ...(fixup ? [fixup] : [])], writable: writableRoots, yourServers, ...(gitDirs ? { gitDirs } : {}), ...(launch.fullAccess ? { fullAccess: true } : {}) });
+          const confined = codexConfinement(origin, input.scope, { cwd, folders: [...extraDirs, ...(fixup ? [fixup] : [])], writable: writableRoots, ...(place?.ownFolder && !planning && !askOnly && !input.dialogue?.readOnly ? { ownFolder: place.ownFolder } : {}), yourServers, handed: isYourRun(input), ...(gitDirs ? { gitDirs } : {}), ...(launch.fullAccess ? { fullAccess: true } : {}) });
           approval = approvalFor(confined.row, { planning, ...(input.askBeforeCommands ? { askBeforeCommands: true } : {}), ...(launch.neverAsks ? { neverAsks: true } : {}) });
           const routing = input.routing && confined.row.yourTools ? input.routing : undefined;
           if (!settled) {

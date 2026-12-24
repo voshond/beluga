@@ -76,6 +76,20 @@ describe('the Codex trust table', () => {
     expect(profile.filesystem).toMatchObject({ [main]: 'read', [path.resolve('/p/fix')]: 'write', '/h/.beluga': 'deny', [path.join('/h', '.ssh')]: 'deny', [`${main}/**/.env*`]: 'deny' });
   });
 
+  it('your own run reads what was handed over, nothing else of Beluga’s; a friend’s reads none of it', () => {
+    const belugaHome = mkdtempSync(path.join(os.tmpdir(), 'beluga-handed-'));
+    const kept = path.join(belugaHome, 'proof');
+    mkdirSync(kept);
+    const identity = path.join(belugaHome, 'identity.json');
+    writeFileSync(identity, 'synthetic-identity');
+    // Linux masks Beluga's home entry by entry around what is reopened (linuxFilesystem).
+    const hidden = process.platform === 'linux' ? identity : belugaHome;
+    const rules = (handed: boolean): Record<string, string> => (codexConfinement(handed ? 'own' : 'friend', 'full', { cwd: '/p/w', folders: [], writable: [], home: '/h', belugaHome, handed }).config[`permissions.${PROFILE}`] as { filesystem: Record<string, string> }).filesystem;
+    expect(rules(true)).toMatchObject({ [hidden]: 'deny', [kept]: 'read', [`${kept}/**/.env*`]: 'deny' });
+    expect(rules(false)[kept]).toBeUndefined();
+    rmSync(belugaHome, { recursive: true });
+  });
+
   it.skipIf(process.platform !== 'linux')('starts with system-tool reads and explicit shared folders, keeping credentials inside them blocked', () => {
     const c = codexConfinement('friend', 'folder', { cwd: '/h/work', folders: ['/h/.config'], writable: ['/h/work'], home: '/h', belugaHome: '/h/.beluga' });
     const p = c.config[`permissions.${PROFILE}`] as { filesystem: Record<string, string> };
@@ -274,6 +288,38 @@ describe.skipIf(!codex || !['darwin', 'linux'].includes(process.platform))("Code
     expect(out).toContain('worktree-notes');
     expect(out.match(/private-denied/g)).toHaveLength(2);
     expect(out).not.toContain('private-readable');
+  });
+
+  it("your own run writes in its chat's own folder, nothing else of Beluga's; nobody else's run does", () => {
+    const belugaHome = path.join(dir, 'chat-home', '.beluga');
+    const chat = path.join(belugaHome, 'chats', 'chat-1');
+    const other = path.join(belugaHome, 'chats', 'chat-2');
+    mkdirSync(path.join(chat, '.beluga', 'scratch'), { recursive: true });
+    mkdirSync(other);
+    // There at the run's start, as on a real computer: Linux masks what is there then (linuxFilesystem).
+    writeFileSync(path.join(belugaHome, 'settings.json'), '{}');
+    writeFileSync(path.join(chat, '.env'), 'API_TOKEN=nope');
+    // A git pointer left in the chat's folder that names all of Beluga's home: it opens nothing.
+    mkdirSync(path.join(chat, 'fake-git'));
+    writeFileSync(path.join(chat, 'fake-git', 'commondir'), belugaHome);
+    writeFileSync(path.join(chat, '.git'), 'gitdir: fake-git\n');
+    // A project of yours cloned in there, and a worktree: Beluga runs git in them, so what names their config stays out of reach.
+    const repo = path.join(chat, 'repo');
+    mkdirSync(path.join(repo, '.git'), { recursive: true });
+    mkdirSync(path.join(chat, 'wt'));
+    writeFileSync(path.join(chat, 'wt', '.git'), 'gitdir: elsewhere\n');
+    const place = { cwd: chat, folders: [], writable: [], ownFolder: { keep: [repo, path.join(chat, 'wt', '.git')] }, belugaHome };
+    const tries = `for f in .beluga/scratch/a.txt repo/.git/config wt/.git wt/c.txt '${other}/b.txt' '${belugaHome}/settings.json'; do if echo x 2>/dev/null > "$f"; then echo "wrote $(basename "$f")"; else echo "denied $(basename "$f")"; fi; done 2>/dev/null; cat .env 2>/dev/null || echo env-denied`;
+    const own = inCodexSandbox(codex!, codexConfinement('own', 'full', place).config, chat, tries);
+    expect(own).toContain('wrote a.txt');
+    expect(own).toContain('denied config');
+    expect(own).toContain('denied .git');
+    expect(own).toContain('wrote c.txt');
+    expect(own).toContain('denied b.txt');
+    expect(own).toContain('denied settings.json');
+    expect(own).toContain('env-denied');
+    const { ownFolder: _own, ...without } = place;
+    for (const [origin, scope] of [['friend', 'folder'], ['friend', 'full'], ['agent', 'folder']] as const) expect(codexConfinement(origin, scope, place)).toEqual(codexConfinement(origin, scope, without));
   });
 
   it('a shared config folder does not expose credentials inside it or other private home files', () => {

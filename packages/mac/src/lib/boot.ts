@@ -9,6 +9,7 @@ import { unreachableDetail } from './unreachable.js';
 import { bootMode, inShell, native, remoteApp, appInvoke } from './boot-mode.js';
 import { deviceReach } from './device-bridge.js';
 import { uploadFile } from './web-files.js';
+import { untag } from '@beluga/machines/attention.js';
 import { machineSocketUrl } from '../machines/pane-model.js';
 import { t } from '../i18n/index.js';
 import { keyPlatform } from './shortcuts-model.js';
@@ -113,7 +114,8 @@ export function capabilities(setZoom: (dir: 'in' | 'out' | 'reset') => { ok: boo
       if (test) playTestSound(n);
       // A friend's request, or (with on-screen popups on) only what Claude needs from you: the
       // floating pop-up shows it (gateway/popup-bridge.ts) instead of a banner, so only its sound here.
-      if (inApp() && ((n.approval && n.task) || raw.popup)) {
+      // Another computer's (its tag says so) isn't in this one's pop-up: that one gets the banner.
+      if (inApp() && !untag(n.approval).machine && ((n.approval && n.task) || raw.popup)) {
         const { playSound } = await import('./sounds/player.js');
         const { DEFAULT_SOUND, DEFAULT_VOLUME, NO_SOUND } = await import('@beluga/shared/notify-sound.js');
         void playSound(n.tone ?? (n.sound ? DEFAULT_SOUND : NO_SOUND), n.volume ?? DEFAULT_VOLUME).catch(() => undefined);

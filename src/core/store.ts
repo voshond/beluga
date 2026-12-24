@@ -21,6 +21,8 @@ import type { EnvChange } from '../workspaces/env.js';
 import type { EnvSendAsk } from '../shared/env-send.js';
 import type { PlaceRun, PlaceRunsSlice } from '../shared/place-runs.js';
 import type { AppUpdateAsk } from '../machines/app-update.js';
+import type { RanOn } from '../shared/factory.js';
+import { dismissedAfterHealth } from '../shared/factory-health.js';
 import type { PortForward, PortShare } from '../shared/forwards.js';
 import type { Bitmap } from '../image/bitmap.js';
 import { type CollabAction, type CollabState, initialCollab, reduceCollab } from './collab-store.js';
@@ -150,6 +152,8 @@ export type LogItem =
       readonly requester?: string;
       /** The agent doing the run (left out: Claude, from before agents were named). */
       readonly agent?: AgentRef;
+      /** On a factory: whose turn it was, and the account and model it ran on (BLG-1766). */
+      readonly ran?: RanOn;
       /** What was asked, once known (sent with the "queued" event, for the queue). */
       readonly prompt?: string;
       /** BLG-149: an agent in another chat asked, not a person. The chat shows `prompt` as a card with this source. */
@@ -365,6 +369,8 @@ export interface Approval {
   readonly factory?: { readonly id: string; readonly chat: string };
   /** That agent's command: Allow for this message (answer `message`) covers its other commands in the project for that message. */
   readonly message?: boolean;
+  /** Another computer of yours asks (core/gateway/own-approvals.ts): its card's id there. Your phone hears it from that one. */
+  readonly mirror?: string;
 }
 
 /** A pending Toolbox suggestion: a tool an agent proposed. */
@@ -548,8 +554,10 @@ export interface Prefs {
   readonly prTitleRule?: string;
   /** How a new worktree is named from its first message, for projects without a rule of their own. */
   readonly worktreeNameRule?: string;
-  /** A small model titles a new chat from its first message (core/workspace-controller.ts); off: the title is that message's start. */
-  readonly generateChatTitles: boolean;
+  /** A small model names a new chat from its first message (core/workspace-controller.ts) and its agent may rename it; off: the name is that message's start. */
+  readonly nameChats: boolean;
+  /** Who names chats (unset: Haiku, or the small model of your default agent). */
+  readonly chatNameAgent?: AgentRef;
   /** Your naming rules per project (by project name), over the rules above and the project's beluga.json. */
   readonly projectNaming?: Readonly<Record<string, NamingRules>>;
   /** Checks after a merge whose failure doesn't fail the deploy, per project (by project name; core/ci/deploy.ts checkKey). */
@@ -627,6 +635,8 @@ export interface Prefs {
   readonly initiativeModel: string;
   /** The model of a sentinel's agent step that picked none, when your agent is Claude ('' : your default). */
   readonly sentinelModel: string;
+  /** Your agent suggests your next message as grey text in the empty box, after a turn you sent (BLG-1799). Each is a short request that counts toward your usage. */
+  readonly promptSuggestions: boolean;
   /** A file previewed in the Mac app's panel (Files, Scratch) wraps its long lines; off, they scroll sideways. Kept per computer. */
   readonly panelWrap: boolean;
   /** A project chat's agent can turn the conversation into a plan of the chat's own, and close it (plan_open, plan_close). Off by default. */
@@ -753,8 +763,8 @@ export type View =
   | { readonly kind: 'sentinel_run'; readonly runId: string }
   /** Sentinel › Dashboard (docs/sentinel.md §10): your dashboards, one open (none: the first). */
   | { readonly kind: 'dashboard'; readonly id?: string }
-  /** The Sentinel chat (docs/sentinel.md §12), one of its conversations (none: the first), docked beside Sentinel's page, or beside a sentinel's own page (`about`, its id) when you asked from there. */
-  | { readonly kind: 'sentinel_chat'; readonly chat?: string; readonly about?: string }
+  /** The Sentinel chat (docs/sentinel.md §12), one of its conversations (none: the first), docked beside Sentinel's page, or beside a sentinel's own page (`about`, its id) when you asked from there, or beside a dashboard (`board`, its id; '' the first). */
+  | { readonly kind: 'sentinel_chat'; readonly chat?: string; readonly about?: string; readonly board?: string }
   | { readonly kind: 'initiatives' }
   | { readonly kind: 'initiative_page'; readonly slug: string; readonly chat?: string }
   /** The people directory across initiatives (docs/initiatives.md §9). */
@@ -900,6 +910,8 @@ export interface DomainState extends PlaceRunsSlice, CollabState, WorkState, Net
   readonly compactions: Readonly<Record<string, Compaction>>;
   /** Side questions (/btw) per conversation, while they're open. */
   readonly btw: Readonly<Record<string, Btw>>;
+  /** Your next message as your agent suggests it, per conversation: from a turn's end until the next one is asked for (BLG-1799). */
+  readonly suggestions: Readonly<Record<string, string>>;
   /** Env changes found in a worktree that's about to be archived or deleted. */
   readonly envChanges: Readonly<Record<string, readonly EnvChange[]>>;
   /** Worktrees whose env files changed and the main folder doesn't have it: copy it there, or keep it here (BLG-369). */
@@ -1021,7 +1033,7 @@ export type Action =
   /** `itemId` (stamped before reducing) names the chat item a new run creates. */
   | { type: 'agent_learned'; owner: string; requestId: string; mark: LearnedMark }
   | { type: 'agent_learned_undone'; itemId: string; markId: string; at: number }
-  | { type: 'agent_event'; owner: string; requestId: string; requester: string; event: AgentEventKind; text: string; ts: number; channel?: string; itemId?: string; slotWait?: SlotWait; agent?: AgentRef; via?: MessageVia; fromChat?: { origin: ChatOrigin; text: string } }
+  | { type: 'agent_event'; owner: string; requestId: string; requester: string; event: AgentEventKind; text: string; ts: number; channel?: string; itemId?: string; slotWait?: SlotWait; agent?: AgentRef; via?: MessageVia; fromChat?: { origin: ChatOrigin; text: string }; ran?: RanOn }
   /** One owner's waiting requests in a conversation, in their new order (see orderQueued). */
   | { type: 'queue_order'; owner: string; ids: readonly string[] }
   | { type: 'projects'; projects: readonly Project[]; groups?: readonly ProjectGroup[]; order?: readonly string[]; hidden?: readonly string[] }
@@ -1076,6 +1088,8 @@ export type Action =
   | { type: 'context_reset'; channel: string }
   /** A conversation's side question (/btw) changed; none: it was closed. */
   | { type: 'btw'; channel: string; btw?: Btw }
+  /** Your agent suggested your next message in a conversation; none: it no longer holds. */
+  | { type: 'suggestion'; channel: string; text?: string }
   /** What the attached screens look at changed (see core/attention.ts). */
   | { type: 'attention'; attention: Attention }
   | { type: 'my_shares'; shares: readonly MyShare[] }
@@ -1140,7 +1154,7 @@ export const DEFAULT_PREFS: Prefs = {
   autoSetup: true,
   claudeFromPath: false,
   branchPrefix: BRANCH_PREFIX_DEFAULT,
-  generateChatTitles: false,
+  nameChats: true,
   contextMeter: true,
   autoCompact: false,
   autoCompactAt: AUTO_COMPACT_DEFAULT,
@@ -1179,6 +1193,7 @@ export const DEFAULT_PREFS: Prefs = {
   reflectionSkillModel: REFLECTION_SKILL_MODEL_DEFAULT,
   initiativeModel: INITIATIVE_MODEL_DEFAULT,
   sentinelModel: SENTINEL_MODEL_DEFAULT,
+  promptSuggestions: true,
   panelWrap: true,
   chatPlans: false,
   writingStyle: WRITING_STYLE_DEFAULT,
@@ -1200,7 +1215,7 @@ export const DEFAULT_PREFS: Prefs = {
 
 /** The preference fields out of saved settings. */
 export function prefsFrom(settings: Partial<Settings>): Prefs {
-  const picked = Object.fromEntries(Object.keys(DEFAULT_PREFS).concat(['model', 'effort', 'defaultAgent', 'projectAgents', 'buildWith', 'prTitleRule', 'worktreeNameRule', 'projectNaming', 'uncountedChecks', 'shell', 'projectsHome']).filter((k) => settings[k as keyof Settings] !== undefined).map((k) => [k, settings[k as keyof Settings]]));
+  const picked = Object.fromEntries(Object.keys(DEFAULT_PREFS).concat(['model', 'effort', 'defaultAgent', 'projectAgents', 'buildWith', 'prTitleRule', 'worktreeNameRule', 'chatNameAgent', 'projectNaming', 'uncountedChecks', 'shell', 'projectsHome']).filter((k) => settings[k as keyof Settings] !== undefined).map((k) => [k, settings[k as keyof Settings]]));
   return { ...DEFAULT_PREFS, ...picked };
 }
 
@@ -1219,6 +1234,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     context: {},
     compactions: {},
     btw: {},
+    suggestions: {},
     envChanges: {},
     envAsks: {},
     envSends: [],
@@ -1384,6 +1400,13 @@ function reduceLearned(state: DomainState, action: Extract<Action, { type: 'agen
   return { ...state, log: state.log.map((l, i) => (i === idx ? { ...item, learned } : l)) };
 }
 
+/** A conversation's suggested next message set, or (no text) gone. The same state when nothing changes. */
+function withSuggestion(state: DomainState, channel: string, text?: string): DomainState {
+  if (state.suggestions?.[channel] === text) return state;
+  const { [channel]: _gone, ...rest } = state.suggestions ?? {};
+  return { ...state, suggestions: text ? { ...rest, [channel]: text } : rest };
+}
+
 function reduceAgent(state: DomainState, raw: Extract<Action, { type: 'agent_event' }>): DomainState {
   const a = { ...raw, text: clean(raw.text) };
   const idx = state.log.findIndex((l) => l.type === 'agent' && l.requestId === a.requestId && l.owner === a.owner);
@@ -1455,6 +1478,7 @@ function reduceAgent(state: DomainState, raw: Extract<Action, { type: 'agent_eve
     ...(read ? { readAt: a.ts } : {}),
     // Any event may name the agent (the first one an older card saw may not have).
     ...(a.agent ? { agent: a.agent } : {}),
+    ...(a.ran ? { ran: a.ran } : {}),
     ...(a.fromChat ? { origin: a.fromChat.origin, prompt: clean(a.fromChat.text) } : {}),
   } satisfies LogItem;
   const log = existing ? state.log.map((l, i) => (i === idx ? updated : l)) : appendLog(state.log, updated);
@@ -1668,7 +1692,8 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'agent_event':
       if (action.event === 'usage') return state;
       if (action.event === 'context' || action.event === 'compact') return reduceContext(state, action);
-      return reduceAgent(state, action);
+      // Something new was asked here: the suggested next message was for the turn before it.
+      return reduceAgent(action.event === 'started' || action.event === 'queued' ? withSuggestion(state, action.channel ?? 'room') : state, action);
     case 'approval_add':
       return {
         ...state,
@@ -1797,9 +1822,10 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       // The Shared files list updates live while you're looking at it.
       return next.browser.at ? next : { ...next, browser: { ...next.browser, rows: rootRows(next) } };
     }
+    case 'factories':
+      return { ...state, ...reduceWork(state, action), dismissedNeeds: dismissedAfterHealth(state.dismissedNeeds, action.factories) };
     case 'notice_add':
     case 'askers':
-    case 'factories':
     case 'away_threads':
     case 'notice_read':
     case 'notice_unread':
@@ -1842,6 +1868,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'net_call_notes':
     case 'net_missed_calls':
     case 'net_off':
+    case 'net_down':
       return { ...state, ...reduceNetwork(state, action) };
     case 'support':
       return { ...state, support: action.support };
@@ -1865,6 +1892,8 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       const { [action.channel]: _gone, ...rest } = state.btw ?? {};
       return { ...state, btw: action.btw ? { ...rest, [action.channel]: action.btw } : rest };
     }
+    case 'suggestion':
+      return withSuggestion(state, action.channel, action.text);
     case 'slack':
     case 'slack_mention':
       return { ...state, ...reduceSlack(state, action) };
