@@ -3,6 +3,7 @@ import type { DomainState } from '../core/store.js';
 import { githubId, globalShellId, globalShellNumber, isGlobalShell, isOutputTerm, runId, setupId, shellId, terminalLabel } from '../shared/terminal-keys.js';
 import type { PtyProcess, TerminalManager } from '../terminal/pty-host.js';
 import { TERM_COALESCE_MS, TERM_PIECE, type MacFrame, type TerminalView } from './protocol.js';
+import { runKeysOf } from '../ui/workspace-models.js';
 import { THE_COMPUTER, YOUR_COMPUTER } from '../shared/assistant.js';
 
 /**
@@ -42,9 +43,9 @@ const realOf = (p: string): string => {
 /** A workspace server's output tab (Show Output), `<wsId>:out:<port>`. */
 const outputOf = (wsId: string, key: string): boolean => key.startsWith(`${wsId}:out:`) && isOutputTerm(key);
 
-/** The terminal keys of a workspace: its shell, setup, run and GitHub step while they exist, its servers' output, and shells started in its folder. */
+/** The terminal keys of a workspace: its shell, setup, run (a chat's worktrees' too) and GitHub step while they exist, its servers' output, and shells started in its folder. */
 export function keysOf(state: DomainState, terminals: TerminalManager | undefined, ws: Ws): string[] {
-  const own = [shellId(ws.id), setupId(ws.id), runId(ws.id), githubId(ws.id)].filter((k) => k in state.terminals);
+  const own = [shellId(ws.id), setupId(ws.id), ...runKeysOf(state.projects, ws), githubId(ws.id)].filter((k) => k in state.terminals);
   own.push(...Object.keys(state.terminals).filter((k) => outputOf(ws.id, k)));
   const dir = realOf(ws.path);
   const extra = (terminals?.list() ?? [])

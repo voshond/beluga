@@ -5,6 +5,7 @@ import type DHT from 'hyperdht';
 import type { KeyPair, NoiseSocket } from 'hyperdht';
 import { type DeviceKeys, hex, isDriven, kindOf, roleOf } from '../companion/device-crypto.js';
 import { DialError, type NoiseStream, type OpenLan, type OpenRelay, dialMac, dialTailnet } from '../companion/dial.js';
+import type { ItemPick } from '../shared/factory.js';
 import { nodeOpenLan, tailnetProblem } from './tailnet-dial.js';
 import { type DeviceBook, deviceId } from '../companion/devices.js';
 import type { DeviceCert, DeviceReach, PhoneComputer } from '../companion/protocol.js';
@@ -150,6 +151,8 @@ export interface PhoneMember {
   readonly asker: AskedBy;
   readonly refuses: (method: string, args: readonly unknown[]) => string | undefined;
   readonly hidden: () => ReadonlySet<string>;
+  /** What their messages in a chat run with (BLG-1766): the chat's record may hold another member's. */
+  readonly pick: (channel: string) => ItemPick | undefined;
 }
 
 export interface MachinesOptions {
@@ -497,6 +500,7 @@ export class Machines {
       asker: { kind: 'member', id: peerId, name },
       refuses: (method, args) => (f.refuses ? f.refuses(peerId, method, args) : 'This factory isn’t ready yet.'),
       hidden: () => f.hidden?.(peerId) ?? new Set<string>(),
+      pick: (channel) => f.pick?.(peerId, channel),
     };
   }
 
@@ -818,7 +822,11 @@ export class Machines {
     try {
       stream = await dialTailnet(tailnet, this.opts.openLan ?? nodeOpenLan, keyPair, Buffer.from(r.address, 'hex'));
     } catch (err) {
-      this.aways.dialed(deviceId(r.cert), (err as { code?: unknown }).code === 'ECONNREFUSED');
+      const id = deviceId(r.cert);
+      this.aways.dialed(id, (err as { code?: unknown }).code === 'ECONNREFUSED');
+      // Its door doesn't open now: a link that still looks open is asked too, so the factory doesn't show online for nothing.
+      const link = this.factoryLinks.get(id);
+      if (link?.open) link.check();
       throw new Error(await tailnetProblem(r.name, err, this.opts.onTailnet));
     }
     const socket = fromStream(stream as unknown as Duplex, { maxBytes: MAX_LINK_BYTES, open: true, compress: true });
@@ -1256,6 +1264,11 @@ export class Machines {
       const link = this.factoryLink(deviceId(r.cert));
       if (!link.open) void link.ready().catch(() => undefined);
     }
+  }
+
+  /** This computer woke or its network changed (Tailscale off or on): each factory's link is checked, or tried again, now. */
+  networkChanged(): void {
+    for (const link of this.factoryLinks.values()) link.check();
   }
 
   /** A factory's link pushed its view (or went): kept, the book follows its name, and the screens hear at once. */

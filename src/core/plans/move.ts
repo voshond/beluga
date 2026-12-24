@@ -1,4 +1,5 @@
 import type { CarriedFile, Issue } from '../board/model.js';
+import type { HandedCarry } from '../handed-files.js';
 import type { LogItem } from '../store.js';
 import { type MilestoneRun, type Plan, type PlanBody, type PlanMove, allTasks } from './model.js';
 import type { PlanView } from './progress.js';
@@ -19,6 +20,8 @@ export interface PlanPackage {
   readonly home: { readonly name: string; readonly items: readonly LogItem[] };
   /** Its board tasks (its own and its epics). */
   readonly issues: readonly Issue[];
+  /** What its agents handed each other (a check's screenshots): kept with the plan or a task of it (handed-files.ts). */
+  readonly handed?: readonly HandedCarry[];
   /** Their proof files that came along (by proof id). */
   readonly files: Readonly<Record<string, CarriedFile>>;
   /** The project it's in, as the other computer finds it (by origin, else by name). */

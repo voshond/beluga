@@ -26,12 +26,23 @@ export interface ChatToolsDeps {
   readonly load?: (channel: string) => void;
   /** The run's own chat: its search leaves it out, it has that conversation already. */
   readonly own?: string;
-  /** Every conversation a search reads, saved and archived ones too (Workbench.searchSources). Unset: what the log has. */
+  /** Every conversation a search reads, saved and archived ones too (Workbench.searchSources). Unset: what the log has, then `history`. */
   readonly sources?: () => readonly SearchSource[];
+  /** With no `sources`: the saved history of one of your chats that isn't in the log. */
+  readonly history?: (channel: string) => readonly LogItem[] | undefined;
   /** Sending from this run (service.ts): the run's own chat decides who sends. Unset: this run can't send. */
   readonly messages?: Pick<ChatTools, 'send' | 'wait'>;
   /** Settles the run's own chat when the run ends (core/triage); throws why it can't. */
   readonly settle?: () => void;
+  /** Leaves chats out of what list and search look through. Unset: none. */
+  readonly only?: (channel: string) => boolean;
+}
+
+/** The tools on what this computer holds: what they find is here, so it needs no wait. */
+export interface LocalChatTools extends ChatTools {
+  list(opts: Parameters<ChatTools['list']>[0]): string;
+  read(ref: string, opts: Parameters<ChatTools['read']>[1]): string;
+  search(query: string, opts: Parameters<ChatTools['search']>[1]): string;
 }
 
 type ChatItem = {
@@ -47,14 +58,14 @@ type ChatItem = {
 };
 
 const NO_SENDS_HERE = 'requester_refused: this run cannot send to chats.';
-const DEFAULT_CHATS = 50;
+export const DEFAULT_CHATS = 50;
 const DEFAULT_ITEMS = 50;
-const MAX_ITEMS = 200;
+export const MAX_ITEMS = 200;
 const MAX_ITEM_CHARS = 4000;
 /** A page ends early past this, so that no harness cuts a tool's answer on its own. */
 const MAX_PAGE_CHARS = 40_000;
 const SECRET_HIDDEN = '[secret path hidden]';
-const DEFAULT_HITS = 10;
+export const DEFAULT_HITS = 10;
 export const MAX_SEARCH_HITS = 25;
 /** The excerpt around a match and the messages either side of it: the top hit gets more of both. */
 const TOP_HIT_CHARS = 600;
@@ -89,7 +100,7 @@ export const REFUSAL_WORDS: Readonly<Record<ChatRefusal, string>> = {
   view_only: 'your role in this shared chat is view, so you cannot send to it.',
 };
 
-export function chatToolsOf(deps: ChatToolsDeps): ChatTools {
+export function chatToolsOf(deps: ChatToolsDeps): LocalChatTools {
   return {
     chain: deps.chain,
     ...(deps.messages ? {} : { readsOnly: true }),
@@ -100,28 +111,44 @@ export function chatToolsOf(deps: ChatToolsDeps): ChatTools {
       deps.settle();
       return 'The chat settles when this turn ends with success. It is not settled yet. A new message in the chat cancels this.';
     },
-    list: (opts) => listChats(deps, opts),
-    read: (ref, opts) => readChat(deps, ref, opts),
-    search: (query, opts) => searchChats(deps, query, opts),
+    list: (opts) => dataBlock({ chats: chatRows(deps, opts) }),
+    read: (ref, opts) => dataBlock(chatPage(deps, ref, opts)),
+    search: (query, opts) => dataBlock(searchFound(deps, query, opts)),
   };
 }
 
-function listChats(deps: ChatToolsDeps, opts: Parameters<ChatTools['list']>[0]): string {
+export interface ChatRow {
+  readonly ref: string;
+  readonly link: string | undefined;
+  readonly title: string | undefined;
+  readonly kind: string;
+  readonly state: string;
+  readonly lastActivity: string;
+}
+
+/** A search hit as a factory answers it (shared/factory-chats.ts). */
+export interface ChatHit extends ChatRow {
+  readonly matches: number;
+  readonly excerpts: ReadonlyArray<{ readonly pos: string | undefined; readonly after?: string; readonly ts: string; readonly author: string; readonly text: string }>;
+}
+
+/** The chats this run may read, newest activity first. */
+export function chatRows(deps: ChatToolsDeps, opts: Parameters<ChatTools['list']>[0]): ChatRow[] {
   const state = deps.state();
   const words = opts.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const latest = latestActivity(state.log);
-  const chats = addressableChats(state)
-    .filter((c) => chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
+  return addressableChats(state)
+    .filter((c) => deps.only?.(c.channel) !== false && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
     .map((c) => ({ ...c, chat: resolveChat(state, { owner: c.owner, channel: c.channel }) }))
     .filter(({ chat }) => (!opts.state || chat.state === opts.state) && words.every((w) => chat.title?.toLowerCase().includes(w)))
     .map(({ ref, owner, channel, chat, createdAt }) => ({ at: latest.get(channel) ?? createdAt ?? 0, row: { ref, link: chatLink({ owner, channel }), title: chat.title, kind: chat.kind, state: chat.state } }))
     .sort((a, b) => b.at - a.at)
     .slice(0, Math.min(opts.limit ?? DEFAULT_CHATS, MAX_ITEMS))
     .map(({ at, row }) => ({ ...row, lastActivity: new Date(at).toISOString() }));
-  return dataBlock({ chats });
 }
 
-function readChat(deps: ChatToolsDeps, text: string, opts: Parameters<ChatTools['read']>[1]): string {
+/** A page of one chat; throws the refusal when this run may not read it. */
+export function chatPage(deps: ChatToolsDeps, text: string, opts: Parameters<ChatTools['read']>[1]) {
   const ref = refOf(text);
   const access = chatAccessOf(deps.state(), { requester: deps.requester, ref, action: 'read' });
   if (!access.allow) throw new Error(`${access.code}: ${REFUSAL_WORDS[access.code]}`);
@@ -132,7 +159,7 @@ function readChat(deps: ChatToolsDeps, text: string, opts: Parameters<ChatTools[
   const limit = Math.min(opts.limit ?? DEFAULT_ITEMS, MAX_ITEMS);
   const from = startOf(items, opts, limit);
   const { page, next } = pageOf(items.slice(from), limit);
-  return dataBlock({ ref, title: resolveChat(state, parsed).title, view: opts.view ?? 'messages', source: access.source, total: items.length, items: page, ...(next ? { next } : {}) });
+  return { ref, title: resolveChat(state, parsed).title, view: opts.view ?? 'messages', source: access.source, total: items.length, items: page, ...(next ? { next } : {}) };
 }
 
 /** Where a page starts: after `after`, or with `around` in its middle. */
@@ -148,7 +175,7 @@ function startOf(items: readonly ChatItem[], opts: Parameters<ChatTools['read']>
   return at + 1;
 }
 
-type SearchRow = {
+export type SearchRow = {
   readonly ref: string;
   readonly link?: string;
   readonly title?: string;
@@ -174,10 +201,9 @@ const BROADEN = 'Try fewer words, other words or a shorter form of one ("deploy"
 /**
  * Past messages from the chats this run may read, the way read_chat reads them (each hit opens with
  * read_chat), ranked by recall.ts: the best one in each chat. What the run may not read, its own
- * chat, notices and runs that never answered are left out before any cap. Capped in hits and in
- * characters, secrets redacted.
+ * chat, notices and runs that never answered are left out before any cap. Secrets redacted.
  */
-function searchChats(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTools['search']>[1]): string {
+function recalled(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTools['search']>[1]) {
   const state = deps.state();
   const now = Date.now();
   const after = opts.after === undefined ? undefined : timeBound(opts.after, now);
@@ -186,17 +212,23 @@ function searchChats(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTo
   const asks = new Set(state.assistant.chats.filter((c) => c.ask).map((c) => c.channel));
   const readable = new Map(
     addressableChats(state)
-      .filter((c) => !(c.owner === state.selfId && (c.channel === deps.own || asks.has(c.channel))) && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
+      .filter((c) => deps.only?.(c.channel) !== false && !(c.owner === state.selfId && (c.channel === deps.own || asks.has(c.channel))) && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
       .filter((c) => !opts.state || resolveChat(state, c).state === opts.state)
       .map((c) => [c.channel, c]),
   );
   const items = new Map<string, ChatItem[]>();
-  for (const source of deps.sources?.() ?? sourcesOf(state.log)) {
+  for (const source of deps.sources?.() ?? sourcesOf(state, [...readable.values()], deps.history)) {
     if (!readable.has(source.channel)) continue;
     items.set(source.channel, [...(items.get(source.channel) ?? []), ...source.items.flatMap((l) => itemsFrom(l, 'messages', redactSecrets, Infinity))]);
   }
   const chats = [...items].map(([channel, messages]) => ({ key: channel, title: resolveChat(state, readable.get(channel)!).title ?? '', messages: messages.map((m) => ({ ts: Date.parse(m.ts), author: m.author, text: m.text })) }));
   const found = recall(chats, query, { ...(opts.order ? { order: opts.order } : {}), ...(after !== undefined ? { after } : {}), ...(before !== undefined ? { before } : {}) });
+  return { state, readable, items, found };
+}
+
+/** This computer's answer to search_chats: capped in hits and in characters. */
+export function searchFound(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTools['search']>[1]) {
+  const { state, readable, items, found } = recalled(deps, query, opts);
   const limit = Math.min(opts.limit ?? DEFAULT_HITS, MAX_SEARCH_HITS);
   const hits: SearchRow[] = [];
   let chars = 0;
@@ -212,7 +244,18 @@ function searchChats(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTo
     : found.loosened
       ? 'No message had all the words, so this search was loosened: each hit has some of them (see matched), most words first.'
       : undefined;
-  return dataBlock({ query, order: opts.order ?? 'relevance', ...(found.loosened && hits.length ? { loosened: true } : {}), ...(note ? { note } : {}), hits, ...(found.matches.length > hits.length ? { moreChats: found.matches.length - hits.length } : {}) });
+  return { query, order: opts.order ?? 'relevance', ...(found.loosened && hits.length ? { loosened: true } : {}), ...(note ? { note } : {}), hits, ...(found.matches.length > hits.length ? { moreChats: found.matches.length - hits.length } : {}) };
+}
+
+/** The same search in the shape a factory sends to its member (factory/chats-here.ts). */
+export function chatHits(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTools['search']>[1]): ChatHit[] {
+  const { state, readable, items, found } = recalled(deps, query, opts);
+  return found.matches.slice(0, Math.min(opts.limit ?? DEFAULT_HITS, MAX_SEARCH_HITS)).map((match) => {
+    const row = hitRow(state, readable.get(match.key)!, match, items.get(match.key)!, found.loosened, false);
+    const before = items.get(match.key)![match.index - 1]?.pos;
+    const excerpt = { pos: row.pos, ...(before ? { after: before } : {}), ts: row.at, author: row.author, text: row.text };
+    return { ref: row.ref, link: row.link, title: row.title, kind: row.kind, state: row.state, lastActivity: row.at, matches: 1 + match.more, excerpts: [excerpt] };
+  });
 }
 
 /** A hit: its excerpt and the messages around it, wider for the top hit. */
@@ -250,11 +293,11 @@ const cut = (text: string, width: number): string => {
   return flat.length > width ? `${flat.slice(0, width)}…` : flat;
 };
 
-/** The log's conversations, one source each: a search where there is no Workbench to read saved ones. */
-function sourcesOf(log: readonly LogItem[]): SearchSource[] {
+/** These chats as the log has them, one source each, then your saved ones: a search where there is no Workbench. */
+function sourcesOf(state: DomainState, chats: readonly Readable[], history: ChatToolsDeps['history']): SearchSource[] {
   const byChannel = new Map<string, LogItem[]>();
-  for (const l of log) byChannel.set(l.channel, [...(byChannel.get(l.channel) ?? []), l]);
-  return [...byChannel].map(([channel, items]) => ({ channel, place: channel, items }));
+  for (const l of state.log) (byChannel.get(l.channel) ?? byChannel.set(l.channel, []).get(l.channel)!).push(l);
+  return chats.map(({ owner, channel }) => ({ channel, place: channel, items: byChannel.get(channel) ?? (owner === state.selfId ? history?.(channel) : undefined) ?? [] }));
 }
 
 /**
@@ -347,4 +390,4 @@ function pageOf(items: readonly ChatItem[], limit: number): { page: ChatItem[]; 
   return page.length < items.length ? { page, next: page.at(-1)!.pos } : { page };
 }
 
-const dataBlock = (data: unknown): string => `${DATA_NOTE}\n<chat_data>\n${fenced(JSON.stringify(data))}\n</chat_data>`;
+export const dataBlock = (data: unknown): string => `${DATA_NOTE}\n<chat_data>\n${fenced(JSON.stringify(data))}\n</chat_data>`;

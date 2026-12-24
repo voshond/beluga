@@ -11,9 +11,10 @@ import type { PendingQuestion } from '../core/collab-store.js';
 import type { TaskView as GwTask } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
 import { type Plan, isMultiRepo, planBranchFor, planMainMerge, planPrFor, planTitle, prRef, reviewState, shipOrder, shippedIn, stuckLine } from '../core/plans/model.js';
-import { firstLine, sentinelById } from '../core/sentinel/model.js';
+import { firstLine, isToldOf, sentinelById } from '../core/sentinel/model.js';
 import { type PlanView as PlanProgress, planView } from '../core/plans/progress.js';
 import { type NeedsYou, Topic } from './protocol.js';
+import { withoutMirrors } from '../machines/attention.js';
 import { factoryNeeds } from '../factory/needs.js';
 import { questionSteps } from './question-steps.js';
 import { laterUntil, mutedChat } from '../core/triage/facts.js';
@@ -912,7 +913,11 @@ export function waitingNeeds(state: DomainState): NeedsYou[] {
     ...promptItems(state.prompts),
     ...mainStuckItems(state),
     ...leftCopyItems(state),
-    ...factoryNeeds(state.factories),
+    ...factoryNeeds(state.factories, (n) => {
+      // An older factory sends every run: the copy of its sentinel here says whether it's told.
+      const s = n.ok ? sentinelById(state.sentinel, n.sentinel) : undefined;
+      return s !== undefined && !isToldOf(s, state.sentinel.runs.find((r) => r.id === n.id) ?? { state: 'done' });
+    }),
   ];
 }
 
@@ -951,7 +956,9 @@ export const needMatches = (id: string, need: string): boolean => id === need ||
  * decisions. What's in Later waits for its time (BLG-74), except `withLater`: inside its own chat.
  */
 export function needsYou(state: DomainState, opts: { readonly withLater?: boolean } = {}): NeedsYou[] {
-  const items = opts.withLater ? allNeeds(state) : neededNow(state);
+  // Another computer of yours asks: your phone hears it from that one, once (BLG-1786).
+  const own = withoutMirrors(state);
+  const items = opts.withLater ? allNeeds(own) : neededNow(own);
   // Oldest first; what has no time (Claude's questions) counts as just asked.
   const at = (n: NeedsYou): number => n.askedAt ?? Number.MAX_SAFE_INTEGER;
   return items.sort((a, b) => at(a) - at(b)).slice(0, 50);

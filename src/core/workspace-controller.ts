@@ -1338,6 +1338,7 @@ export class WorkspaceController {
       ...(also.length ? { alsoEdit: also } : {}),
       // Worktrees are disposable sandboxes, so edits there don't need approval; so is a task's own turn in the main folder (on its branch).
       autoEdit: at.kind === 'worktree' || ws.turnAt === 'holding',
+      ...(at === ws ? this.ownFolderOf(ws) : {}),
       ...(ws.turn && ws.turnAt === 'holding' ? { turn: { branch: ws.turn.branch } } : {}),
       // A project's main folder is questions only: work happens in worktrees (a chat's own, once it has one).
       ...(ws.askOnly && at === ws ? { askOnly: { project: this.deps.manager.list.find((p) => p.root && real(p.root) === real(ws.path))?.name ?? path.basename(ws.path), ...(ws.thread?.readOnly ? { stays: true } : {}) } } : {}),
@@ -1368,6 +1369,18 @@ export class WorkspaceController {
       // A plan's conversation, wherever it is (a main folder, a worktree, a chat in no project).
       ...(this.fixups.has(ws.id) ? { fixup: this.fixups.get(ws.id)! } : {}),
     };
+  }
+
+  /** The folder Beluga made for a chat with no project (AgentPlace.ownFolder): not one that is a project's main folder, or in one. */
+  private ownFolderOf(ws: Workspace): Pick<AgentPlace, 'ownFolder'> {
+    if (ws.askOnly || !this.deps.manager.madeFor(ws)) return {};
+    const dir = real(ws.path);
+    const roots = this.deps.manager.list.filter((p) => p.root).map((p) => real(p.root));
+    if (roots.some((root) => root === dir || insideFolder(root, dir))) return {};
+    const worktrees = this.deps.manager.list.flatMap((p) => p.workspaces).filter((w) => w.kind === 'worktree' && !w.archived).map((w) => path.join(real(w.path), '.git'));
+    const keep = [...roots, ...worktrees].filter((kept) => insideFolder(dir, kept));
+    // One git still lists with its folder gone can't be kept (Linux masks only what is there), and the run could make it again.
+    return keep.every((kept) => existsSync(kept)) ? { ownFolder: { keep } } : {};
   }
 
   /** A worktree forked from a friend's (BLG-1017): what came with it and what stayed with them, for its agent. */
@@ -1456,6 +1469,16 @@ export class WorkspaceController {
     this.deps.manager.setAgent(ws.id, agent);
     this.deps.manager.setCarry(ws.id, from);
     return true;
+  }
+
+  /** On a factory (BLG-1766): the pick of the member whose turn is next. An agent that can't read the session gets the recent conversation (withCarry). */
+  setPick(channel: string, pick: { readonly agent?: AgentRef | undefined; readonly model?: string | undefined; readonly effort?: string | null | undefined }): void {
+    const ws = this.inChannel(channel);
+    if (!ws) return;
+    this.deps.manager.setAgent(ws.id, pick.agent);
+    this.deps.manager.setModel(ws.id, pick.model);
+    this.deps.manager.setEffort(ws.id, pick.effort as Workspace['effort']);
+    this.show();
   }
 
   /**
@@ -1817,7 +1840,7 @@ export class WorkspaceController {
   /**
    * `quiet`: made for something else's page (a plan's conversation), so it doesn't take you there.
    * `titleFrom`: the first message, when `title` is only a quick one cut from it: a small model's
-   * title takes its place when it comes (Generate chat titles). Left out, `title` was given for itself and stays.
+   * title takes its place when it comes (Name chats automatically). Left out, `title` was given for itself and stays.
    */
   async newChat(projectId: string, title: string, inDir?: string, opts: { readonly quiet?: boolean; readonly dir?: string; readonly thread?: ThreadRecord; readonly titleFrom?: string; readonly agent?: AgentRef } = {}): Promise<Workspace | undefined> {
     const ws = await this.act("Couldn't start the chat", () => this.deps.manager.createChat(projectId, title, inDir, { ...(opts.dir ? { dir: opts.dir } : {}), ...(opts.thread ? { thread: opts.thread } : {}), ...(opts.agent ? { agent: opts.agent } : {}), ...withAsker(this.askedFor(opts.thread)) }), undefined, { later: true });
@@ -1851,10 +1874,10 @@ export class WorkspaceController {
 
   /**
    * The model's title for a chat just made under a quick one (`made`), unless it was renamed meanwhile
-   * (never fails the start). Only with Generate chat titles on, and not for a word or two: they say it all.
+   * (never fails the start). Only with Name chats automatically on, and not for a word or two: they say it all.
    */
   private async titleFromMessage(made: Workspace, message: string): Promise<void> {
-    if (!this.deps.store.getState().prefs.generateChatTitles || !hasWords(withoutImageLinks(message), TITLE_FROM_WORDS)) return;
+    if (!this.deps.store.getState().prefs.nameChats || !hasWords(withoutImageLinks(message), TITLE_FROM_WORDS)) return;
     const title = await this.modelTitle(`User: ${imageLinksAsWords(message).trim()}`.slice(0, TITLE_CONTENT_MAX), `${WS_PREFIX}${made.id}`).catch(() => undefined);
     if (title && this.deps.manager.find(made.id)?.name === made.name) await this.renameChat(made.id, cutAtWord(title, CHAT_TITLE_MAX));
   }
@@ -1870,10 +1893,26 @@ export class WorkspaceController {
   async renameChat(id: string, name: string): Promise<void> {
     try {
       this.deps.manager.rename(id, name, { automatic: true });
+      // Shown at once: the scan of every project can take a while.
+      this.show();
       await this.refresh();
     } catch {
       // Keeps its name.
     }
+  }
+
+  /** The chat's own agent renames it (rename_chat): an automatic name, so one you set stays. → its new name; throws why not. */
+  async renameByAgent(id: string, name: string): Promise<string> {
+    const ws = this.deps.manager.find(id);
+    if (ws?.kind !== 'chat') throw new Error('Only a chat can be renamed. The name of a worktree is also its branch: the user can rename it in the app.');
+    if (ws.nameSetByUser) throw new Error(`The user chose the name "${ws.name}", so it stays. The user can change it in the app.`);
+    const title = cutAtWord(name.replace(/\s+/g, ' ').trim(), CHAT_TITLE_MAX);
+    if (!hasWords(title, 1)) throw new Error('Give a name with words in it.');
+    this.deps.manager.rename(id, title, { automatic: true });
+    // The scan of every project comes after: the agent's turn doesn't wait for it.
+    this.show();
+    void this.refresh().catch(() => undefined);
+    return this.deps.manager.find(id)?.name ?? title;
   }
 
   /**

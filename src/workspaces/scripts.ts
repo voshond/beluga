@@ -27,6 +27,11 @@ export interface ProjectScripts {
   readonly byClaude?: ReadonlyArray<'setup' | 'run'>;
   /** Yours only: what your agent is told for every pull request it writes in this project. */
   readonly prPrompt?: string;
+  /**
+   * Yours only: Claude worked this setup out in a worktree with files of someone below Full trust (see
+   * othersWrite in core/workbench), so it asks you whatever your settings say.
+   */
+  readonly setupAsks?: true;
   /** How new worktrees are made (BLG-1051): Automatic when unset. */
   readonly copy?: CopyMode;
   /** Yours only: how this project's pull requests merge (pr-settings.ts); the way you last merged when unset. */

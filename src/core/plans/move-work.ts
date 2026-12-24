@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { carryProofFiles, prepareMoved } from '../board/moved.js';
+import { landHanded, packHanded, planHolder } from '../handed-files.js';
+import { dropProofFolder } from '../board/proof-files.js';
 import { MoveTransfers } from '../move-transfer.js';
 import type { Actor, Issue } from '../board/model.js';
 import type { Board } from '../board/board.js';
@@ -41,6 +43,7 @@ const Package = z
     home: z.object({ name: z.string().max(200), items: z.array(z.object({ id: z.string(), channel: z.string(), type: z.string() }).passthrough()).max(50_000) }),
     issues: z.array(z.object({ id: z.string(), key: z.string(), number: z.number(), status: z.string(), blockedBy: z.array(z.string()), related: z.array(z.string()), proof: z.array(z.unknown()), activity: z.array(z.unknown()) }).passthrough()).max(2000),
     files: z.record(z.string(), z.object({ name: z.string().max(255), data: z.string() })),
+    handed: z.array(z.object({ task: z.string().min(1).max(60).optional(), from: z.string().min(1).max(4096), files: z.array(z.object({ name: z.string().max(255), data: z.string() })).max(1000) })).max(2001).optional(),
     project: z.object({ name: z.string(), origin: z.string().optional() }),
     git: z.union([z.object({ branches: z.array(z.string().regex(/^[\w./-]+$/)).max(200), via: z.literal('origin') }), z.object({ branches: z.array(z.string().regex(/^[\w./-]+$/)).max(200), via: z.literal('bundle'), bundle: z.string() })]).optional(),
   })
@@ -98,12 +101,15 @@ export class PlanMover {
     const root = this.root(plan.projectId);
     const branches = plan.body && root ? await sendBranches(root, planBranches(plan, issues)) : undefined;
     const ws = plan.home.startsWith(WS) ? this.deps.controller?.manager.find(plan.home.slice(WS.length)) : undefined;
+    const files = carryProofFiles(issues);
+    const handed = packHanded(this.deps.plans.dir, plan.id, issues.map((i) => i.id), Object.values(files).reduce((n, f) => n + f.data.length * 0.75, 0));
     return {
       version: 1,
       plan,
       home: { name: ws?.name ?? 'Plan', items: this.history(plan.home) },
       issues,
-      files: carryProofFiles(issues),
+      files,
+      ...(handed.length ? { handed } : {}),
       project: c.project,
       ...(branches ? { git: branches } : {}),
     };
@@ -131,13 +137,17 @@ export class PlanMover {
       ctl.manager.saveHistory(ws.id, landHistory(pkg.home.items, pkg.plan.home, `${WS}${ws.id}`, from.name, at));
       const by = this.deps.me();
       const moved = prepareMoved(this.deps.board.state(), pkg.issues, { projectId, ...this.deps.board.keysFor(projectId), from: from.name, by, at });
-      this.deps.board.putMoved(moved.issues, pkg.files);
-      tasks = moved.issues;
-      const plan = this.deps.plans.adopt(landPlan(pkg.plan, { projectId, home: `${WS}${ws.id}`, ids: moved.ids, branches: pkg.git?.branches ?? [], from, by }));
+      // What its agents handed each other lands first: its tasks and its plan name the copies here.
+      const handed = (pkg.handed ?? []).filter((h) => !h.task || moved.ids.has(h.task));
+      const here = landHanded(handed, this.deps.plans.dir, (task) => (task ? moved.ids.get(task)! : planHolder(pkg.plan.id)));
+      tasks = here(moved.issues);
+      this.deps.board.putMoved(tasks, pkg.files);
+      const plan = this.deps.plans.adopt(landPlan(here(pkg.plan), { projectId, home: `${WS}${ws.id}`, ids: moved.ids, branches: pkg.git?.branches ?? [], from, by }));
       this.deps.settle(plan.id);
       return this.deps.plans.need(plan.id);
     } catch (err) {
       if (this.deps.plans.get(pkg.plan.id)?.movedFrom) this.deps.plans.remove(pkg.plan.id);
+      else if (this.deps.plans.dir && !there) dropProofFolder(this.deps.plans.dir, planHolder(pkg.plan.id));
       this.deps.board.dropMoved(tasks.map((t) => t.id));
       if (chat) await ctl.archive(chat, false, { quiet: true }).catch(() => undefined);
       await dropBranches(root, made);

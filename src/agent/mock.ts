@@ -678,7 +678,7 @@ async function mockReadChat(input: AgentRunInput, tools: NonNullable<AgentRunInp
   await sleep(300 * pace, input.signal);
   input.onEvent('tool', 'read_chat');
   try {
-    const found = /"total":\s*(\d+)/.exec(tools.read(CHAT_NOTE.exec(input.prompt)![1]!, {}))?.[1] ?? '0';
+    const found = /"total":\s*(\d+)/.exec(await tools.read(CHAT_NOTE.exec(input.prompt)![1]!, {}))?.[1] ?? '0';
     return `I read that chat. It has ${found} messages so far.`;
   } catch (err) {
     return `I could not read that chat (${err instanceof Error ? err.message : String(err)}).`;
@@ -758,6 +758,21 @@ async function mockSettleChat(input: AgentRunInput, tools: NonNullable<AgentRunI
   }
   await sleep(3_000 * pace, input.signal);
   return 'All done. This chat settles now that my turn ends.';
+}
+
+/** Renames its chat when the words name the new subject, as a real agent does when the work turned to something else. */
+const RENAME_CHAT = /\bnow (?:let['’]s )?work on (.{3,60}?)(?: instead)?[.!]?$/i;
+
+async function mockRenameChat(input: AgentRunInput, rename: (name: string) => Promise<string>, subject: string, pace: number): Promise<string> {
+  await sleep(600 * pace, input.signal);
+  const name = cleanPlanTitle(subject) ?? subject;
+  input.onEvent('tool', `Renamed this chat to “${name}”`);
+  try {
+    await rename(name);
+  } catch (err) {
+    return `This chat keeps its name: ${err instanceof Error ? err.message : String(err)}`;
+  }
+  return `On it: ${name}. I renamed this chat, as its subject changed.`;
 }
 
 async function mockMeasure(input: AgentRunInput, tools: NonNullable<AgentRunInput['dashboardTools']>, pace: number): Promise<string> {
@@ -875,11 +890,11 @@ async function mockSentinelChat(input: AgentRunInput, tools: NonNullable<AgentRu
   }
   if (/\b(resume|turn (it )?on)\b/.test(said) && target) {
     input.onEvent('tool', 'mcp__beluga_sentinel__sentinel_resume');
-    return tools.resume(target.id).replace(/^“/, 'Done: “');
+    return (await tools.resume(target.id)).replace(/^“/, 'Done: “');
   }
   if (/\bpause\b/.test(said) && target) {
     input.onEvent('tool', 'mcp__beluga_sentinel__sentinel_pause');
-    return tools.pause(target.id).replace(/^“/, 'Done: “');
+    return (await tools.pause(target.id)).replace(/^“/, 'Done: “');
   }
   if (/\brun\b/.test(said) && target) {
     input.onEvent('tool', 'mcp__beluga_sentinel__sentinel_run');
@@ -1078,6 +1093,9 @@ async function mockMacAsk(input: AgentRunInput, mac: MacTools, pace: number): Pr
   return `Here is what's on this computer:\n\n${work.split('\n').slice(0, 12).join('\n')}`;
 }
 
+/** The demo's suggested next message. */
+const MOCK_SUGGESTION = 'Run the tests, then commit it';
+
 export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
   const context = new MockContext();
   let mcp = DEMO_MCP;
@@ -1172,7 +1190,10 @@ export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
       // The context window fills as Claude works (the meter moves live).
       const input = withGrowingContext(withSteps(original, stepper), context);
       try {
-        return await runScript(input);
+        const answer = await runScript(input);
+        // A moment after the turn, as Claude Code sends it.
+        if (input.onSuggestion) setTimeout(() => input.onSuggestion?.(MOCK_SUGGESTION), 900 * pace).unref();
+        return answer;
       } finally {
         stepper?.finish();
       }
@@ -1213,6 +1234,8 @@ export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
       await sleep(3_600_000, input.signal);
     }
     if (input.chatTools && CHAT_SEND.test(input.prompt)) return mockSendChat(input, input.chatTools, pace);
+    const turnedTo = RENAME_CHAT.exec(input.prompt)?.[1];
+    if (input.chatTools?.rename && turnedTo) return mockRenameChat(input, input.chatTools.rename, turnedTo, pace);
     if (input.chatTools && SETTLE_CHAT.test(input.prompt)) return mockSettleChat(input, input.chatTools, pace);
     // The demo's agent as a parent: "start threads: Login tests=codex:finish; Docs=claude@landing-page:keep working".
     const kids = /^start threads: (.+)$/im.exec(input.prompt);

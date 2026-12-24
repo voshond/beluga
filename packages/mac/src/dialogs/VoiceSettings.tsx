@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { VoiceMacView } from '@beluga/companion/protocol.js';
+import { claudeVoiceLanguage, triesClaude } from '@beluga/shared/claude-voice.js';
 import { VOICE_LANGUAGES, VOICE_MODELS, voiceKnows, voiceSize } from '@beluga/shared/voice-models.js';
 import { Button, Kbd } from '../components/ui.js';
 import { useApi } from '../lib/beluga.js';
 import { accelLabel, accelOf, DEFAULT_SHORTCUT, microphonesOf, parseAccel, type Microphone } from '../lib/dictation-model.js';
+import { claudeCant, type ClaudeVoiceStatus } from '../lib/claude-voice-words.js';
 import { voiceModelOf } from '../lib/dictation.js';
-import { native } from '../lib/boot.js';
+import { inApp, native } from '../lib/boot.js';
 import { setPrefs, usePrefs } from '../lib/prefs.js';
 import { Group, Row, Select, Switch } from './settings-controls.js';
 import s from './settings.module.css';
@@ -26,6 +28,10 @@ export function VoiceSettings() {
   const using = voiceModelOf(prefs);
   const suggested = voiceModelOf({ voiceModel: 'suggested', voiceLanguage: prefs.voiceLanguage });
   const mics = useMicrophones();
+  const claude = useClaudeVoice();
+  const its = { model: prefs.voiceModel, mic: prefs.voiceMic, language: prefs.voiceLanguage, locale: navigator.language };
+  const claudeWrites = claude?.available === true && triesClaude(its);
+  const spoken = VOICE_LANGUAGES.find((l) => l.code === claudeVoiceLanguage(prefs.voiceLanguage, navigator.language))?.label ?? 'your language';
 
   // The models here, and how far one coming is (every 1.5 s while one comes).
   const coming = models?.models.some((m) => m.progress !== undefined) ?? false;
@@ -76,7 +82,11 @@ export function VoiceSettings() {
         <Row
           label="Model"
           detail={
-            prefs.voiceModel === 'suggested'
+            claudeWrites
+              ? `Claude Code writes it down: what you say goes to Anthropic, and doesn’t count toward your usage limits. If it can’t, ${VOICE_MODELS[using].label} does it on ${thisComputer()}.`
+              : prefs.voiceModel === 'claude'
+                ? `${claudeCant(claude, its)} ${VOICE_MODELS[using].label} writes it down on ${thisComputer()} instead.`
+                : prefs.voiceModel === 'suggested'
               ? `Suggested for ${prefs.voiceLanguage === 'en' ? 'English' : 'your language'}: ${VOICE_MODELS[suggested].label}. ${suggested === 'parakeet' ? 'As exact as Whisper in English, and faster.' : 'Knows every language, Turkish too, and tells which you speak.'}`
               : using !== prefs.voiceModel
                 ? `Parakeet doesn’t know that language: Whisper Turbo writes it instead.`
@@ -88,15 +98,16 @@ export function VoiceSettings() {
           <Select
             label="Model"
             value={prefs.voiceModel}
-            onChange={(v) => setPrefs({ voiceModel: v })}
+            onChange={(v) => setPrefs({ voiceModel: v, voicePicked: true })}
             options={[
-              { value: 'suggested', label: `Suggested (${VOICE_MODELS[suggested].label})` },
+              { value: 'suggested', label: `Suggested (${claude?.available && triesClaude({ ...its, model: 'suggested' }) ? 'Claude' : VOICE_MODELS[suggested].label})` },
+              ...(inApp() || prefs.voiceModel === 'claude' ? [{ value: 'claude' as const, label: 'Claude: sent to Anthropic' }] : []),
               { value: 'whisper-turbo', label: label('whisper-turbo') },
               { value: 'parakeet', label: label('parakeet') },
             ]}
           />
         </Row>
-        <Row label="Language" detail={prefs.voiceLanguage === 'auto' ? 'The model tells which you speak.' : 'Only this one: a little more exact.'}>
+        <Row label="Language" detail={claudeWrites ? `Claude writes down one language at a time: ${spoken} now.` : prefs.voiceLanguage === 'auto' ? 'The model tells which you speak.' : 'Only this one: a little more exact.'}>
           <Select label="Language" value={prefs.voiceLanguage} onChange={(v) => setPrefs({ voiceLanguage: v })} options={VOICE_LANGUAGES.map((l) => ({ value: l.code, label: l.label }))} />
         </Row>
         {(models?.models ?? []).map((m) => (
@@ -129,7 +140,7 @@ export function VoiceSettings() {
               'Press the keys you want (esc to stop)'
             ) : keys ? (
               <>
-                Hold <Kbd>{keys}</Kbd> and talk, let go to write it in. Or tap it, talk, and press <Kbd>↩</Kbd>. <Kbd>esc</Kbd> throws it away.
+                Hold <Kbd>{keys}</Kbd> and talk, let go to write it in. Or tap it, talk, and press <Kbd>↩</Kbd>. <Kbd>esc</Kbd> stops it.
               </>
             ) : (
               'None: use the microphone beside Send.'
@@ -149,16 +160,78 @@ export function VoiceSettings() {
           ) : null}
         </Row>
         {native('globalShortcut') ? (
-          <Row label="From any app" detail="The shortcut brings Beluga forward and listens, wherever you are. It writes into the chat you were last in.">
-            <Switch label="From any app" on={prefs.voiceAnyApp} onChange={(v) => setPrefs({ voiceAnyApp: v })} />
+          <Row
+            label="From any app"
+            detail={
+              !prefs.voiceAnyApp
+                ? 'The shortcut works only in Beluga.'
+                : prefs.voicePill
+                  ? 'A small pill listens over any app. ↩ or the shortcut puts your words where you’re typing; esc stops, and asks whether to copy them.'
+                  : 'The shortcut brings Beluga forward and writes into the chat you were last in.'
+            }
+          >
+            <Select
+              label="From any app"
+              value={!prefs.voiceAnyApp ? 'off' : prefs.voicePill ? 'here' : 'beluga'}
+              onChange={(v) => setPrefs({ voiceAnyApp: v !== 'off', voicePill: v === 'here' })}
+              options={[
+                { value: 'off', label: 'Off' },
+                // The pill is the app's own window: a thin client can't open it.
+                ...(inApp() ? [{ value: 'here', label: 'Write where I’m typing' }] : []),
+                { value: 'beluga', label: 'Write into Beluga' },
+              ]}
+            />
           </Row>
         ) : null}
+        {inApp() && prefs.voiceAnyApp && prefs.voicePill ? (
+          <Row label="Words in the pill" detail={prefs.voicePillWords ? 'Your last words glide by as you speak, and the pill closes to its bars when you pause.' : 'Only the pill shows while you speak.'}>
+            <Switch label="Words in the pill" on={prefs.voicePillWords} onChange={(v) => setPrefs({ voicePillWords: v })} />
+          </Row>
+        ) : null}
+        {inApp() && prefs.voiceAnyApp && prefs.voicePill && keyPlatform() === 'mac' ? <PasteAccess /> : null}
         <Row label="Send right away" detail={prefs.voiceSend ? 'Written down, it’s sent. Your words don’t wait in the box.' : `Written down, it waits in the box to read over. ${chordLabel('Cmd+Enter')} sends it at once.`}>
           <Switch label="Send right away" on={prefs.voiceSend} onChange={(v) => setPrefs({ voiceSend: v })} />
         </Row>
       </Group>
-      <p className={s.note}>What you say is written down on {thisComputer()}, on its GPU, and the recording is deleted at once. Nothing leaves {yourComputer()}. Your phone uses the same models when it’s set to run on {yourComputer()}.</p>
+      <p className={s.note}>{claudeWrites ? `Claude listens to the microphone ${osName()} uses and sends the sound to Anthropic. Pick Whisper Turbo or Parakeet to keep it on ${thisComputer()}. ` : null}{claudeWrites ? 'With those, what you say' : 'What you say'} is written down on {thisComputer()}, on its GPU, and the recording is deleted at once. Nothing leaves {yourComputer()}. Your phone uses the same models when it’s set to run on {yourComputer()}.</p>
     </>
+  );
+}
+
+/** Whether Claude Code can write down what you say here (only in the app: a browser's microphone may be elsewhere). */
+function useClaudeVoice(): ClaudeVoiceStatus | undefined {
+  const api = useApi();
+  const [status, setStatus] = useState<ClaudeVoiceStatus | undefined>();
+  useEffect(() => {
+    if (!inApp()) return setStatus({ available: false });
+    let alive = true;
+    void (api.voice.claude() as Promise<ClaudeVoiceStatus>).then((v) => alive && setStatus(v), () => alive && setStatus({ available: false }));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return status;
+}
+
+/** macOS lets an app paste into others only with Accessibility: asked for here, when the pill is on. */
+function PasteAccess() {
+  const [access, setAccess] = useState<string | undefined>();
+  useEffect(() => {
+    let alive = true;
+    const look = (): void => void import('@tauri-apps/api/core').then(({ invoke }) => invoke<{ accessibility: string }>('privacy_access')).then((p) => alive && setAccess(p.accessibility), () => undefined);
+    look();
+    // You turn it on in System Settings and come back.
+    window.addEventListener('focus', look);
+    return () => {
+      alive = false;
+      window.removeEventListener('focus', look);
+    };
+  }, []);
+  if (!access || access === 'granted') return null;
+  return (
+    <Row label="Paste into other apps" detail={`${osName()} asks for Accessibility first. Until then, your words wait on the clipboard.`}>
+      <Button onClick={() => void import('@tauri-apps/api/core').then(({ invoke }) => invoke('privacy_request', { pane: 'accessibility' })).catch(() => undefined)}>Allow…</Button>
+    </Row>
   );
 }
 
@@ -212,13 +285,14 @@ function MicrophoneRow({ mics }: { readonly mics: Microphones }) {
       : gone
         ? `The one you picked isn’t plugged in: it listens to the one ${osName()} uses until it’s back.`
         : picked
-          ? 'Dictation listens to this one. Calls pick their own, beside Mute.'
-          : `The one set in ${systemSettingsName()} › Sound. Calls pick their own, beside Mute.`);
+          ? 'Dictation listens to this one.'
+          : `The one set in ${systemSettingsName()} › Sound.`);
   return (
     <Row label="Microphone" detail={detail}>
       {mics.named ? (
         <Select
           label="Microphone"
+          width="value"
           value={gone ? '' : picked}
           onChange={(v) => setPrefs({ voiceMic: v })}
           options={[{ value: '', label: `Same as ${osName()}` }, ...mics.list.map((m) => ({ value: m.id, label: m.label }))]}

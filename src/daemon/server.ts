@@ -473,6 +473,9 @@ export class DaemonServer {
             if (this.termOwner.get(frame.term) === me.id) pty.write(frame.data);
             return;
           }
+          // A member types only where they may (their own work, or let in), and never in an agent's terminal another member opened: it runs on that one's account.
+          const peer = memberOf(me);
+          if (peer !== undefined && (memberPolicyOf(this.session)?.refuses(peer, 'terminals.shell', [frame.term]) !== undefined || this.session.agentTerms?.mayType(frame.term, peer) === false)) return;
           this.termOwner.set(frame.term, me.id);
           pty.write(frame.data);
           return;
@@ -587,6 +590,7 @@ export class DaemonServer {
     // A browser's session can't mint, revoke or move browser sessions: a stolen cookie can't outlive its revoke.
     if ((client.kind === 'web' || client.kind === 'remote-app') && WEB_ADMIN.has(method)) return { t: 'result', id, ok: false, error: 'Browsers are let in and revoked from the Beluga app or `beluga web` on the computer Beluga runs on' };
     // Your app driving this computer: what src/machines/coverage.ts refuses it (BLG-776).
+    if (client.kind === 'web' && method.startsWith('voice.claude')) return { t: 'result', id, ok: false, error: 'Claude’s dictation listens on the computer Beluga runs on, not in a browser' };
     if (client.kind === 'machine' && machineRefuses(method)) return { t: 'result', id, ok: false, error: MACHINE_REFUSED };
     // A factory's member (BLG-1523): what they may do there, and on whose items.
     const peer = memberOf(client);
@@ -599,7 +603,7 @@ export class DaemonServer {
     const asker = client.kind === 'machine' ? client.device : undefined;
     const outcome = await runAsAsker(asker, () => dispatchCall(this.session, client.id, method, raw));
     if (peer === undefined || !outcome.ok) return { t: 'result', id, ...outcome };
-    return { t: 'result', id, ok: true, value: answerForMember(this.session.store.getState(), outcome.value, this.hiddenFrom(peer)) };
+    return { t: 'result', id, ok: true, value: answerForMember(this.session.store.getState(), method, outcome.value, this.hiddenFrom(peer), Array.isArray(raw) ? raw : []) };
   }
 
   private tokenOk(token: string): boolean {
