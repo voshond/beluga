@@ -9,7 +9,7 @@ import { type Actions, useActions } from '../lib/actions.js';
 import { toast, useApi, useApp, useBeluga, useUi } from '../lib/beluga.js';
 import { showUndo } from '../lib/undo.js';
 import { agentElapsed, agentLabel, openActivity, typeLabel } from '../claude-code/cc-model.js';
-import { type Residue, type SubAgent, agentResidue, agentTitle, cappedAgents, isAgentWorktree, modelLabel, subAgentsSummary, subAgentsUnder } from '../claude-code/subagents-model.js';
+import { type Residue, type SubAgent, agentResidue, agentTitle, cappedAgents, clearedKey, isAgentWorktree, looseAgents, modelLabel, subAgentsSummary, subAgentsUnder } from '../claude-code/subagents-model.js';
 import { setPrefs, usePrefs } from '../lib/prefs.js';
 import { useNow } from '../chat/Items.js';
 import { agoText } from '../views/project/home-model.js';
@@ -322,9 +322,6 @@ function FoldedRows({ ws, list, indent }: { ws: Workspace; list: readonly SubAge
   );
 }
 
-/** The key that hides a done sub-agent you cleared (it had nothing of its own to lose). */
-const clearedKey = (sub: SubAgent): string => `cleared-agent:${sub.session.id}:${sub.agent.id}`;
-
 /**
  * A project's loose sub-agents: the ones a conversation in its main folder started (Claude Code
  * there, or Beluga's own questions), which belong to none of your worktrees or chats. One quiet
@@ -343,8 +340,7 @@ export function ProjectAgents({ p, ws, indent }: { p: Project; ws: Workspace; in
   const key = `agents:${p.id}`;
   const open = collapsed.includes(key);
   const selected = useSelectedAgent();
-  const all = useMemo(() => subAgentsUnder(sessions, ws.id, origins), [sessions, ws.id, origins]);
-  const list = all.filter((sub) => !collapsed.includes(clearedKey(sub)));
+  const list = useMemo(() => looseAgents(sessions, ws.id, origins, collapsed), [sessions, ws.id, origins, collapsed]);
   if (!list.length) return null;
   const worktreeOf = (sub: SubAgent): Workspace | undefined => (sub.agent.worktree ? projects.flatMap((x) => x.workspaces).find((w) => w.path === sub.agent.worktree!.path && !w.archived) : undefined);
   const rows = list.map((sub) => {

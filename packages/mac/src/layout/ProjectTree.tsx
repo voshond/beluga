@@ -1,8 +1,7 @@
 import { baseName } from '@beluga/shared/os-path.js';
 import { extraWhy } from '@beluga/shared/copy-choice.js';
 import { Fragment, memo, useEffect, useMemo, useRef } from 'react';
-import type { Project, Workspace } from '@beluga/workspaces/types.js';
-import { isRunCopy, worktreeOrigin } from '@beluga/workspaces/origin.js';
+import type { Project } from '@beluga/workspaces/types.js';
 import { isPlanOwned, planConversations, planOfPlace } from '@beluga/core/plans/owner.js';
 import { type UiAction, findWorkspace } from '@beluga/ui/workspace-models.js';
 import { setOverviewView } from '../views/overview/use-overview-prefs.js';
@@ -28,9 +27,9 @@ import { GroupHeader, NewGroupRow, groupItems, isGroupOption, moveItems, moveKey
 import { type Entry, type Place, type Target, keyOfEntry, stepOf, useArrange, useLayout } from './project-layout.js';
 import { OutsideWorktrees } from './OtherWorktrees.js';
 import { ProjectAgents, WorkspaceWithAgents, useAgentOrigins, useCcSessions } from './SubAgents.js';
-import { guestsOf, hasOwnRow, nestingOf } from './nesting.js';
+import { hasOwnRow, nestingOf } from './nesting.js';
 import { ListedIn } from './ProjectMarks.js';
-import { hasRowsInside, planPlace } from './project-rows.js';
+import { hasRows, planPlace, projectRows } from './project-rows.js';
 import { rowHolders } from '@beluga/core/threads/holder.js';
 import { type Tally, groupTally, groupWorking, projectPlans, projectTally, projectWorking, tallyTip } from './attention-model.js';
 import { TallyMark } from './signal-marks.js';
@@ -38,11 +37,12 @@ import { Row } from './sidebar-parts.js';
 import { WorkspaceRow } from './workspace-row.js';
 import { RemoteProjects, RemoteWorkRows } from '../machines/RemoteRows.js';
 import { StartingRows } from '../machines/StartingRows.js';
+import { looseAgents } from '../claude-code/subagents-model.js';
 import { useSidebarWork } from '../factory/sidebar/use-sidebar-work.js';
 import { remoteWorkIn } from '../machines/remote-work.js';
 import { GroupPlans, PlanRow } from './plan-row.js';
 import { useFilterView } from './ChatFilter.js';
-import { LaterRows, laterOf, notLater, useLater } from './later-rows.js';
+import { LaterRows } from './later-rows.js';
 import { useGitHubMenuItems } from '../views/project/GitHubRow.js';
 import { TeamBadge, useTeamMenuItems } from '../team/Team.js';
 import side from './Sidebar.module.css';
@@ -67,13 +67,6 @@ const ownWay = (id: string): boolean => isGroupOption(id) || id === 'p-hide';
 const SPRING_MS = 700;
 
 const groupsOf = (entries: readonly Entry[]) => entries.flatMap((e) => (e.kind === 'group' ? [e] : []));
-
-/** A project's rows with its guests among its own chats, newest first (as src/workspaces/manager.ts orders them: worktrees, then chats). */
-function withGuests(own: readonly Workspace[], guests: readonly Workspace[]): readonly Workspace[] {
-  if (!guests.length) return own;
-  const chats = [...own.filter((w) => w.kind === 'chat'), ...guests].sort((a, b) => b.createdAt - a.createdAt);
-  return [...own.filter((w) => w.kind !== 'chat'), ...chats];
-}
 
 /** Hide a project, with Undo (it comes back where it was). */
 function useHide(): (p: Project) => void {
@@ -170,7 +163,6 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   const plansState = useApp((st) => st.plans);
   const board = useApp((st) => st.board);
   const state = useMemo(() => ({ plans: plansState, board }), [plansState, board]);
-  const putOff = useLater();
   const busy = useApp((st) => projectWorking(st, p));
   // What's inside: how many conversations have news, and whether one needs you (folded, it's how you notice).
   const tallyKey = useApp((st) => {
@@ -202,24 +194,17 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   // A chat's own worktrees have no row (nesting.ts): the chat's stands for them. One whose chat is gone or archived keeps its own here.
   const filter = useFilterView();
   // A chat of no project that works only here is listed here too; its row in Chats or its category stays.
-  const guests = useApp((st) => guestsOf(st, p.id), sameDeep);
-  const live = withGuests(p.workspaces, guests).filter((w) => !w.archived && !holders.has(w.id) && hasOwnRow(nesting, w.id, filter.shows));
-  // Not the main checkout (work happens in worktrees); questions asked in its folder stay, as chats.
-  // A plan is one row: its conversation and its tasks' worktrees stay off the tree (they're reached
-  // from the plan). A finished plan's conversation shows only while you're in it.
+  const rows = useApp((st) => projectRows(st, p, { here, shows: filter.shows }), sameDeep);
   // A plan across repos all in one group sits under the group instead (BLG-20).
   const plans = projectPlans(state, p).filter((x) => 'project' in planPlace(x, groupsOf(entries)) && filter.shows(`plan:${x.id}`));
   const planHomes = new Set(plansState.plans.map((x) => x.home));
   // A plan you asked to show its tasks' chats: they sit under its row (its home is the plan's page).
   const showTasks = usePrefs().planTaskChats;
-  const taskChats = (planId: string) => (showTasks.includes(planId) ? live.filter((w) => !planHomes.has(`ws:${w.id}`) && planConversations(state, planId).includes(w.id)) : []);
-  const mine = live.filter((w) => w.kind !== 'main' && !isRunCopy(w) && worktreeOrigin(w) === 'beluga' && !isPlanOwned(state, w.id) && (!planHomes.has(`ws:${w.id}`) || w.id === here) && notLater(putOff, w) && filter.shows(`ws:${w.id}`));
-  // Put off till later (Remind Me Later): folded at the bottom, back in place once it reminds you.
-  const later = laterOf(putOff, live.filter((w) => w.kind !== 'main' && !isPlanOwned(state, w.id) && !planHomes.has(`ws:${w.id}`) && filter.shows(`ws:${w.id}`)));
+  const taskChats = (planId: string) => (showTasks.includes(planId) ? rows.live.filter((w) => !planHomes.has(`ws:${w.id}`) && planConversations(state, planId).includes(w.id)) : []);
   const inPlan = planOfPlace(plansState, board, view);
   // You're in this project: on its home page, in one of its worktrees or chats, or in one of its plans.
   const current = onHome || worksHere || hereIn === p.id || plans.some((x) => x.id === inPlan);
-  const main = live.find((w) => w.kind === 'main');
+  const main = rows.live.find((w) => w.kind === 'main');
   const archived = p.workspaces.filter((w) => w.archived);
   const item: Target = { project: p.id };
   const githubItems = useGitHubMenuItems(p.id, Boolean(p.root), extraWhy(p, 'github'));
@@ -249,7 +234,8 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   const origins = useAgentOrigins();
   const remote = useSidebarWork().sources;
   const elsewhere = useMemo(() => remoteWorkIn(p, remote).length > 0, [p, remote]);
-  const foldable = useApp((st) => plans.length > 0 || elsewhere || hasRowsInside(st, p, sessions, origins));
+  const helpers = useUi((u) => main !== undefined && looseAgents(sessions, main.id, origins, u.collapsed).length > 0);
+  const foldable = plans.length > 0 || elsewhere || hasRows(rows) || helpers;
   return (
     <ListedIn.Provider value={p.id}>
     <div data-chats-folded={fold.folded || undefined}>
@@ -349,18 +335,19 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
               ))}
             </Fragment>
           ))}
-          {mine.map((w) => (
+          {rows.own.map((w) => (
             <WorkspaceWithAgents key={w.id} ws={w} indent={kids} />
           ))}
           {/* Worktrees made outside Beluga: after Beluga's own, most recent first, each with where it is. */}
-          <OutsideWorktrees p={p} indent={kids} />
+          <OutsideWorktrees p={p} list={rows.outside} indent={kids} />
           {/* The same project's worktrees and chats on your computers, each with its computer (BLG-785). */}
           <RemoteWorkRows project={p} indent={kids} />
           {/* Work being made on one of your computers, until it's there (BLG-1435). */}
           <StartingRows project={p.name} indent={kids} />
           {/* Sub-agents the main folder's conversations started (Claude's helpers, none of your worktrees or chats): behind one row. */}
           {main ? <ProjectAgents p={p} ws={main} indent={kids} /> : null}
-          <LaterRows list={later} indent={kids} foldKey={`later:${p.id}`} />
+          {/* Put off till later (Remind Me Later): folded at the bottom, back in place once it reminds you. */}
+          <LaterRows list={rows.later} indent={kids} foldKey={`later:${p.id}`} />
         </>
       )}
     </div>

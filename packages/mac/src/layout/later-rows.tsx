@@ -7,13 +7,11 @@ import { cx } from '../components/ui.js';
 import { useActions } from '../lib/actions.js';
 import { useApp, useUi } from '../lib/beluga.js';
 import { sameDeep } from '../lib/stable.js';
+import type { Later } from './later-model.js';
 import { Row } from './sidebar-parts.js';
 import { WorkspaceWithAgents } from './SubAgents.js';
 import side from './Sidebar.module.css';
 import s from './project-groups.module.css';
-
-/** When each of your conversations put off till later (Remind Me Later) reminds you, by id: from your records (core/triage). */
-export type Later = ReadonlyMap<string, number>;
 
 /** Your conversations put off till later. A reminder that comes changes the records, so this draws again then. */
 export function useLater(): Later {
@@ -29,12 +27,6 @@ export function useLater(): Later {
   );
   return useMemo(() => new Map(pairs), [pairs]);
 }
-
-/** Conversations put off till later (Remind Me Later, BLG-748), soonest reminder first. */
-export const laterOf = (later: Later, list: readonly Workspace[]): Workspace[] => list.filter((w) => later.has(w.id)).sort((a, b) => later.get(a.id)! - later.get(b.id)!);
-
-/** Not put off: what the list shows in its place. */
-export const notLater = (later: Later, w: Workspace): boolean => !later.has(w.id);
 
 /**
  * A project's (or Chats') conversations put off till later, out of the way at its bottom: one
