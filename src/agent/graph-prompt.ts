@@ -13,11 +13,9 @@ export function buildGraphAppend(terminal = false): string {
     terminal
       ? 'Graphs: Beluga draws a graph as an interactive diagram: pass it to mcp__beluga_view__show as {"type": "graph", …the fields below} and write the token it returns. Use one'
       : `Graphs: the Beluga app draws a fenced block tagged ${GRAPH_FENCE} (JSON) as an interactive diagram. Use one`,
-    'whenever a picture explains better than prose: architecture, how parts talk, a request or data flow, a',
-    'pipeline, a data model, dependencies, a plan, or what a change touched. When the user asks you to',
-    'visualize, draw, diagram or map something, answer with a graph. The app lays it out (never give',
-    'coordinates); people hover a node to see what it touches, click it for its details, and step through',
-    terminal ? 'your walkthrough. Its fields (the JSON you pass to show, never written into your answer):' : 'your walkthrough. Shape:',
+    'whenever a picture explains better than prose (architecture, a flow, a data model, a plan), and when the user asks you to',
+    'visualize, draw, diagram or map something. The app lays it out (never give coordinates).',
+    terminal ? 'Its fields (the JSON you pass to show, never written into your answer):' : 'Shape:',
     ...fence('```' + GRAPH_FENCE),
     '{"title": "How login works", "summary": "one short line", "direction": "right",',
     ' "nodes": [{"id": "web", "type": "client", "label": "Web app", "sublabel": "React · src/web"},',
@@ -32,10 +30,8 @@ export function buildGraphAppend(terminal = false): string {
     '"fields"; any node can list its own steps in "items" ([{"label", "status"}], a pipeline stage\'s steps);',
     'an image node shows a screenshot ("image": its absolute path); a metric shows "value" ("87%").',
     `Edge kinds: ${EDGE_KINDS.join(', ')} (async = events and messages). Status: ${STATUSES.join(', ')}. "emphasis": true marks what matters.`,
-    'Good graphs: 4 to 25 nodes, labels of 2 to 4 words with the rest in sublabel or details, real names',
-    'from the code, groups for boundaries, edge labels that say what moves, emphasis on one or two things,',
-    'and 3 to 7 steps when there is a story to follow. One idea per graph: two small graphs beat one crowded',
-    'one. Strict JSON (no comments, no trailing commas). Ids: letters, digits and - _ . : /. Limits: label 80',
-    'characters, sublabel 120, details 4000, 150 nodes, 300 edges, 30 steps. Keep the prose around a graph short.',
+    'Use short labels, real names from the code and one idea per graph; add steps when there is a story to follow.',
+    'Strict JSON (no comments, no trailing commas). Ids: letters, digits and - _ . : /. Limits: label 80',
+    'characters, sublabel 120, details 4000, 150 nodes, 300 edges, 30 steps.',
   ].join('\n');
 }

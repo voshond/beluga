@@ -246,7 +246,7 @@ Only data: the agent gives the rows, the window draws them. Columns are found by
 - **Controls:** `src/shared/view-controls.ts` turns what's chosen into one query (the window, and the `show` tool for the first rows).
 - **Sources:** `src/core/views/sources.ts` runs them in the daemon; `kept.ts` keeps what they brought; `scripts.ts` turns the agent's scripts into commands. The window asks through `view.fetch` (`src/ipc/views-api.ts`).
 - **The tool:** `src/agent/view-tools.ts` (`show`, and `ViewShelf`, which puts views in the answer). It's allowed or asked by `decideShow` in `src/agent/policy.ts`.
-- **Teaching the agent:** `src/agent/view-prompt.ts` is added to every run's system prompt.
+- **Teaching the agent:** `src/agent/view-prompt.ts` is added to every run's system prompt: when to show a view, and the blocks. The element's whole format (`VIEW_FORMAT`) is on the `show` tool's argument, so an agent that loads tools on demand reads it only when it makes a view.
 - **Drawing:** `packages/mac/src/components/views/`:
   - `ViewBlock.tsx`: the card
   - `use-view-data.ts`: pages, sorting, search, refresh, approval

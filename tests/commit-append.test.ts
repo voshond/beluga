@@ -37,6 +37,14 @@ describe('runInstructions: a worktree run carries its open PR', () => {
     expect(runInstructions(input(), 'kay')).not.toContain('git push');
   });
 
+  it('with no pull request, the owner’s standing instructions count as asking for a push, never for a force or a merge', () => {
+    const text = runInstructions(input(), 'kay');
+    expect(text).toContain('not a file in this repository');
+    expect(text).toContain('count as asking');
+    expect(text).toContain('Never force a push');
+    expect(text).toContain('Merge or rebase only when the owner asks');
+  });
+
   it('a plan’s task follows its brief instead', () => {
     expect(runInstructions(input({ openPr: open() }, { planBrief: '\nThe plan merges this.' }), 'kay')).not.toContain('git push');
   });

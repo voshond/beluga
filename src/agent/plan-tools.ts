@@ -21,7 +21,6 @@ const WORKER_TOOLS: readonly string[] = ['plan_ask', 'plan_handback'];
 const id = z.string().min(1).max(40).describe('A short stable id, like "auth-api" (letters, digits, dashes)');
 const lines = (max: number) => z.array(z.string().min(1).max(400)).max(max);
 const PRIORITY = z.enum(['urgent', 'high', 'medium', 'low', 'none']);
-const ESTIMATE = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(5), z.literal(8)]);
 const AUTONOMY = z.enum(['step', 'gated', 'autopilot']);
 
 /** Commands the user runs themselves (sudo, a deploy, a step on another machine): shown on the card to copy. */
@@ -43,7 +42,6 @@ const TASK = z.object({
   blocked_by: z.array(z.string().max(40)).max(12).optional().describe('Ids of tasks whose code this one builds on (same or earlier milestone)'),
   parent: z.string().max(40).optional().describe('A sub-task’s parent (id, same milestone)'),
   priority: PRIORITY.optional(),
-  estimate: ESTIMATE.optional().describe('1 an hour, 2 half a day, 3 a day, 5 a few days, 8 a week (split it)'),
   labels: z.array(z.string().max(32)).max(6).optional().describe(`From the board's set only: ${DEFAULT_LABELS.map((l) => l.name).join(', ')}, and any the project added`),
   touches: z.array(z.string().max(200)).max(20).optional().describe('Files or folders it changes (parallel tasks shouldn’t share them)'),
   assignee: z.enum(['claude', 'me']).optional().describe('claude (default), or me: only the user can do it'),
@@ -207,7 +205,6 @@ export function taskInput(t: Partial<Task>): Partial<TaskInput> & { readonly iss
     ...(t.blocked_by ? { blockedBy: t.blocked_by } : {}),
     ...(t.parent !== undefined ? { parent: t.parent || null } : {}),
     ...(t.priority ? { priority: t.priority } : {}),
-    ...(t.estimate ? { estimate: t.estimate } : {}),
     ...(t.labels ? { labels: t.labels } : {}),
     ...(t.touches ? { touches: t.touches } : {}),
     ...(t.assignee ? { assignee: t.assignee } : {}),

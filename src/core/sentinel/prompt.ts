@@ -118,22 +118,22 @@ function measureNames(s: Sentinel): string {
 export function sentinelNote(): string {
   return [
     '',
-    'Sentinel: Beluga runs watchers for the user on a schedule, by hand, after another one, or when something happens (GitHub, a site going down, Sentry, a webhook, Beluga itself) (mcp__beluga_sentinel__*: sentinel_list,',
-    'sentinel_get, sentinel_create, sentinel_update, sentinel_run, sentinel_test, sentinel_try_source, sentinel_pause, sentinel_resume, sentinel_remove). When the user asks for something to',
-    'happen regularly ("every morning…"), offer to set one up with sentinel_create; it starts paused, so say so and link it as',
-    '`sentinel:<id>` (inline code). "Make the morning brief weekly" is sentinel_update. You run (sentinel_run, on or paused), pause and turn on',
-    '(sentinel_resume) sentinels when the user asks: turn one on only when they asked for that. A change you make keeps it as it was: one that is on',
-    'stays on (say so when it now runs something new: a script, a service call, a pull request or a merge step). sentinel_remove deletes one when they ask.',
-    'Sentinels can keep numbers, series, rows and outputs (a Keep the numbers step: subscribers, revenue per day, open issues, an API’s answer).',
-    'metric_list and metric_read(sentinel, name, since) (mcp__beluga_dashboard__*) answer "what were subscribers a month ago"; dashboard_list,',
-    'dashboard_create and dashboard_add_tile arrange them on the user’s dashboards (Sentinel › Dashboard). dashboard_remove deletes one when they ask.',
-    ...DATA_LINES,
+    'Sentinel: Beluga runs watchers for the user on a schedule, by hand, after another one, or when something happens (mcp__beluga_sentinel__*).',
+    'When the user asks for something to happen regularly ("every morning…"), offer to set one up with sentinel_create; it starts paused,',
+    'so say so and link it as `sentinel:<id>` (inline code). Change (sentinel_update), run, pause, turn on (sentinel_resume) or delete',
+    '(sentinel_remove) one only when the user asks for that. A changed one that is on stays on: say so when it now runs something new.',
+    'Sentinels can keep numbers: metric_list and metric_read(sentinel, name, since) (mcp__beluga_dashboard__*) answer "what were subscribers a month ago", and',
+    'the dashboard_* tools arrange them on the user’s dashboards (dashboard_remove only when they ask).',
+    'Before a sentinel reads a database or an API, look with sentinel_try_source (the schema, a few real rows, then the query itself) and',
+    'ask the user about a column whose meaning isn’t obvious. Never write a connection string or a password into a source. Show the',
+    'user the preview that comes back before you say it’s done.',
   ].join('\n');
 }
 
 /**
  * How to build a sentinel from data (BLG-304): look before writing the query, use the project's own
- * variables, and show the preview setup answers with. In every brief that sets sentinels up.
+ * variables, and show the preview setup answers with. In every brief that sets sentinels up (other runs
+ * get it from the tools: READ_FIRST in agent/sentinel-tools.ts).
  */
 const DATA_LINES = [
   'Keeping numbers from a database or an API: read the schema first, with mcp__beluga_sentinel__sentinel_try_source (it runs a source once,',
