@@ -121,8 +121,9 @@ describe('marked where Beluga writes it', () => {
 
   it('a sentinel run asks your Claude as the sentinel', async () => {
     const f = setup();
-    f.sentinels.start(f.sentinels.create(brief).id, 'you');
+    const { id } = f.sentinels.create(brief);
+    f.sentinels.start(id, 'you');
     await until(() => f.asked.length === 1);
-    expect(f.asked[0]!.written).toBe('sentinel');
+    expect(f.asked[0]!.step?.id).toBe(id);
   });
 });

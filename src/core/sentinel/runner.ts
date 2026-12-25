@@ -71,8 +71,9 @@ export interface ShellResult {
 export type SentinelShell = (command: string, cwd: string, timeoutMs: number, env: Record<string, string>, signal: AbortSignal) => Promise<ShellResult>;
 
 export interface SentinelClaude {
-  /** Ask your Claude in a conversation → the request's id (undefined: it can't be asked there). `shown`: what the chat shows you asked; `written`: Beluga wrote it (a run's prompt), not you. */
-  ask(prompt: string, channel: string, shown: string, written?: WrittenBy): string | undefined;
+  /** Ask your Claude in a conversation → the request's id (undefined: it can't be asked there). `shown`: what the chat shows you asked. */
+  /** `step`: the sentinel whose step it is (none: a person's words about one); with one, Beluga wrote the prompt, not you. */
+  ask(prompt: string, channel: string, shown: string, step?: Sentinel): string | undefined;
   /** That request's final message; rejects with what went wrong (an error, a denial). */
   wait(requestId: string): Promise<string>;
   /** Stop it (the run's time limit, or you stopped the run). */
@@ -1087,7 +1088,7 @@ export class SentinelRunner {
   /** The step's prompt asked once, of the model the run's chat is on now. */
   private async askOnce(active: ActiveRun, claude: SentinelClaude, prompt: string, shown: string, channel: string, remaining: () => number): Promise<StepEnd> {
     const signal = active.abort.signal;
-    const requestId = claude.ask(prompt, channel, shown, 'sentinel');
+    const requestId = claude.ask(prompt, channel, shown, active.sentinel);
     if (!requestId) return { kind: 'failed', why: 'your agent couldn’t be asked there', channel };
     if (active.claude) active.claude.requestId = requestId;
     const settled = claude.wait(requestId).then((text) => ({ ok: true as const, text }), (err: unknown) => ({ ok: false as const, why: err instanceof Error ? err.message : String(err) }));

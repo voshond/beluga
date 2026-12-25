@@ -54,6 +54,7 @@ import type { ReactionEvent } from '../shared/reactions.js';
 import type { WrittenBy as Member } from '../shared/written-by.js';
 import { INBOX_NEW_CHATS_DEFAULT, type InboxNewChats } from '../shared/inbox-order.js';
 import { WRITING_STYLE_DEFAULT } from '../shared/writing-style.js';
+import { exactCommand, exactText } from '../shared/exact-text.js';
 import { type ChatReactAction, reactOnLog } from './chat-reactions.js';
 import { type LearnedMark, MAX_LEARNED } from '../shared/learned.js';
 
@@ -346,6 +347,8 @@ export interface Approval {
   readonly detail: string;
   /** In plain words, what saying yes means (a secret: what the file is, what your agent would see); shown above `detail`. */
   readonly why?: string;
+  /** Every screen shows `detail` as it is and in full: the yes covers exactly that command. */
+  readonly whole?: true;
   /** A secret's project, or the project your agent wants your Chrome in, by name: "Always for <project>" is offered. */
   readonly project?: string;
   /** When it was asked, and how long it waits before it's declined (screens show a countdown). */
@@ -974,6 +977,8 @@ export interface DomainState extends PlaceRunsSlice, CollabState, WorkState, Net
   readonly assistant: AssistantChats;
   /** Each chat's category record, by channel (core/triage), for you only: it never leaves this computer. */
   readonly triage: Readonly<Record<string, ChatTriage>>;
+  /** On a factory: the records of members let in to another's chat, by member, then channel (core/triage/guests.ts). */
+  readonly guestTriage: Readonly<Record<string, Readonly<Record<string, ChatTriage>>>>;
 }
 
 /** What one screen shows: where it is, its tabs and dialogs, and its own cursors and scroll positions. */
@@ -1103,8 +1108,8 @@ export type Action =
   | { type: 'needs_dismissed'; ids: readonly string[] }
   | { type: 'task_run_dismiss'; channel: string; id: string }
   | { type: 'main_stuck'; projectId: string; stuck?: MainStuck }
-  /** One chat's category record changed (none: removed). `read`: the conversations whose unread count clears too (you settled it). */
-  | { type: 'triage_set'; channel: string; record?: ChatTriage; read?: readonly string[] }
+  /** One chat's category record changed (none: removed). `read`: the conversations whose unread count clears too (you settled it). `member`: whose it is, on a factory, when it isn't the chat's owner's. */
+  | { type: 'triage_set'; channel: string; record?: ChatTriage; read?: readonly string[]; member?: string }
   | CollabAction
   | WorkAction
   | NetworkAction
@@ -1283,6 +1288,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     companion: { devices: [] },
     assistant: NO_ASSISTANT_CHATS,
     triage: {},
+    guestTriage: {},
   };
 }
 
@@ -1697,7 +1703,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'approval_add':
       return {
         ...state,
-        approvals: [...state.approvals, { ...action.approval, title: clean(action.approval.title), detail: clean(action.approval.detail) }],
+        approvals: [...state.approvals, { ...action.approval, title: clean(action.approval.title), detail: (action.approval.whole ? exactCommand : action.approval.factory ? exactText : clean)(action.approval.detail) }],
       };
     case 'approval_remove':
       return { ...state, approvals: state.approvals.filter((a) => a.id !== action.id) };
@@ -1986,11 +1992,21 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
 }
 
 function reduceTriage(state: DomainState, action: Extract<Action, { type: 'triage_set' }>): DomainState {
+  if (action.member !== undefined) return reduceGuestTriage(state, action.member, action.channel, action.record);
   const { [action.channel]: was, ...rest } = state.triage;
   if (!action.record && !was) return state;
   const read = action.read ?? [];
   const unread = read.length ? Object.fromEntries(Object.entries(state.unread).filter(([c]) => !read.includes(c))) : state.unread;
   return { ...state, triage: action.record ? { ...state.triage, [action.channel]: action.record } : rest, unread };
+}
+
+/** A member's record of another's chat (none: removed, and the member with the last one). */
+function reduceGuestTriage(state: DomainState, member: string, channel: string, record: ChatTriage | undefined): DomainState {
+  const { [member]: theirs = {}, ...others } = state.guestTriage;
+  const { [channel]: was, ...rest } = theirs;
+  if (!record && !was) return state;
+  const next = record ? { ...theirs, [channel]: record } : rest;
+  return { ...state, guestTriage: Object.keys(next).length ? { ...others, [member]: next } : others };
 }
 
 /**

@@ -13,6 +13,8 @@ import { threadsOf } from './threads/launch.js';
 import { selfControlFor } from './chat-links/self-control.js';
 import { factoryChatsThere } from '../factory/chats-there.js';
 import { memberPolicyOf } from '../factory/host.js';
+import { runViewOf } from '../factory/run-view.js';
+import { actsKeptOf } from '../factory/acts-book.js';
 import { needTriage } from './triage/launch.js';
 import type { ModelChoice } from './work-store.js';
 import { WorkspaceController } from './workspace-controller.js';
@@ -211,7 +213,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
         setChatModel: (channel, model) => assistantOf(session)?.setModel(channel, model) ?? false,
         setInitiativeChatModel: (channel, model) => initiativesOf(session)?.chats.setModel(channel, model) ?? false,
         setPrefs: (prefs) => session.setPrefs(prefs),
-        confirm: (title, detail, channel) => session.ask('request', title, detail, undefined, channel),
+        confirm: (title, detail, channel, more) => session.host.ask('request', title, detail, undefined, channel, more ? { why: more.why, ...(more.whole ? { whole: true } : {}), onExpired: more.onUnanswered, onFull: more.onUnanswered } : {}),
         open: opts.open,
         listModels: async () => (await session.backend?.listModels?.()) as readonly ModelChoice[] | undefined,
         ...(opts.updateAgent ? { updateAgent: opts.updateAgent } : {}),
@@ -353,7 +355,9 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       initiativeChat: (channel, from, opts) => initiativesOf(session)?.chatRun(channel, from, opts),
       initiativeModel: (channel) => initiativesOf(session)?.chats.modelOf(channel),
       plans: (channel, from, said, chain) => plansOf(session)?.forRun(channel, from, said, chain),
-      threads: (channel) => threadsOf(session)?.forRun(channel),
+      threads: (channel, acts, view) => threadsOf(session)?.forRun(channel, acts, view),
+      runView: (channel, acts) => runViewOf(session, channel, acts),
+      actsKept: actsKeptOf(session),
       factoryChats: factoryChatsThere(session),
       ...selfControlParts(session, workspaces),
       settleAfterRun: (channel, by) => needTriage(session).settleAfterRun(channel, by),
@@ -370,7 +374,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       callNotes: () => callNotesToolsOf(session),
       servedTo: () => servedLan(session)?.host,
       phoneUse: () => companionOf(session)?.control.useLevel() ?? 'off',
-      setup: (channel, askedOf) => workbench?.setupForRun(channel.slice(3), askedOf),
+      setup: (channel) => workbench?.setupForRun(channel.slice(3)),
       initiativeReport: (channel) => {
         const initiatives = initiativesOf(session);
         const ws = workbench?.worktreeForRun(channel.slice(3));
@@ -551,12 +555,14 @@ const runsWell = (command: readonly string[] | undefined, env: Readonly<Record<s
   });
 
 /** Beluga controls itself: your own agent merges, sets Full Autopilot, puts chats away and restores a chat it messages, as you do in the app. */
-function selfControlParts(session: Session, ctl: WorkspaceController | undefined): Pick<ConstructorParameters<typeof AgentHost>[0], 'selfControl' | 'restoreChat'> {
+export function selfControlParts(session: Session, ctl: WorkspaceController | undefined): Pick<ConstructorParameters<typeof AgentHost>[0], 'selfControl' | 'restoreChat'> {
   if (!ctl) return {};
   return {
-    selfControl: (channel) =>
+    selfControl: (channel, view) =>
       selfControlFor(channel, {
-        state: () => session.store.getState(),
+        state: () => view?.state() ?? session.store.getState(),
+        whole: () => session.store.getState(),
+        ...(view ? { mayNot: view.refuses } : {}),
         selfId: () => session.selfId,
         // Asked in the chat that ordered it, before anything happens (core/slack/endings.ts).
         merge: async (id, o) => (await ctl.askEndSummary(id, 'merge', channel), ctl.merge(id, o)),
