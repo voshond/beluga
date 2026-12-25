@@ -22,7 +22,6 @@ const PROOF_KIND = z.enum(['image', 'url', 'file', 'graph', 'text']);
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
 /** A proof's kind when the agent left it out (Ratel B3): a page, an image, a file, else a result. */
 const proofKindOf = (a: { readonly path?: string; readonly url?: string }): z.infer<typeof PROOF_KIND> => (a.url ? 'url' : a.path ? (IMAGE_FILE.test(a.path) ? 'image' : 'file') : 'text');
-const ESTIMATE = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(5), z.literal(8)]).describe('Points: 1 an hour or so, 2 half a day, 3 a day, 5 a few days, 8 a week (split it)');
 /** Reads only: Claude Code may run it beside other reads, instead of queued behind the calls before it (BLG-1029). */
 /** How a criterion is written, as criteria.ts reads it: the one rule for ticked, deferred and not done. */
 const CRITERIA_RULE = 'A "- [ ]" checklist, one criterion per line; "- [x]" ticks one; one that can’t be true yet keeps "- [ ]" and gets its reason on its line: "— deferred: why" or "— not done: why"';
@@ -52,7 +51,7 @@ export function createBoardToolDefs(board: BoardTools) {
   return [
     tool(
       'task_define',
-      'Define the work this conversation is for, as a task: a short title and, in your own words (never the user’s message pasted in), its goal, the context someone new needs, acceptance criteria, the decisions made and why, open questions, an estimate and a priority. In plan mode it goes on the board when the user approves your plan; call it right before ExitPlanMode. Elsewhere, with no task yet, it opens this worktree’s task now: private and the user’s (tell them).',
+      'Define the work this conversation is for, as a task: a short title and, in your own words (never the user’s message pasted in), its goal, the context someone new needs, acceptance criteria, the decisions made and why, open questions and a priority. In plan mode it goes on the board when the user approves your plan; call it right before ExitPlanMode. Elsewhere, with no task yet, it opens this worktree’s task now: private and the user’s (tell them).',
       {
         title: z.string().min(1).max(120),
         goal: z.string().min(1).max(4000).describe('What it’s for and what done looks like, in a sentence or three'),
@@ -60,7 +59,6 @@ export function createBoardToolDefs(board: BoardTools) {
         acceptance: items(15).optional().describe('Checkable statements: done means all are true. On the brief each becomes a "- [ ]" line; one that can’t be true yet later gets "— deferred: why" or "— not done: why"'),
         decisions: items(15).optional().describe('What was decided and why, one per line'),
         questions: items(10).optional().describe('What is still unclear'),
-        estimate: ESTIMATE.optional(),
         priority: PRIORITY.optional(),
         labels: LABELS(6),
       },
@@ -73,7 +71,6 @@ export function createBoardToolDefs(board: BoardTools) {
             ...(a.acceptance ? { acceptance: a.acceptance } : {}),
             ...(a.decisions ? { decisions: a.decisions } : {}),
             ...(a.questions ? { questions: a.questions } : {}),
-            ...(a.estimate ? { estimate: a.estimate } : {}),
             ...(a.priority ? { priority: a.priority } : {}),
             ...(a.labels ? { labels: a.labels } : {}),
           }),
@@ -89,7 +86,7 @@ export function createBoardToolDefs(board: BoardTools) {
     ),
     tool(
       'task_create',
-      'Create a task (a sub-task with parent). A task is on a board and runs in one repo (its worktree is made there); a board can cover several repos. It goes on this task’s board (a sub-task: its parent’s), running in this worktree’s repo, unless you name another: project for work in another repo, board for another board. Write its goal in your own words, with acceptance criteria as a "- [ ]" checklist, and an estimate.',
+      'Create a task (a sub-task with parent). A task is on a board and runs in one repo (its worktree is made there); a board can cover several repos. It goes on this task’s board (a sub-task: its parent’s), running in this worktree’s repo, unless you name another: project for work in another repo, board for another board. Write its goal in your own words, with acceptance criteria as a "- [ ]" checklist.',
       {
         title: z.string().min(1).max(200),
         goal: z.string().max(4000).optional(),
@@ -97,7 +94,6 @@ export function createBoardToolDefs(board: BoardTools) {
         acceptance: z.string().max(4000).optional().describe(CRITERIA_RULE),
         decisions: z.string().max(4000).optional(),
         questions: z.string().max(4000).optional(),
-        estimate: ESTIMATE.optional(),
         project: z.string().max(80).optional().describe('The repo it runs in (a project’s name), when the work is in another repo than this one'),
         board: z.string().max(80).optional().describe('The board it goes on (its name or key prefix), when not this task’s board; board_create makes a new one'),
         parent: z.string().max(40).optional().describe('The parent task’s key'),
@@ -118,7 +114,6 @@ export function createBoardToolDefs(board: BoardTools) {
             ...(a.acceptance ? { acceptance: a.acceptance } : {}),
             ...(a.decisions ? { decisions: a.decisions } : {}),
             ...(a.questions ? { questions: a.questions } : {}),
-            ...(a.estimate ? { estimate: a.estimate } : {}),
             ...(a.project ? { project: a.project } : {}),
             ...(a.board ? { board: a.board } : {}),
             ...(a.parent ? { parent: a.parent } : {}),
@@ -154,8 +149,8 @@ export function createBoardToolDefs(board: BoardTools) {
     ),
     tool(
       'task_update',
-      'Change a task: its title, status, priority, estimate, labels (the full list), the repo it runs in (project), who it’s for (assign: me, nobody, or a teammate’s name, to assign or reassign it), its due date (due; "none" takes it off), its parent (parent: a key; "none": a task of its own again), or private (true: only the user sees it; false: Share with Team, which also sends it to Linear or Jira when the board syncs: only when the user asks). To tell the person, message_person them after. A task is for a person, never a Claude. Mark a task done or canceled only when the user asked or said its work shipped (its sub-tasks still open go Done with it). Before in_review, settle its acceptance criteria with one task_brief_edit (section acceptance): tick each one that is true ("- [x]"), give each other one its reason on its line ("- [ ] … — not done: why" or "— deferred: why"); in_review is refused while one is neither.',
-      { key, title: z.string().min(1).max(200).optional(), status: STATUS.optional(), priority: PRIORITY.optional(), estimate: ESTIMATE.optional(), labels: LABELS(12), assign: ASSIGN.optional(),
+      'Change a task: its title, status, priority, labels (the full list), the repo it runs in (project), who it’s for (assign: me, nobody, or a teammate’s name, to assign or reassign it), its due date (due; "none" takes it off), its parent (parent: a key; "none": a task of its own again), or private (true: only the user sees it; false: Share with Team, which also sends it to Linear or Jira when the board syncs: only when the user asks). To tell the person, message_person them after. A task is for a person, never a Claude. Mark a task done or canceled only when the user asked or said its work shipped (its sub-tasks still open go Done with it). Before in_review, settle its acceptance criteria with one task_brief_edit (section acceptance): tick each one that is true ("- [x]"), give each other one its reason on its line ("- [ ] … — not done: why" or "— deferred: why"); in_review is refused while one is neither.',
+      { key, title: z.string().min(1).max(200).optional(), status: STATUS.optional(), priority: PRIORITY.optional(), labels: LABELS(12), assign: ASSIGN.optional(),
         project: z.string().max(80).optional().describe('The repo it runs in from now on (a project’s name): it stays on its board'),
         due: z.union([DUE, z.literal('none')]).optional(),
         parent: z.string().min(2).max(40).optional().describe('The parent task’s key, or "none"'),
@@ -168,7 +163,6 @@ export function createBoardToolDefs(board: BoardTools) {
             ...(a.status ? { status: a.status } : {}),
             ...(a.priority ? { priority: a.priority } : {}),
             ...(a.labels ? { labels: a.labels } : {}),
-            ...(a.estimate ? { estimate: a.estimate } : {}),
             ...(a.assign ? { assign: a.assign } : {}),
             ...(a.project ? { project: a.project } : {}),
             ...(a.due ? { due: a.due === 'none' ? null : a.due } : {}),

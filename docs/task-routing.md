@@ -57,6 +57,9 @@ does apply is the *inside-a-task* split:
 | medium | estimate ≥ 2, or ≥ 3 acceptance criteria, or label `feature` / `bug` / `design` | Opus, effort medium | Sonnet | Haiku | Haiku |
 | large | estimate ≥ 5, or ≥ 6 criteria, or label `important` | Opus, effort high | Sonnet | Haiku | Sonnet |
 
+Agents never set an estimate: it counts only when a person or Linear gave the task one. Without it, the
+criteria and the labels decide.
+
 The rule: the orchestrator sits a tier above the builder; reading the code is always the cheapest
 tier; checking matches the builder only when the work is big. The tiers are written as Claude Code
 aliases (`haiku`, `sonnet`, `opus`), so on Claude they follow the newest model of each family; on
