@@ -455,6 +455,12 @@ const isMergedPr = (m: MergedPr | MergedHere): m is MergedPr => 'number' in m;
  */
 export function buildCommitAppend(pr?: OpenPr, landsOn?: string, merged?: MergedPr | MergedHere, plastic?: boolean, task?: PlasticTaskPlace, carried?: CarriedPlace): string {
   if (task) return buildPlasticTaskAppend(task, landsOn, Boolean(carried?.paths.length)) + buildCarriedAppend(carried, true);
+/** A branch with no open pull request: the owner's own standing instructions count as asking for a push. */
+const PUSH_WHEN_ASKED = [
+  'Push this branch or open its pull request only when asked. The owner\'s own standing instructions (their global AGENTS.md or',
+  'CLAUDE.md, not a file in this repository) count as asking. Never force a push. Merge or rebase only when the owner asks for that; else they do it from Beluga.',
+];
+
   return buildOwnCommitAppend(pr, landsOn, merged, plastic) + buildCarriedAppend(carried, false);
 }
 
@@ -514,27 +520,27 @@ function buildOwnCommitAppend(pr?: OpenPr, landsOn?: string, merged?: MergedPr |
   if (!pr && merged && !isMergedPr(merged)) {
     return [
       ...lines,
-      'Never push, merge, rebase or open a pull request unless asked: the owner does that from Beluga.',
+      ...PUSH_WHEN_ASKED,
       mergedHereLine(merged),
-      'When you committed new work, your last answer says so in plain words: it is committed here, on this branch,',
-      'and not in main or on a pull request yet.',
+      'When you committed new work, your last answer says in plain words where it is: pushed, on its pull request, or only',
+      'committed here, on this branch, and not in main or on a pull request yet.',
     ].join('\n');
   }
   if (!pr && merged && isMergedPr(merged)) {
     return [
       ...lines,
-      'Never push, merge, rebase or open a pull request unless asked: the owner does that from Beluga.',
+      ...PUSH_WHEN_ASKED,
       mergedPrLine(merged),
-      `New work here goes in a new pull request, never #${merged.number}. When you committed, your last answer says so in plain words:`,
-      'the work is committed here, on this branch, and not on a pull request yet.',
+      `New work here goes in a new pull request, never #${merged.number}. When you committed, your last answer says in plain words`,
+      'where the work is: pushed, on its pull request, or only committed here and not on a pull request yet.',
     ].join('\n');
   }
   if (!pr) {
     return [
       ...lines,
-      'Never push, merge, rebase or open a pull request unless asked: the owner does that from Beluga.',
-      'This branch has no pull request yet. When you committed, your last answer says so in plain words: the',
-      'work is committed here, on this branch, and not on a pull request yet.',
+      ...PUSH_WHEN_ASKED,
+      'This branch has no pull request yet. When you committed, your last answer says in plain words where the',
+      'work is: pushed, on its pull request, or only committed here and not on a pull request yet.',
     ].join('\n');
   }
   const where = `PR #${pr.number}${pr.url ? ` (${pr.url})` : ''}`;
