@@ -13,7 +13,7 @@ With the experiment off, Beluga only knows it exists:
 - The daemon loads none of it. `src/preview/off.ts` (a way to close previews) is all it always
   has; the previews themselves (`manager.ts`, esbuild, the server) load with the first preview
   opened. `preview.open` and `preview.snapshot` refuse.
-- Your agent is told nothing (`src/agent/preview-prompt.ts` is added only while it's on).
+- Your agent is told nothing (`src/agent/preview-prompt.ts` is added only while it's on; the block's whole format, `PREVIEW_FORMAT`, is on `check_preview`'s argument).
 - The window loads none of it: the block, its controls and the props reader are loaded the first
   time a preview shows (`Markdown.tsx`, `component-preview.tsx`). Files reads a file for components
   only while it's on.

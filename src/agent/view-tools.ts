@@ -12,6 +12,7 @@ import { viewDataDir } from '../core/views/kept.js';
 import { planScript, writeScript } from '../core/views/scripts.js';
 import { mentionsSecret } from './policy.js';
 import { visualToken } from '../shared/term-visuals.js';
+import { VIEW_FORMAT } from './view-prompt.js';
 import type { TerminalSink } from './types.js';
 
 /**
@@ -137,7 +138,7 @@ export function createViewTools(shelf: ViewShelf, cwd: string) {
       tool(
         'show',
         'Show data to the user as a live element in your answer: a table, chart (line, area, bar, pie, donut, scatter), stat tiles, code, a color palette (or picker), a gantt (bars over time), a heatmap (x by y by value), a calendar (values by day), or a graph. Pass the element as JSON (the beluga-view format; for a graph, type "graph" with the beluga-graph fields). Give rows in "data", or a "source" the app fetches more from on its own (file, folder, sqlite, postgres, http, command, or script: code you write for it): it runs once now and the first rows come back to you. Returns the element\'s token: put that exact token on its own line in your answer where the element goes (else it is added at the end). Only tokens this tool returned mean anything: never write one by hand (one with no element is dropped), and show a picture you made as a Markdown image with its absolute path, not with this tool.',
-        { view: z.record(z.string(), z.unknown()).describe('The element: {"type": "table"|"chart"|"stats"|"code"|"colors"|"graph", "title", ...}') },
+        { view: z.record(z.string(), z.unknown()).describe(`The element: {"type": "table"|"chart"|"stats"|"code"|"colors"|"gantt"|"heatmap"|"calendar"|"graph", "title", ...}. ${VIEW_FORMAT}`) },
         async (a) => {
           try {
             return { content: [{ type: 'text' as const, text: await showView(shelf, cwd, a.view) }] };
