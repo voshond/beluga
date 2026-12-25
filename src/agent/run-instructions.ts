@@ -1,3 +1,4 @@
+import { mainWritesLines } from './main-writes.js';
 import os from 'node:os';
 import type { AgentRef } from '../protocol.js';
 import type { InstructionPieceView } from '../shared/agent-setup.js';
@@ -168,7 +169,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
       const askOnly = c.input.place?.askOnly;
       if (!askOnly) return '';
       const syncMain = c.input.place?.syncMain;
-      return syncMain ? buildSyncMainAppend(askOnly.project, syncMain.branch, syncMain.upstream, syncMain.native) : buildAskOnlyAppend(askOnly.project, Boolean(c.input.continueInWorktree), Boolean(c.input.board), Boolean(c.input.threadTools));
+      return syncMain ? buildSyncMainAppend(askOnly.project, syncMain.branch, syncMain.upstream, syncMain.native) : buildAskOnlyAppend(askOnly.project, Boolean(c.input.continueInWorktree), Boolean(c.input.board), Boolean(c.input.threadTools), askOnly.writes && mainWritesLines(c.input.place!.cwd, askOnly.writes));
     },
     sample: () => buildAskOnlyAppend(SAMPLE_PROJECT, true, true),
   },

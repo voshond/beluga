@@ -1,3 +1,4 @@
+import type { MainWrites } from '../agent/main-writes.js';
 import type { AgentRef } from '../protocol.js';
 import type { Effort } from '../shared/settings-schema.js';
 import type { ThreadRecord } from '../shared/threads.js';
@@ -192,10 +193,12 @@ export interface WorkspaceRecord {
   readonly handedTo?: string;
   /** Came from a friend's handoff (their name). */
   readonly handedFrom?: string;
+  /** A chat in a project's main folder: what the owner approved it to change there, when it was started (agent/main-writes.ts). */
+  readonly mainWrites?: MainWrites;
   /** An external agent started it: its grant's id and name, for the label and for what it may do here. */
   readonly startedByAgent?: { readonly id: string; readonly name: string };
-  /** Its files came from someone below Full trust (a friend's handoff or fork, a fork's pull request), or it's a fork of such a worktree. */
-  readonly othersFiles?: true;
+  /** Who below Full trust its files came from, by name (a friend's handoff or fork, a fork's pull request, who can write in it), kept by a fork of it. */
+  readonly othersFiles?: string;
   /** A mention of Beluga in Slack started it (BLG-1512): where it was asked ("#general", or a direct message), for its row's mark. */
   readonly fromSlack?: { readonly where: string };
   /** Started from a chat (BLG-1172): it reports back there, and who asked may follow it (core/chat-work). */
@@ -490,8 +493,10 @@ export interface ProjectsConfig {
   readonly order?: readonly string[];
   /** Setup / run commands you set per project (by project root), over beluga.json and guesses. */
   readonly scripts?: Readonly<Record<string, ProjectScripts>>;
-  /** Setup commands from a project's own beluga.json/conductor.json you allowed to run (by root → command hashes). */
+  /** Setup commands your agent worked out, or a project's own beluga.json/conductor.json names, that you allowed to run (by root → command hashes). */
   readonly approvedScripts?: Readonly<Record<string, readonly string[]>>;
+  /** Setup commands you said no to, kept the same way. */
+  readonly refusedScripts?: Readonly<Record<string, readonly string[]>>;
   /** Projects you moved (Move Project): their new real root → the id they had, so tasks, history and worktrees stay theirs. */
   readonly ids?: Readonly<Record<string, string>>;
   /** Personal Toolbox tools per project root (source: 'personal'). Team tools live in beluga.json. */
