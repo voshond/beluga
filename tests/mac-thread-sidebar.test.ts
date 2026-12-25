@@ -4,7 +4,7 @@ import { initialAppState, reduceApp } from '../src/client/screen.js';
 import type { ThreadRecord } from '../src/shared/threads.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
 import { categoriesOf, dockCount, projectTally, unreadEntries, workspaceSignal } from '../packages/mac/src/layout/attention-model.js';
-import { hasRowsInside } from '../packages/mac/src/layout/project-rows.js';
+import { hasRows, projectRows } from '../packages/mac/src/layout/project-rows.js';
 import { snapshotOf } from '../packages/mac/src/machines/remote-work.js';
 
 /** A thread has no row in the sidebar: its chat's row stands for it, whatever project it works in. */
@@ -50,7 +50,7 @@ describe('what the sidebar lists', () => {
   it('a thread kept on its own, or one with Agent threads off, has its row', () => {
     const kept = state(true, projects({ thread: thread('lead', { parentGone: true }) }));
     expect(names(kept)).toEqual(['kid', 'lead']);
-    expect(hasRowsInside(kept, api(kept), [])).toBe(true);
+    expect(hasRows(projectRows(kept, api(kept)))).toBe(true);
     expect(names(state(false))).toEqual(['grand', 'kid', 'lead']);
   });
 });

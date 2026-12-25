@@ -1,27 +1,61 @@
 import { type Plan, planRepos } from '../../../../src/core/plans/model.js';
-import type { AgentOrigin, CcSession } from '../../../../src/core/claude-code/model.js';
+import { isPlanOwned } from '../../../../src/core/plans/owner.js';
 import { rowHolders } from '../../../../src/core/threads/holder.js';
+import { laterUntil } from '../../../../src/core/triage/facts.js';
 import { isRunCopy, worktreeOrigin } from '../../../../src/workspaces/origin.js';
-import type { Project } from '../../../../src/workspaces/types.js';
-import { isAgentWorktree, subAgentsUnder } from '../claude-code/subagents-model.js';
+import type { Project, Workspace } from '../../../../src/workspaces/types.js';
+import { isAgentWorktree } from '../claude-code/subagents-model.js';
+import { laterOf, notLater } from './later-model.js';
 import { type NestSource, guestsOf, hasOwnRow, nestingOf } from './nesting.js';
 import { isOutside } from './outside-model.js';
 
+/** What is under an unfolded project, besides its plans, its loose sub-agents and other computers' work. */
+export interface ProjectRows {
+  /** Everything here with a row of its own somewhere: its main folder and its plans' chats too. */
+  readonly live: readonly Workspace[];
+  /** Its worktrees and chats, and the chats of no project that work only here. */
+  readonly own: readonly Workspace[];
+  /** Worktrees made outside Beluga. */
+  readonly outside: readonly Workspace[];
+  /** Put off till later, soonest reminder first. */
+  readonly later: readonly Workspace[];
+}
+
+/** A project's rows with its guests among its own chats, newest first (as src/workspaces/manager.ts orders them: worktrees, then chats). */
+function withGuests(own: readonly Workspace[], guests: readonly Workspace[]): readonly Workspace[] {
+  if (!guests.length) return own;
+  const chats = [...own.filter((w) => w.kind === 'chat'), ...guests].sort((a, b) => b.createdAt - a.createdAt);
+  return [...own.filter((w) => w.kind !== 'chat'), ...chats];
+}
+
 /**
- * Whether unfolding a project shows anything: its worktrees and chats, a chat of no project that works only here, worktrees made outside
- * Beluga, or sub-agents its main folder started (not what sits under a chat of another project). Without any,
- * its row has no fold arrow. Pure (tests/mac-project-rows.test.ts).
+ * The rows under a project. The tree draws these and its fold arrow asks hasRows of the same ones, so
+ * an arrow never unfolds to nothing. A plan is one row: its conversation and its tasks' worktrees are
+ * reached from the plan. A finished plan's conversation shows only while you're in it (`here`).
+ * Pure (tests/mac-project-rows.test.ts).
  */
-export function hasRowsInside(state: NestSource, p: Project, sessions: readonly CcSession[], origins: readonly AgentOrigin[] = []): boolean {
+export function projectRows(state: NestSource, p: Project, { here, shows = () => true }: { readonly here?: string | undefined; readonly shows?: (channel: string) => boolean } = {}): ProjectRows {
   const holders = rowHolders(state);
   const nesting = nestingOf(state);
-  const live = p.workspaces.filter((w) => !w.archived && !holders.has(w.id) && hasOwnRow(nesting, w.id));
-  if (live.some((w) => w.kind !== 'main' && !isRunCopy(w) && worktreeOrigin(w) === 'beluga')) return true;
-  if (live.some((w) => isOutside(w) && !isAgentWorktree(w))) return true;
-  if (guestsOf(state, p.id).length) return true;
-  const main = live.find((w) => w.kind === 'main');
-  return Boolean(main && subAgentsUnder(sessions, main.id, origins).length);
+  const live = withGuests(p.workspaces, guestsOf(state, p.id)).filter((w) => !w.archived && !holders.has(w.id) && hasOwnRow(nesting, w.id, shows));
+  const homes = new Set(state.plans.plans.map((x) => x.home));
+  const putOff = new Map(live.flatMap((w) => {
+    const until = laterUntil(state, `ws:${w.id}`);
+    return until === undefined ? [] : [[w.id, until] as const];
+  }));
+  const listed = live.filter((w) => w.kind !== 'main' && shows(`ws:${w.id}`));
+  const now = listed.filter((w) => notLater(putOff, w));
+  return {
+    live,
+    // Not the main checkout (work happens in worktrees); questions asked in its folder stay, as chats.
+    own: now.filter((w) => !isRunCopy(w) && worktreeOrigin(w) === 'beluga' && !isPlanOwned(state, w.id) && (!homes.has(`ws:${w.id}`) || w.id === here)),
+    // Sub-agents' own worktrees aren't yours: they show as the agent (see SubAgents.tsx).
+    outside: now.filter((w) => isOutside(w) && !isAgentWorktree(w)),
+    later: laterOf(putOff, listed.filter((w) => !isPlanOwned(state, w.id) && !homes.has(`ws:${w.id}`))),
+  };
 }
+
+export const hasRows = (rows: ProjectRows): boolean => rows.own.length + rows.outside.length + rows.later.length > 0;
 
 /**
  * Where a plan's row goes: under the group holding every one of its repos (a plan across repos),

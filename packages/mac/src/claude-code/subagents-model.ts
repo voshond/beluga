@@ -91,6 +91,13 @@ export function subAgentsUnder(sessions: readonly CcSession[], workspaceId: stri
   return [...live, ...past].sort((a, b) => byStart(a.agent, b.agent));
 }
 
+/** The key (in the window's folds) that hides a done sub-agent you cleared: it had nothing of its own to lose. */
+export const clearedKey = (sub: SubAgent): string => `cleared-agent:${sub.session.id}:${sub.agent.id}`;
+
+/** The sub-agents behind a main folder's "Agents" row: the ones it started, but not those you cleared. */
+export const looseAgents = (sessions: readonly CcSession[], mainId: string, origins: readonly AgentOrigin[], collapsed: readonly string[]): SubAgent[] =>
+  subAgentsUnder(sessions, mainId, origins).filter((sub) => !collapsed.includes(clearedKey(sub)));
+
 /**
  * What a sub-agent left behind, in words. One started in its own worktree leaves that worktree
  * (Claude Code removes it only when the agent changed nothing): its commits and uncommitted
