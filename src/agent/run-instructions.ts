@@ -20,6 +20,7 @@ import { prTitleRuleText } from '../shared/naming.js';
 import { WRITING_STYLE_DEFAULT, buildWritingStyleAppend } from '../shared/writing-style.js';
 import { buildChatLinkAppend, buildViewAppend } from './view-prompt.js';
 import { customPrompt } from '../workspaces/prompts.js';
+import { isSentinelChat } from '../core/sentinel/model.js';
 
 const ownInstructions = (): string | undefined => customPrompt('own-instructions');
 
@@ -62,7 +63,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
   { id: 'routing', label: 'Routed task run', when: 'A worktree doing a task, with Routed task runs on (Settings › Experimental)', source: 'src/core/board/routing.ts', text: (c) => c.input.routing?.brief ?? '' },
   { id: 'plan', label: 'Plan brief', when: 'A plan’s conversations', source: 'src/core/plans/prompt.ts', text: (c) => c.input.planBrief ?? '' },
   { id: 'mac', label: 'Your Mac', when: 'Your Mac’s assistant', source: 'src/core/assistant', text: (c) => c.input.macBrief ?? '' },
-  { id: 'threads', label: 'Threads of this chat', when: 'Your own runs, with threads on (not a plan’s)', source: 'src/agent/prompt.ts', text: (c) => (c.input.threadTools && !c.input.planBrief ? buildThreadsAppend({ worktree: c.worktree && !c.askOnly, readOnly: Boolean(c.input.place?.askOnly?.stays), moves: Boolean(c.input.continueInWorktree) }) : ''), sample: () => buildThreadsAppend({ worktree: true, readOnly: false }) },
+  { id: 'threads', label: 'Threads of this chat', when: 'Your own runs, with threads on (not a plan’s)', source: 'src/agent/prompt.ts', text: (c) => (c.input.threadTools && !c.input.planBrief ? buildThreadsAppend({ worktree: c.worktree && !c.askOnly, readOnly: Boolean(c.input.place?.askOnly?.stays), moves: Boolean(c.input.continueInWorktree), ...sentinelPlace(c.input) }) : ''), sample: () => buildThreadsAppend({ worktree: true, readOnly: false }) },
   { id: 'orchestrate', label: 'Chat that runs work', when: 'A chat that starts worktrees and gets their reports back', source: 'src/core/agent-host.ts', text: (c) => c.input.orchestrateBrief ?? '' },
   { id: 'shared', label: 'A friend’s worktree', when: 'Your agent in a worktree a friend shared with you', source: 'src/core/shared-guest.ts', text: (c) => c.input.sharedBrief ?? '' },
   { id: 'phone', label: 'Your phone', when: 'Your own runs, with a phone set up', source: 'src/core/phone', text: (c) => c.input.phoneBrief ?? '' },
@@ -185,6 +186,12 @@ function loginShell(): string | undefined {
   } catch {
     return process.env.SHELL;
   }
+}
+
+/** Whether the threads this run starts are a sentinel's: from its own chat, or its run at work. */
+function sentinelPlace(input: AgentRunInput): { readonly sentinel?: 'chat' | 'run' } {
+  if (input.sentinelRun) return { sentinel: 'run' };
+  return isSentinelChat(input.channel) ? { sentinel: 'chat' } : {};
 }
 
 /**

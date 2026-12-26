@@ -12,6 +12,7 @@ mod call_overlay;
 mod clipboard;
 mod clipboard_image;
 mod daemon;
+mod desk_tiles;
 mod device;
 #[cfg(target_os = "macos")]
 mod drag_inside;
@@ -328,6 +329,8 @@ pub fn run() {
                 // The request pop-up places itself (and is never restored visible).
                 .with_denylist(&[popup::LABEL, call_float::LABEL, call_overlay::LABEL, voice_pill::LABEL])
                 .with_filter(|label| !device::is_prompt_window(label))
+                // The tiles on the desktop keep their own spots (src/desk_tiles.rs).
+                .with_filter(|label| !label.starts_with(desk_tiles::PREFIX))
                 .build(),
         )
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -379,6 +382,7 @@ pub fn run() {
         .manage(requests::TrayState::default())
         .manage(popup::PopupState::default())
         .manage(call_float::CallFloatState::default())
+        .manage(desk_tiles::DeskTilesState::default())
         .manage(call_overlay::CallOverlayState::default())
         .manage(client)
         .manage(device::Prompts::default())
@@ -418,6 +422,11 @@ pub fn run() {
             call_float::call_float_resize,
             call_float::call_float_drag,
             call_float::call_float_pointer,
+            desk_tiles::desk_tile_remove,
+            desk_tiles::desk_tile_state,
+            desk_tiles::desk_tile_size,
+            desk_tiles::desk_tile_drag,
+            desk_tiles::desk_tile_open,
             voice_pill::set_voice_pill,
             voice_pill::voice_pill_ready,
             voice_pill::voice_pill_listening,
@@ -499,6 +508,8 @@ pub fn run() {
             spout::start(&handle);
             // The desktop widgets redraw when the boards' tiles change (BLG-309).
             widgets::start(&handle);
+            // The tiles you put on the desktop (BLG-1797).
+            desk_tiles::start(&handle);
             // About to sleep: the daemon mails what friends haven't taken first (BLG-277).
             #[cfg(target_os = "macos")]
             power::watch();

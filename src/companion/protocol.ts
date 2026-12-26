@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 90 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 91 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -228,8 +228,13 @@ export const COMPANION_PROTO = { major: 1, minor: 90 } as const;
  * 1.90 (upstream's 1.83 for sentinels): `SentinelSummary.runsOn`, `sharedBy` and `unlocked`: a sentinel on a factory you're in, copied to
  * your computer. An older Mac sends neither (it has none), and an older phone shows it as one of yours: Run and Pause of a shared one
  * are refused in words.
+ * 1.91 (upstream's 1.84, BLG-1798): sentinels as bots (docs/sentinel-bots.md): `SentinelSummary.bot`, `said` and `chat` (its own
+ * conversation, a `conv:sentinel-chat:<id>`), `ConvView.bot`, `TurnView.thought`, `SentinelRunView.on`, and what one asked you as a `decision` whose buttons
+ * answer it (`sentinel.answer`). A whale shared with a friend: `SentinelSummary.friend`, `SentinelRunView.ranBy`, and three
+ * `request` items (`sentinel.shareAnswer`, `sentinel.shareUse`, `sentinel.shareSend`). An older Mac sends none (the phone shows its icon and opens its page); an older phone
+ * shows the sentinel by its job, and the question as any decision.
  */
-export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89 } as const;
+export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91 } as const;
 
 /** One frame's biggest payload, and a file piece. */
 export const MAX_COMPANION_FRAME = 1024 * 1024;
@@ -611,6 +616,10 @@ export const TurnView = z.object({
   learned: z.array(LearnedView).max(40).optional(),
   /** 1.41: it takes reactions (a message of the room's or a workspace's chat, not an earlier line). */
   reactable: z.boolean().optional(),
+  /** 1.91: a sentinel's message: the thought that led to it, in a line. */
+  thought: z.string().max(400).optional(),
+  /** 1.91: it says what it changed about itself: the sentinel to undo that on (`sentinel.putBack`), while nothing changed since. */
+  mended: z.string().max(200).optional(),
   /**
    * 1.34 (BLG-466): where a dialogue between agents begins (core/dialogues view.ts, in words): its
    * topic, who talks, turn n of the cap, the budget left, and whether Stop / Continue apply now.
@@ -945,6 +954,20 @@ export const ThreadFamilyView = z.object({
 });
 export type ThreadFamilyView = z.infer<typeof ThreadFamilyView>;
 
+/**
+ * 1.91: who a sentinel is: what you call it, its animal and colour (src/shared/creature.ts; one a phone doesn't know is
+ * drawn as a beluga), and how it is now.
+ */
+export const BotView = z.object({
+  name: z.string().max(40),
+  species: z.string().max(20),
+  tint: z.string().max(20),
+  /** The one small thing it has on ("beanie"); none, or one a phone doesn't know: nothing. */
+  wears: z.string().max(20).optional(),
+  mood: z.union([z.enum(['idle', 'working', 'asking', 'happy', 'sorry', 'asleep']), z.string().max(20)]),
+});
+export type BotView = z.infer<typeof BotView>;
+
 export const ConvView = z.object({
   topic: Topic,
   title: z.string().max(300),
@@ -960,6 +983,8 @@ export const ConvView = z.object({
   /** You may write here (it's yours, or shared with you to work in). */
   canSend: z.boolean(),
   working: z.boolean(),
+  /** 1.91: it is a sentinel's own conversation: whose, its page, and while it sleeps that it can be turned on (`sentinel.pause`). */
+  bot: z.object({ id, topic: Topic, job: z.string().max(100), sentence: z.string().max(300), who: BotView, asleep: z.boolean() }).optional(),
   /** 1.47: its parent and child threads. Unset: it has neither, or threads are off. */
   threadFamily: ThreadFamilyView.optional(),
   /** 1.3: its project's id and icon, everything its worktree made (scratch files, reports, its Claude's and sub-agents' outputs, newest first), and what of yours waits its turn. */
@@ -1245,6 +1270,15 @@ export const SentinelSummary = z.object({
   /** 1.90: a teammate's you follow, by their name: to read, and to run or pause only when they unlocked it (`unlocked`). */
   sharedBy: z.string().max(200).optional(),
   unlocked: z.boolean().optional(),
+  /** 1.91: who it is, its own conversation, and the last thing said there (`you`: by you) with how much of it is new. */
+  bot: BotView.optional(),
+  chat: Topic.optional(),
+  said: z.object({ text: z.string().max(300), at: ts, you: z.boolean() }).optional(),
+  unread: z.number().int().min(0).optional(),
+  /** 1.91: the first number it keeps, with how it moved and its last points. */
+  number: z.object({ label: z.string().max(100), value: z.string().max(60), change: z.string().max(60).optional(), tone: z.union([z.enum(['good', 'bad', 'flat', 'none']), z.string().max(10)]), trend: z.array(z.number()).max(40) }).optional(),
+  /** 1.91: shared with a friend, or theirs shared with you: who, whether it lives here (`home`), and where it runs, in words. */
+  friend: z.object({ name: z.string().max(100), home: z.boolean(), where: z.string().max(400) }).optional(),
 });
 export type SentinelSummary = z.infer<typeof SentinelSummary>;
 
@@ -1291,6 +1325,10 @@ export const SentinelRunView = z.object({
   report: OutputView.optional(),
   /** BLG-330: its Claude step's conversation (a channel the phone's conversation screen opens), to watch it work. */
   chat: z.string().max(200).optional(),
+  /** 1.91: the factory that did it while your computer was off (its name). */
+  on: z.string().max(80).optional(),
+  /** 1.91: the friend whose computer ran it. */
+  ranBy: z.string().max(100).optional(),
 });
 export type SentinelRunView = z.infer<typeof SentinelRunView>;
 
@@ -1301,6 +1339,8 @@ export const SentinelPageView = SentinelSummary.extend({
   needsYou: z.array(NeedsYou).max(10),
   /** 1.25 (BLG-352): its workflow as a `beluga-graph` (JSON): what starts it, its steps, where results land, its last run's states. */
   graph: z.string().max(200_000).optional(),
+  /** 1.91: what it keeps, as its widgets draw it (its numbers, days, tables). */
+  tiles: z.array(z.lazy(() => DashboardTileView)).max(12).optional(),
 });
 export type SentinelPageView = z.infer<typeof SentinelPageView>;
 
@@ -1369,6 +1409,23 @@ export const DashboardTileView = z.object({
   text: z.string().max(2000).optional(),
   runId: z.string().max(200).optional(),
   at: ts.optional(),
+  /**
+   * 1.91 (BLG-1829): what it really is, for a phone that draws it so (goal, share, rank, days, status,
+   * says, next); `kind` stays what an older one draws. `name`: its title without what an older phone
+   * needs told in it. `bot`: who keeps it, drawn in it.
+   */
+  look: z.string().max(20).optional(),
+  name: z.string().max(100).optional(),
+  bot: BotView.optional(),
+  /** A goal: how much of it is reached (1: all), and what it is. */
+  goal: z.object({ share: z.number(), of: z.string().max(60) }).optional(),
+  /** Parts of a whole, or a ranking: each with its value in words and its share of the most (rank) or of all (share). */
+  parts: z.array(z.object({ label: z.string().max(100), value: z.string().max(60), share: z.number() })).max(12).optional(),
+  /** Everyone, each with how its last runs went (true: well), oldest first; who needs a look and why. */
+  pod: z.array(z.object({ bot: BotView, topic: Topic, name: z.string().max(100), runs: z.array(z.boolean()).max(6) })).max(24).optional(),
+  wrong: z.array(z.object({ name: z.string().max(100), why: z.string().max(300), topic: Topic })).max(6).optional(),
+  /** Who runs next, soonest first. */
+  next: z.array(z.object({ bot: BotView, topic: Topic, name: z.string().max(100), at: ts })).max(6).optional(),
 });
 export type DashboardTileView = z.infer<typeof DashboardTileView>;
 
@@ -1422,6 +1479,12 @@ export const WidgetTileView = z.object({
   tone: NumberTone,
   vs: z.string().max(60).optional(),
   points: z.array(z.number()).max(40).optional(),
+  /** 1.91: a goal, how much of it is reached (1: all): drawn as a tank that fills. */
+  share: z.number().optional(),
+  /** 1.91: its points stand beside each other (a day each): bars, not a line. */
+  bars: z.boolean().optional(),
+  /** 1.91: who keeps it, drawn in it. */
+  bot: BotView.optional(),
   from: z.string().max(80).optional(),
   to: z.string().max(80).optional(),
   text: z.string().max(1000).optional(),

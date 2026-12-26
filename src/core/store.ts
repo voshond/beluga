@@ -22,7 +22,6 @@ import type { EnvSendAsk } from '../shared/env-send.js';
 import type { PlaceRun, PlaceRunsSlice } from '../shared/place-runs.js';
 import type { AppUpdateAsk } from '../machines/app-update.js';
 import type { RanOn } from '../shared/factory.js';
-import { dismissedAfterHealth } from '../shared/factory-health.js';
 import type { PortForward, PortShare } from '../shared/forwards.js';
 import type { Bitmap } from '../image/bitmap.js';
 import { type CollabAction, type CollabState, initialCollab, reduceCollab } from './collab-store.js';
@@ -35,7 +34,8 @@ import { type GatewayAction, type GatewaySlice, initialGateway, reduceGateway } 
 import { type FriendShareAction, type FriendShareSlice, initialFriendShare, reduceFriendShare } from './friend-share-store.js';
 import { type SyncAction, type SyncSlice, initialSync, reduceSync } from './sync/sync-store.js';
 import { type BoardAction, type BoardSlice, initialBoard, reduceBoard } from './board/model.js';
-import { FIRST_SENTINEL_CHAT, type SentinelAction, type SentinelSlice, initialSentinel, reduceSentinel, sentinelChatChannel } from './sentinel/model.js';
+import { botChannel } from './sentinel/bot.js';
+import { type BotMark, FIRST_SENTINEL_CHAT, type SentinelAction, type SentinelSlice, initialSentinel, reduceSentinel, sentinelChatChannel } from './sentinel/model.js';
 import { FIRST_INITIATIVE_CHAT, type InitiativesAction, type InitiativesSlice, initialInitiatives, initiativeChatChannel, reduceInitiatives } from './initiatives/model.js';
 import { type PlansAction, type PlansSlice, initialPlans, isPlanHome, reducePlans } from './plans/model.js';
 import { type DialoguesAction, type DialoguesSlice, initialDialogues, reduceDialogues } from './dialogues/model.js';
@@ -136,6 +136,8 @@ export type LogItem =
       readonly fromApp?: string;
       /** Beluga wrote it for you (BLG-111): a task's start brief, a sentinel run's prompt. Said as yours, not your words. Only on this computer. */
       readonly written?: WrittenBy;
+      /** One of your sentinels wrote it in its own chat (docs/sentinel-bots.md): what it is about. */
+      readonly bot?: BotMark;
       /** Emoji reactions on it (BLG-702): each person's latest change per emoji (core/chat-reactions.ts draws the chips). */
       readonly reacts?: readonly ReactionEvent[];
     }
@@ -528,6 +530,8 @@ export interface Prefs {
   readonly sameEnvOnDevices: boolean;
   /** Computers without the app you let on your friends network too (Be Me While My Devices Sleep, BLG-1440/1486), by device id: synced. */
   readonly standbyComputers: readonly string[];
+  /** The factory that keeps your sentinels going while your computers are off, by its id ('' none; core/sentinel/cover.ts): synced. */
+  readonly coverFactory: string;
   /** Run New Work On (BLG-780): `here`, `best`, or one of your computers by id (src/machines/placement.ts). */
   readonly runOn: Settings['runOn'];
   /** Low Power mode: when Beluga saves power (core/power-saver.ts). */
@@ -761,8 +765,9 @@ export type View =
   /** Every worktree in your projects (Mac app): who made it, whether it's done, the space it takes; archive or clean them. */
   | { readonly kind: 'worktrees'; readonly projectId?: string }
   /** Sentinel (Mac app, docs/sentinel.md): every sentinel (one project's, or Your Mac's: `projectId` 'mac'), one sentinel's page, and one run. */
-  | { readonly kind: 'sentinel'; readonly projectId?: string }
-  | { readonly kind: 'sentinel_page'; readonly id: string }
+  | { readonly kind: 'sentinel'; readonly projectId?: string; /** Making a new one: who you get, and a box to say what it should do. */ readonly making?: true; /** Made from this initiative: it links the new one (its Sentinels section). */ readonly forInitiative?: string }
+  /** A sentinel: its own chat, and with `details` its steps, runs, data and limits beside it. */
+  | { readonly kind: 'sentinel_page'; readonly id: string; readonly details?: boolean }
   | { readonly kind: 'sentinel_run'; readonly runId: string }
   /** Sentinel › Dashboard (docs/sentinel.md §10): your dashboards, one open (none: the first). */
   | { readonly kind: 'dashboard'; readonly id?: string }
@@ -833,6 +838,8 @@ export const channelOf = (view: View): string =>
         ? sentinelChatChannel(view.chat ?? FIRST_SENTINEL_CHAT)
         : view.kind === 'initiative_page'
           ? initiativeChatChannel(view.slug, view.chat ?? FIRST_INITIATIVE_CHAT)
+        : view.kind === 'sentinel_page'
+          ? botChannel(view.id)
         : view.kind === 'draft' || view.kind === 'draft_worktree'
           ? 'draft'
           : 'room';
@@ -846,7 +853,7 @@ export function busyChannels(log: readonly LogItem[]): Set<string> {
 
 /** The conversation a view shows, if any (Overview, Search, Terminal… show none, so the chat's unread count stays). */
 export const shownChannel = (view: View): string | undefined =>
-  view.kind === 'conversation' ? view.id : view.kind === 'room' || view.kind === 'workspace' || view.kind === 'shared' || view.kind === 'assistant' || view.kind === 'sentinel_chat' || view.kind === 'initiative_page' ? channelOf(view) : undefined;
+  view.kind === 'conversation' ? view.id : view.kind === 'room' || view.kind === 'workspace' || view.kind === 'shared' || view.kind === 'assistant' || view.kind === 'sentinel_chat' || view.kind === 'sentinel_page' || view.kind === 'initiative_page' ? channelOf(view) : undefined;
 
 /** What the screens attached to this computer's Beluga are looking at (all of them together). */
 export interface Attention {
@@ -1030,7 +1037,7 @@ export type Action =
   | { type: 'hosting'; hosting: Hosting }
   | { type: 'welcome'; self: PeerInfo }
   | { type: 'peers'; peers: readonly PeerInfo[] }
-  | { type: 'chat'; id: string; from: string; text: string; ts: number; byAgent: boolean; channel?: string; request?: string; steer?: true; queued?: true; agent?: AgentRef; via?: MessageVia; dialogue?: DialogueMark; fromApp?: string; written?: WrittenBy; by?: Member }
+  | { type: 'chat'; id: string; from: string; text: string; ts: number; byAgent: boolean; channel?: string; request?: string; steer?: true; queued?: true; agent?: AgentRef; via?: MessageVia; dialogue?: DialogueMark; fromApp?: string; written?: WrittenBy; by?: Member; bot?: BotMark }
   | ChatReactAction
   /** `id`/`ts` are stamped before reducing (see stampAction). */
   | { type: 'system'; text: string; level?: 'info' | 'warn' | 'error'; channel?: string; id?: string; ts?: number; said?: SaidBy; shipped?: ShippedMark; merged?: MergedMark; deployed?: DeployedMark; plan?: PlanMark; asked?: AskedMark; dialogue?: DialogueMark; taskRun?: TaskRunMark }
@@ -1151,6 +1158,7 @@ export const DEFAULT_PREFS: Prefs = {
   othersRunHere: true,
   sameEnvOnDevices: true,
   standbyComputers: [],
+  coverFactory: '',
   runOn: 'here',
   lowPower: 'off',
   selfApproval: 'never',
@@ -1622,6 +1630,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
           ...(action.dialogue ? { dialogue: action.dialogue } : {}),
           ...(action.fromApp ? { fromApp: action.fromApp.slice(0, 80) } : {}),
           ...(action.written ? { written: action.written } : {}),
+          ...(action.bot ? { bot: action.bot } : {}),
         }),
       }, action.channel ?? 'room', action.byAgent || !isSelf(state, action.from)); // What you wrote yourself is never news to you.
     case 'chat_react': {
@@ -1829,7 +1838,6 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       return next.browser.at ? next : { ...next, browser: { ...next.browser, rows: rootRows(next) } };
     }
     case 'factories':
-      return { ...state, ...reduceWork(state, action), dismissedNeeds: dismissedAfterHealth(state.dismissedNeeds, action.factories) };
     case 'notice_add':
     case 'askers':
     case 'away_threads':
@@ -1930,6 +1938,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'fshare_projects':
     case 'fshare_grants':
     case 'fshare_knocks':
+    case 'fshare_whales':
     case 'fshare_delivery':
     case 'fshare_fork':
       return { ...state, ...reduceFriendShare(state, action) };
@@ -1954,6 +1963,8 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'sentinel_dashboard_ask':
     case 'sentinel_output':
     case 'sentinel_chats':
+    case 'sentinel_thinking':
+    case 'sentinel_cover':
     case 'sentinel_off':
       return { ...state, ...reduceSentinel(state, action) };
     case 'initiatives_init':

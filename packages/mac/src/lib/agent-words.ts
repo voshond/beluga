@@ -19,12 +19,12 @@ export function useMyAgentName(): string {
   return agentName(useMyAgent());
 }
 
-/** The agent a conversation runs on: a worktree's own pick, else its project's, else yours. */
+/** The agent a conversation runs on: a worktree's own pick, else its project's; a Sentinel chat's pick; else yours. */
 export function useAgentIn(channel: string): AgentRef {
   return useApp(
     (s) => {
       const ws = channel.startsWith('ws:') ? s.projects.flatMap((p) => p.workspaces).find((w) => w.id === channel.slice(3)) : undefined;
-      return ws ? workspaceHarness(s, ws) : defaultAgentOf(s.self);
+      return ws ? workspaceHarness(s, ws) : (s.sentinel.chats?.chats.find((c) => c.channel === channel)?.agent ?? defaultAgentOf(s.self));
     },
     (a, b) => a.runtime === b.runtime && a.label === b.label && a.model === b.model,
   );

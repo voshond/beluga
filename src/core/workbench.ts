@@ -64,7 +64,9 @@ import type { Intent } from './intents.js';
 import { actingVia } from './acting-agent.js';
 import { type TrustLevel, externalRequester, trustOf } from './trust.js';
 import { agentName } from '../shared/agent-label.js';
-import { sentinelChatOf } from './sentinel/model.js';
+import { isSentinelChat, sentinelChatOf, sentinelChatTitle } from './sentinel/model.js';
+import type { SentinelChats } from './sentinel/chat.js';
+import { botOf, sentinelChatView, sentinelOfBotChannel } from './sentinel/bot.js';
 import { initiativeChatFound, initiativeChatPlace } from './initiatives/chat-ref.js';
 import { initiativeChatName, initiativeChatOf } from './initiatives/model.js';
 import { ASSISTANT_TITLE, assistantChatOf, assistantChatTitle, isAssistant, THE_COMPUTER, THIS_COMPUTER } from '../shared/assistant.js';
@@ -108,6 +110,8 @@ export interface WorkbenchDeps {
   readonly updateAgent?: () => Promise<boolean>;
   /** Another runtime on a live conversation hands it off (core/agent-switch.ts, BLG-447); unset: a plain switch. */
   readonly switchAgent?: (channel: string, agent: AgentRef | undefined, mode?: HandoffMode) => Promise<unknown>;
+  /** The Sentinel chats keep their own picks (core/sentinel/chat.ts); each answers whether it is one. */
+  readonly sentinelChats?: () => Pick<SentinelChats, 'pickAgent' | 'pickModel' | 'pickEffort'> | undefined;
   /** The agent picker's runtimes: which run on this Mac, and why the others don't (BLG-446). */
   readonly listRuntimes?: () => readonly RuntimeChoice[];
   /** Whether each runtime that can say so is ready here (Codex: installed, signed in) and its models (BLG-455). */
@@ -565,6 +569,10 @@ export class Workbench {
       this.deps.toast(`${label} in this conversation from the next message`, 'success');
       return;
     }
+    if (channel && isSentinelChat(channel)) {
+      if (this.deps.sentinelChats?.()?.pickModel(channel, value || undefined)) this.deps.toast(`${label} in this conversation from the next message`, 'success');
+      return;
+    }
     this.deps.setPrefs({ model: value || undefined });
     this.deps.toast(`New conversations use ${label}`, 'success');
   }
@@ -581,6 +589,7 @@ export class Workbench {
       this.deps.controller.show();
       return;
     }
+    if (channel && isSentinelChat(channel)) return void this.deps.sentinelChats?.()?.pickEffort(channel, effort === 'auto' ? null : effort);
     this.deps.setPrefs({ effort: effort === 'auto' ? undefined : effort });
   }
 
@@ -594,6 +603,8 @@ export class Workbench {
       if (set) this.deps.toast(`${agent ? agentName(agent) : 'Your agent'} in this chat from the next message`, 'success');
       return set;
     }
+    // A sentinel's own chat: always the quiet way (its recent conversation goes with your next message).
+    if (isSentinelChat(channel)) return this.deps.sentinelChats?.()?.pickAgent(channel, agent) ?? false;
     const id = channel.startsWith('ws:') ? channel.slice(3) : undefined;
     if (!id || !this.manager.find(id)) return false;
     // Another runtime on a live conversation is a handoff (a note, or the recent conversation with your next message), never a silent swap.
@@ -2939,6 +2950,12 @@ export class Workbench {
       const p = this.manager.list.find((x) => x.id === w.projectId);
       return p?.root ? `${p.name} › ${w.name}` : w.name;
     };
+    // A sentinel's own chat goes by its name and what it does, any other Sentinel chat by what it is about.
+    const sentinelTitle = (channel: string): string | undefined => {
+      if (!isSentinelChat(channel)) return undefined;
+      const own = sentinelOfBotChannel(state.sentinel.items, channel);
+      return own ? `${botOf(own).name} · ${own.name}` : sentinelChatTitle(channel, state.log, 60);
+    };
     for (const channel of loaded) {
       if (channel === 'draft') continue;
       // The room's chat is a page only while someone else is in it (BLG-871): alone, a hit there would open nothing.
@@ -2951,8 +2968,9 @@ export class Workbench {
       const initiative = initiativeChatOf(channel) && initiativeChatFound(state, channel) ? initiativeChatName(state.initiatives, channel) : undefined;
       if (initiativeChatOf(channel) && !initiative) continue;
       const items = state.log.filter((l) => l.channel === channel);
-      const place = ws ? placeOf(ws) : shared ? shared.name : channel === 'room' ? 'Group chat' : isAssistant(channel) ? macChatPlace(channel, items) : initiative ? initiativeChatPlace(initiative, channel, items) : channel;
-      const title = ws ? ws.name : shared ? shared.name : isAssistant(channel) ? assistantChatTitle(channel, items) : undefined;
+      const sentinel = sentinelTitle(channel);
+      const place = ws ? placeOf(ws) : shared ? shared.name : channel === 'room' ? 'Group chat' : isAssistant(channel) ? macChatPlace(channel, items) : initiative ? initiativeChatPlace(initiative, channel, items) : sentinel ? `Pod › ${sentinel}` : channel;
+      const title = ws ? ws.name : shared ? shared.name : isAssistant(channel) ? assistantChatTitle(channel, items) : sentinel;
       sources.push({ channel, place, items, archived: ws?.archived, ...(title ? { title } : {}) });
     }
     for (const ws of this.manager.list.flatMap((p) => p.workspaces)) {
@@ -2991,7 +3009,7 @@ export class Workbench {
     }
     const sentinelChat = sentinelChatOf(hit.channel);
     if (sentinelChat) {
-      this.deps.intend({ type: 'navigate', view: { kind: 'sentinel_chat', chat: sentinelChat } });
+      this.deps.intend({ type: 'navigate', view: sentinelChatView(this.deps.store.getState().sentinel.items, sentinelChat) });
       return;
     }
     // A chat with a friend or a group: its channel is the conversation's id (the Mac adds its tab).
