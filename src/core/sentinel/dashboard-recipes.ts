@@ -26,20 +26,6 @@ export interface DashboardRecipe {
 
 export const DASHBOARD_RECIPES: readonly DashboardRecipe[] = [
   {
-    id: 'money',
-    name: 'Money',
-    line: 'What came in, how far to your goal, and what went wrong',
-    tint: 'sage',
-    tiles: [
-      { kind: 'goal', of: 'stripe-revenue', metric: 'revenue', goal: 5000, width: 2, title: 'Today’s goal' },
-      { kind: 'number', of: 'stripe-revenue', metric: 'new-subscriptions', width: 2 },
-      { kind: 'number', of: 'stripe-revenue', metric: 'failed-payments', width: 2 },
-      { kind: 'series', of: 'stripe-revenue', metrics: ['revenue'], chart: 'area', width: 4, title: 'Revenue over time' },
-      { kind: 'says', of: 'stripe-revenue', width: 2 },
-      { kind: 'days', of: 'stripe-revenue', metric: 'revenue', width: 6, height: 2, title: 'Every day' },
-    ],
-  },
-  {
     id: 'site',
     name: 'My Site',
     line: 'Is it up, is it fast, and since when',
