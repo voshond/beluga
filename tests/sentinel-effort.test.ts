@@ -17,7 +17,7 @@ describe('stepEffort', () => {
 
 describe('a step’s effort in its run', () => {
   it('goes with the step’s agent to the run’s chat, only when its model takes it', async () => {
-    const set: Array<[string, AgentRef | undefined, string | undefined]> = [];
+    const set: Array<[string, AgentRef | undefined, string | null | undefined]> = [];
     const p = fakePlaces();
     const s = setup({ reply: () => 'ok', places: { ...p.places, setAgent: (id, agent, effort) => void set.push([id, agent, effort]) } });
     s.store.dispatch({ type: 'models', models: [{ value: 'opus', label: 'Opus', description: '', efforts: ['low', 'medium', 'high', 'max'] }, { value: 'haiku', label: 'Haiku', description: '', efforts: ['low'] }] });

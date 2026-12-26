@@ -1,7 +1,7 @@
 import type { InitiativeView } from '@beluga/core/initiatives/model.js';
 import { type ActionItem } from '../components/SpecMenu.js';
 import { Button, Empty } from '../components/ui.js';
-import { openSheet } from '../lib/sheets.js';
+import { useActions } from '../lib/actions.js';
 import { useClock } from '../lib/window-active.js';
 import { Latest, WatchRow } from '../sentinel/SentinelRows.js';
 import { useSentinelActions, useSentinelState } from '../sentinel/use-sentinel.js';
@@ -14,6 +14,7 @@ import { useInitiativeActions } from './use-initiatives.js';
 export const SentinelsSection = ({ item }: { item: InitiativeView }) => {
   const a = useInitiativeActions();
   const sa = useSentinelActions();
+  const actions = useActions();
   const state = useSentinelState();
   const now = useClock(true, 30_000);
   const shown = sentinelsOf(item, state);
@@ -22,7 +23,7 @@ export const SentinelsSection = ({ item }: { item: InitiativeView }) => {
   const choices = state.items.filter((x) => !own.has(x.id)).map((x) => ({ value: x.id, label: x.name }));
   const link = (id: string, on: boolean): Promise<void | undefined> => a.act(() => a.api.linkSentinel(item.slug, id, on));
   const handlePick = (id: string): void => void link(id, !linked.includes(id));
-  const handleNew = (): void => openSheet({ kind: 'new_sentinel', onMade: (id) => void link(id, true) });
+  const handleNew = (): void => actions.run({ type: 'view', view: { kind: 'sentinel', making: true, forInitiative: item.slug } });
   const unlink = (id: string): ActionItem[] => [{ label: 'Unlink From Initiative', icon: 'x', separate: true, onSelect: () => void link(id, false) }];
   if (!state.enabled) return <Empty icon="sentinel" title="Sentinels need the Beluga app" detail="Open the Beluga app to run them." />;
   const aside = (

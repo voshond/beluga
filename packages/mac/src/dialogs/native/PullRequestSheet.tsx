@@ -55,12 +55,15 @@ export function rememberMethod(how: MergeMethod): void {
   }
 }
 
+/** The merge method its project sets (Project Settings › Pull Requests), if any. */
+export const projectMethodOf = (projects: AppState['projects'], wsId: string): MergeMethod | undefined => projects.find((p) => p.workspaces.some((w) => w.id === wsId))?.scripts?.mergeMethod;
+
 /**
  * How a worktree's pull request merges: what you picked here, else its project's setting (Project
  * Settings › Pull Requests), else the way you last merged. A pick in a project with a setting is for that merge only.
  */
 export function useMergeMethod(wsId: string): readonly [MergeMethod, (how: MergeMethod) => void] {
-  const projectMethod = useApp((st) => st.projects.find((p) => p.workspaces.some((w) => w.id === wsId))?.scripts?.mergeMethod);
+  const projectMethod = useApp((st) => projectMethodOf(st.projects, wsId));
   const [picked, setPicked] = useState<MergeMethod>();
   const pick = (how: MergeMethod): void => {
     setPicked(how);

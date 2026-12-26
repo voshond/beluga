@@ -38,6 +38,7 @@ import { AgentSteps, StepsFold, StepsToggle } from './steps/AgentSteps.js';
 import { LearnedMarks } from './LearnedMarks.js';
 import { McpApps } from './mcp-app/McpApps.js';
 import { useDisclosure } from './steps/step-memory.js';
+import { useSpeaker } from './speaker.js';
 import { useFlightLanding } from './flight.js';
 import { useWriteIn } from './write-in.js';
 import { useSteerAbsorb } from './steer-absorb.js';
@@ -423,7 +424,7 @@ function FromChatCard({ origin, text }: { origin: ChatOrigin; text: string }) {
           {origin.sentinel ? (
             <div className={s.fromChatHead}>
               <Icon name="sentinel" size={11} />
-              From Sentinel {origin.sentinel.name}
+              From a Whale {origin.sentinel.name}
             </div>
           ) : (
             <div className={s.fromChatHead}>
@@ -439,6 +440,7 @@ function FromChatCard({ origin, text }: { origin: ChatOrigin; text: string }) {
 }
 
 function TurnHead({ item, part, mine }: { item: AgentItem; part: TurnPart; mine: boolean }) {
+  const speaker = useSpeaker();
   const prefs = usePrefs();
   const factoryMark = useFactoryModelMark(item.agent);
   const steps = useDisclosure(`${item.channel}/${item.id}`);
@@ -450,14 +452,14 @@ function TurnHead({ item, part, mine }: { item: AgentItem; part: TurnPart; mine:
   return (
     <div className={cx(s.message, s.agent, s.turnHead)} data-turn={item.status} data-turn-part="head">
       <div className={s.gutter}>
-        <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} mark={factoryMark} size={26} />
+        {speaker?.face ?? <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} mark={factoryMark} size={26} />}
       </div>
       <div className={s.body}>
         <div className={s.meta}>
-          <span className={cx(s.author, s.claudeName)} style={claudeColor(item.owner) ? { color: claudeColor(item.owner) } : undefined}>
-            {mine ? agentName(item.agent) : `${item.ownerName}'s ${agentName(item.agent)}`}
+          <span className={cx(s.author, !speaker && s.claudeName)} style={!speaker && claudeColor(item.owner) ? { color: claudeColor(item.owner) } : undefined}>
+            {speaker?.name ?? (mine ? agentName(item.agent) : `${item.ownerName}'s ${agentName(item.agent)}`)}
           </span>
-          <AgentBadge agent={item.agent} />
+          {speaker ? null : <AgentBadge agent={item.agent} />}
           {prefs.timestamps ? <span className={s.time}>{time(item.ts)}</span> : null}
         </div>
         <StepsFold folded={folded}>
@@ -546,6 +548,7 @@ function TurnCard({
   subs: 'running' | 'settled' | undefined;
   answering: TaskRunMark | undefined;
 }) {
+  const speaker = useSpeaker();
   // A steered message's card waiting for Claude's next step (or for its step to stop) isn't a turn at work: a note.
   const factoryMark = useFactoryModelMark(item.agent);
   const waitingNote = item.text === READS_AFTER_STEP || item.text === STOPPING_FOR;
@@ -611,14 +614,14 @@ function TurnCard({
     <ActionsContext items={() => messageItems({ ...menu, text: item.text, lead })}>
       <div className={cx(s.message, s.agent)} data-turn={item.status} data-turn-part={part ? 'tail' : undefined}>
         <div className={s.gutter}>
-          <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} mark={factoryMark} size={26} />
+          {speaker?.face ?? <Avatar name={agentName(item.agent)} id={item.owner} claude agent={item.agent} mark={factoryMark} size={26} />}
         </div>
         <div className={s.body}>
           <div className={s.meta}>
-            <span className={cx(s.author, s.claudeName)} style={claudeColor(item.owner) ? { color: claudeColor(item.owner) } : undefined}>
-              {mine ? agentName(item.agent) : `${item.ownerName}'s ${agentName(item.agent)}`}
+            <span className={cx(s.author, !speaker && s.claudeName)} style={!speaker && claudeColor(item.owner) ? { color: claudeColor(item.owner) } : undefined}>
+              {speaker?.name ?? (mine ? agentName(item.agent) : `${item.ownerName}'s ${agentName(item.agent)}`)}
             </span>
-            <AgentBadge agent={item.agent} />
+            {speaker ? null : <AgentBadge agent={item.agent} />}
             {prefs.timestamps && !steeredIn && item.status !== 'queued' ? <span className={s.time}>{turnTime(item, part)}</span> : null}
             {item.ran && factoryHere ? (
               <span className={s.time} title="The model that answered, and whose account it ran on" data-ran>

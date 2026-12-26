@@ -24,6 +24,16 @@ export interface PickerState extends SubscribedState {
   readonly assistant?: { readonly chats: ReadonlyArray<{ readonly channel: string; readonly agent?: AgentRef }> };
   /** The initiatives' chats, each with its own model when it picked one. */
   readonly initiatives?: { readonly items: ReadonlyArray<{ readonly chats: { readonly chats: ReadonlyArray<{ readonly id: string; readonly channel: string; readonly model?: string }> } }> };
+  /** The Sentinel chats, each with its own pick (a sentinel's own chat is one of them). */
+  readonly sentinel?: { readonly chats?: { readonly chats: readonly ChatPicked[] } };
+}
+
+/** A chat that is no workspace, and what is picked in its message box. */
+interface ChatPicked {
+  readonly channel: string;
+  readonly agent?: AgentRef;
+  readonly model?: string;
+  readonly effort?: Effort | null;
 }
 
 export interface PickerModel extends RuntimeModel {
@@ -77,7 +87,7 @@ const workspaceOf = (state: PickerState, channel: string, defaultRuntime: string
     return model ? { model } : {};
   }
   const id = channel.startsWith('ws:') ? channel.slice(3) : undefined;
-  return id ? state.projects.flatMap((p) => p.workspaces).find((w) => w.id === id) : undefined;
+  return id ? state.projects.flatMap((p) => p.workspaces).find((w) => w.id === id) : state.sentinel?.chats?.chats.find((c) => c.channel === channel);
 };
 
 /** A worktree's project's own agent (Project Settings), what it runs on when it picked none. */
@@ -91,6 +101,7 @@ const followedIn = (state: PickerState, channel: string): AgentRef | undefined =
 export interface EffortState {
   readonly prefs: { readonly effort?: Effort };
   readonly projects: ReadonlyArray<{ readonly workspaces: ReadonlyArray<{ readonly id: string; readonly effort?: Effort | null }> }>;
+  readonly sentinel?: PickerState['sentinel'];
 }
 
 /**
@@ -99,7 +110,7 @@ export interface EffortState {
  */
 export function effortIn(state: EffortState, channel: string): Effort | undefined {
   const id = channel.startsWith('ws:') ? channel.slice(3) : undefined;
-  const own = id ? state.projects.flatMap((p) => p.workspaces).find((w) => w.id === id)?.effort : undefined;
+  const own = (id ? state.projects.flatMap((p) => p.workspaces).find((w) => w.id === id) : state.sentinel?.chats?.chats.find((c) => c.channel === channel))?.effort;
   return own === null ? undefined : (own ?? state.prefs.effort);
 }
 
