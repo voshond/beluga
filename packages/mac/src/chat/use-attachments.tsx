@@ -2,7 +2,6 @@ import { type RefObject, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../components/Icon.js';
 import { inApp, webServed } from '../lib/boot.js';
-import { hiddenImage } from '../lib/clipboard-image.js';
 import { toast, useApi, useBeluga, useMachine, useScopedKey } from '../lib/beluga.js';
 import { cx } from '../components/ui.js';
 import { type DropVerdict, type Sending, envAsk, planDrop, sendFiles, sentShare } from './attachments.js';
@@ -832,17 +831,8 @@ export function useAttachments({ channel, box, text, setText, finderDrops = true
         addPasted(words);
         return;
       }
-      if (!pasted.length) {
-        if (pastePaths(e)) return;
-        // The Linux app: an image the page wasn't given.
-        hiddenImage(e)?.then(
-          (image) => image && void attach([image]),
-          (err: unknown) => toast(client, `Couldn’t paste the image: ${errorText(err)}`, 'error'),
-        );
-        return;
-      }
-      e.preventDefault();
-      void pastedImages(pasted).then(attach);
+      if (!pasted.length && pastePaths(e)) return;
+      pastedImages(e)?.then(attach, (err: Error | string) => toast(client, `Couldn’t paste the image: ${errorText(err)}`, 'error'));
     },
     whenSaved,
     attach,

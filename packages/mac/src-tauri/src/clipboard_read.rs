@@ -1,12 +1,14 @@
 //! Paste an image on Linux. WebKitGTK tells the page a paste happened, but when an image was copied
-//! (a screenshot, "Copy Image") the event is empty: no items, no types. So the page asks here
+//! (a screenshot, "Copy Image") the event is empty: no items, no types. Or it carries only a PNG,
+//! with no bytes when a JPEG, WebP or GIF was copied (BLG-109). So the page asks here
 //! (packages/mac/src/lib/clipboard-image.ts), and GTK reads the same clipboard the window uses.
 //! That works on X11 and on Wayland alike, and in the AppImage, which runs through X11.
 //! (macOS and Windows: the page's own event carries the image, and nobody asks.)
 
-/// The formats kept as they were copied, the one to prefer first.
+/// The formats kept as they were copied, the one to prefer first: a GIF is always the original (and
+/// stays animated), a PNG is lossless. As PASTE_IMAGE_ORDER in packages/mac/src/chat/paste-images-model.ts.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-const KEPT: [&str; 4] = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const KEPT: [&str; 4] = ["image/gif", "image/png", "image/webp", "image/jpeg"];
 
 /// How to read what the clipboard offers.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -118,6 +120,8 @@ mod tests {
     fn picks_the_format_the_chat_takes() {
         let as_is = |kind: &str| Some(Pick::AsIs(kind.into()));
         assert_eq!(of(&["TARGETS", "image/bmp", "image/jpeg", "image/png"]), as_is("image/png"));
+        assert_eq!(of(&["image/jpeg", "image/png", "image/webp", "image/gif"]), as_is("image/gif"));
+        assert_eq!(of(&["image/jpeg", "image/webp"]), as_is("image/webp"));
         assert_eq!(of(&["text/html", "image/jpeg"]), as_is("image/jpeg"));
         assert_eq!(of(&["image/svg+xml", "image/bmp"]), Some(Pick::Decode("image/bmp".into())));
         assert_eq!(of(&["image/svg+xml", "UTF8_STRING"]), None);

@@ -4,7 +4,6 @@ import { Icon } from '../components/Icon.js';
 import { type ActionItem, ActionsDropdown } from '../components/SpecMenu.js';
 import { IconButton, Tip, cx } from '../components/ui.js';
 import { inApp } from '../lib/boot.js';
-import { hiddenImage } from '../lib/clipboard-image.js';
 import { toast, useApp, useBeluga } from '../lib/beluga.js';
 import { useMyAgent } from '../lib/agent-words.js';
 import { type AgentMark, agentMark } from '@beluga/shared/agent-marks.js';
@@ -278,18 +277,14 @@ export function NetComposer({ id, placeholder, people, me, send, addPeople, note
             onChange={(e) => write(e.target.value)}
             onPaste={(e) => {
               const files = [...e.clipboardData.items].flatMap((it) => (it.kind === 'file' ? [it.getAsFile()].filter((f): f is File => Boolean(f)) : []));
-              if (!files.length) {
-                if (pastePaths(e)) return;
-                // The Linux app: an image the page wasn't given.
-                hiddenImage(e)?.then(
-                  (image) => image && void addBlobs(client, id, [image]),
-                  (err: unknown) => toast(client, `Couldn’t paste the image: ${err instanceof Error ? err.message : String(err)}`, 'error'),
-                );
-                return;
-              }
-              e.preventDefault();
+              if (!files.length && pastePaths(e)) return;
+              if (files.length) e.preventDefault();
               const others = files.filter((f) => !f.type.startsWith('image/'));
-              void pastedImages(files.filter((f) => f.type.startsWith('image/'))).then((images) => addBlobs(client, id, [...images, ...others]));
+              const images = pastedImages(e)?.catch((err: Error | string) => {
+                toast(client, `Couldn’t paste the image: ${err instanceof Error ? err.message : err}`, 'error');
+                return [];
+              });
+              if (images || others.length) void Promise.resolve(images ?? []).then((found) => addBlobs(client, id, [...found, ...others]));
             }}
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;

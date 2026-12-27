@@ -40,8 +40,6 @@ fn main() {
             "device_screenshot",
             "own_title_bar",
             "window_control",
-            "clipboard_image_types",
-            "clipboard_image",
             "read_clipboard_image",
             "save_image",
             "copy_image_data",
