@@ -18,6 +18,7 @@ import { BelugaProvider } from './lib/beluga.js';
 import { apply, zoom } from './lib/prefs.js';
 import { useClock, watchWindow } from './lib/window-active.js';
 import { watchPreloadErrors } from './lib/lazy-view.js';
+import { installTouchpadPinch } from './lib/touchpad-pinch.js';
 import { pinWindow } from './lib/scroll-within.js';
 import { Button } from './components/ui.js';
 import { DotMatrix } from './components/DotMatrix.js';
@@ -40,6 +41,7 @@ if (native('look')) document.documentElement.dataset.app = 'tauri';
 watchWindow();
 watchPreloadErrors();
 pinWindow();
+installTouchpadPinch(inApp());
 
 // Beluga in a browser (docs/web.md): a redeploy builds the window again under an open page, and a
 // part it loads later (a view) may be gone. Load the page again, at most once a minute (no loop).

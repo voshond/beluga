@@ -88,7 +88,7 @@ export function runToolSuites(input: AgentRunInput, bridge: RoomBridge, shelf: V
     ...(input.initiativeQuestions && !askOnly ? { beluga_initiatives: createInitiativeQuestionTools(input.initiativeQuestions) } : {}),
     ...(input.initiativeReport && !askOnly ? { beluga_initiatives: createInitiativeTools(input.initiativeReport) } : {}),
     beluga_view: createViewTools(shelf, cwd),
-    // Live previews on (Settings › Experimental): a preview checked before it's shown.
+    // Live previews on (Settings › Advanced › Experimental): a preview checked before it's shown.
     ...(input.previewTools ? { beluga_preview: createPreviewTools(input.previewTools) } : {}),
   };
 }

@@ -116,7 +116,7 @@ export const RECIPES: readonly Recipe[] = [
       notify: 'mac',
       steps: [
         { kind: 'script', name: 'Run the tests', command: 'npm test', cwd: 'project', timeoutSec: 900 },
-        { kind: 'notify', name: 'Tell me', title: '{{sentinel}}: the tests pass', body: 'Every test passed overnight.', phone: false },
+        { kind: 'notify', name: 'Tell me', title: '{{whale}}: the tests pass', body: 'Every test passed overnight.', phone: false },
       ],
     },
     then: {
@@ -340,7 +340,7 @@ export const RECIPES: readonly Recipe[] = [
             'End with a short report: its first line is the headline, then the findings as a list.',
           ].join('\n'),
         },
-        { kind: 'http', name: 'Send the analysis', ...presetFields('url'), method: 'POST', url: '$RESULTS_URL', headers: { 'Content-Type': 'application/json' }, body: '{"sentinel": "{{sentinel}}", "date": "{{date}}", "report": "{{previous}}"}', timeoutSec: 30 },
+        { kind: 'http', name: 'Send the analysis', ...presetFields('url'), method: 'POST', url: '$RESULTS_URL', headers: { 'Content-Type': 'application/json' }, body: '{"whale": "{{whale}}", "date": "{{date}}", "report": "{{previous}}"}', timeoutSec: 30 },
         { kind: 'measure', name: 'Keep its answer', from: 'previous', metrics: [{ name: 'answer', label: 'its answer', kind: 'output' }] },
         { kind: 'notify', name: 'Tell me', phone: true },
       ],

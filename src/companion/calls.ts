@@ -292,6 +292,8 @@ export const PhoneCalls = {
   'memory.list': entry('memory.list', MemoryOverviewResult),
   // 1.64 (BLG-101): Honcho's picture of you, read-only (SINCE.honchoPicture).
   'honcho.picture': entry('honcho.picture', HonchoPictureResult),
+  // 1.93: a file in a whale's own folder, opened on the computer.
+  'sentinel.fileOpen': entry('sentinel.fileOpen', done),
   // 1.75 (BLG-1352): one you on every device: Take Over Here on work another device asked for, Cancel
   // on a message waiting for an offline computer, and a copied Beluga's two choices (its Needs You item).
   'workspaces.takeOver': entry('workspaces.takeOver', done),

@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { isChatFile, isOwnImageFile, isHomeScratchFile, isProofFile, realPaste } from '../core/attachments.js';
+import { isChatFile, isOwnImageFile, isHomeScratchFile, isProofFile, isStepFile, realPaste } from '../core/attachments.js';
 import { isDotenvPath, isNeverSent, isOnlyBelugaPrivate, isReceivedTaskFile, isSecretPath, realOf } from '../core/shares.js';
 import { expandHome } from '../core/home-path.js';
 import { type MainWrites, mayWrite, runsApproved, runsOnlyApproved } from './main-writes.js';
@@ -231,6 +231,17 @@ export interface PolicyContext {
    * Read; other files in Beluga's folder stay secret (BLG-1248).
    */
   readonly pastes?: ReadonlySet<string>;
+  /**
+   * With yourRun, in a whale run's conversation: that run's own folder (~/.beluga/sentinel/runs/<runId>).
+   * Its prompt names its steps' outputs there, so it may Read and Grep those files, each by its path;
+   * the rest of the folder and other runs stay secret.
+   */
+  readonly stepFolder?: string;
+  /**
+   * With yourRun, in a whale's run or its own chat: that whale's own folder (~/.beluga/sentinel/files/<id>).
+   * Its agent reads and writes there, also where it changes nothing else; other whales' stay secret.
+   */
+  readonly whaleFolder?: string;
   /**
    * A chat with no project: the main folders of your projects. It changes none of them: it moves
    * itself a worktree of one first (work_in_project).
@@ -703,7 +714,7 @@ function exclusionGlob(extra: readonly string[]): string | undefined {
  * said safely (LS, a name that breaks the glob): decideTool then denies.
  */
 export function confineSearch(toolName: string, input: Record<string, unknown>, ctx: PolicyContext): Record<string, unknown> | undefined {
-  if (toolName !== 'Grep' && toolName !== 'Glob') return undefined;
+  if ((toolName !== 'Grep' && toolName !== 'Glob') || inWhaleFolder(toolName, input, ctx)) return undefined;
   const field = READ_TOOLS[toolName];
   if (!field) return undefined;
   const scan = scanSearch(resolveTarget(ctx.cwd, input[field]));
@@ -734,6 +745,7 @@ export function confineSearch(toolName: string, input: Record<string, unknown>, 
  *  - everything else (Bash, web, other edits, reads outside shares, ask_agent) asks the owner
  */
 export function decideTool(toolName: string, input: Record<string, unknown>, ctx: PolicyContext): Decision {
+  if (inWhaleFolder(toolName, input, ctx)) return 'allow';
   const opened = openedSecrets(toolName, input, ctx);
   const decision = decideToolPlain(toolName, input, ctx, opened);
   if (decision === 'deny' || !ctx.dotenv || !touchesDotenv(toolName, input, ctx, opened)) return decision;
@@ -826,6 +838,8 @@ function decideToolPlain(toolName: string, input: Record<string, unknown>, ctx: 
     if (toolName === 'Read' && ctx.yourRun && isChatFile(target) && !isSecretPath(path.basename(realOf(target)))) return 'allow';
     // A long paste Beluga kept and named in a message of this run (BLG-1248): your own run reads it.
     if (toolName === 'Read' && ctx.yourRun && namedPaste(target, ctx)) return 'allow';
+    // An earlier step's output of the whale run this conversation is: its prompt says to read that file.
+    if ((toolName === 'Read' || toolName === 'Grep') && ctx.yourRun && ctx.stepFolder && isStepFile(target, ctx.stepFolder)) return 'allow';
     // A secret a friend approved sending you (BLG-209) is your user's file now: your own Claude may read it, once you say so.
     if (ctx.dotenv && isReceivedTaskFile(target) && !namesOf(toolName, input).some(isSecretPath)) return 'ask';
     const real = realOf(target);
@@ -854,6 +868,27 @@ function decideToolPlain(toolName: string, input: Record<string, unknown>, ctx: 
     return 'ask';
   }
   return 'ask';
+}
+
+/** Notes, data and what the user looks at. Any other name can be a program. */
+const NO_PROGRAM = /\.(md|markdown|txt|csv|tsv|json|jsonl|html?|svg|png|jpe?g|gif|webp|pdf|xml|ya?ml|log)$/i;
+
+/**
+ * A file tool in the whale's own folder, where the file really is (links followed), and no secret by
+ * its name. In a main folder's run, where commands only read, it writes no program there: a script
+ * step could run it later, and nobody allowed that.
+ */
+function inWhaleFolder(toolName: string, input: Record<string, unknown>, ctx: PolicyContext): boolean {
+  const field = READ_TOOLS[toolName] ?? WRITE_TOOLS[toolName];
+  if (!field || !ctx.yourRun || !ctx.whaleFolder) return false;
+  const target = resolveTarget(ctx.cwd, input[field]);
+  if (!within(ctx.whaleFolder, target)) return false;
+  const real = realOf(target);
+  const names = [path.relative(realOf(path.resolve(ctx.whaleFolder)), real), path.basename(target), ...namesOf(toolName, input)];
+  if (names.some((n) => n !== '' && isSecretPath(n))) return false;
+  // Glob's pattern can lead out of the folder it is given.
+  if (toolName === 'Glob' && (typeof input.pattern !== 'string' || /^[\\/~]|^[a-z]:|\.\./i.test(input.pattern.trim()))) return false;
+  return !(WRITE_TOOLS[toolName] && ctx.askOnly && !NO_PROGRAM.test(real));
 }
 
 /** A paste file named in this run's messages, where it really is (a link named there to elsewhere isn't it). */

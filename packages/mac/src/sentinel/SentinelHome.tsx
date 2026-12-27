@@ -12,7 +12,7 @@ import { useActions } from '../lib/actions.js';
 import { useApp } from '../lib/beluga.js';
 import { isShortcut } from '../lib/shortcuts.js';
 import { useInitiativeActions } from '../initiatives/use-initiatives.js';
-import { currentSheet } from '../lib/sheets.js';
+import { currentSheet, openSheet } from '../lib/sheets.js';
 import { useClock } from '../lib/window-active.js';
 import { closeGallery, openGallery, useGallery } from './board/gallery.js';
 import { WidgetGallery } from './board/WidgetGallery.js';
@@ -156,6 +156,7 @@ function PodTools({ state, query, onQuery }: { state: SentinelState; query: stri
       submenu: Array.from({ length: MAX_RUN_AT_ONCE }, (_, i) => i + 1).map((n) => ({ label: n === 1 ? '1 at a time' : `${n} at once`, checked: state.runAtOnce === n, onSelect: () => void a.act(() => a.api.setRunAtOnce(n)) })),
       onSelect: () => undefined,
     },
+    { label: 'Variables…', icon: 'key', hint: 'What every whale can use', onSelect: () => openSheet({ kind: 'pod_env' }) },
     ...(folder ? [{ label: runsFolder, icon: 'folder' as const, hint: 'Each run’s outputs and report', onSelect: () => a.openFolder(folder) }] : []),
   ];
   return (

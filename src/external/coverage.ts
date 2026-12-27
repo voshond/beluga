@@ -58,7 +58,7 @@ const REASONS = {
     ENV_LIST: 'It replaces the whole list of variables, and an agent cannot read the values it would have to keep.',
     TEAM_ENV: 'Sending a project\'s secrets to a teammate, or taking theirs, is a person\'s answer (BLG-1071).',
     FORK_SECRETS: 'Which git-ignored files and secrets go to a friend is the owner\'s pick, ticked file by file (BLG-1017).',
-    TRACES: 'A trace destination holds an API key: a person sets it in Settings › Traces.',
+    TRACES: 'A trace destination holds an API key: a person sets it in Settings › Connections › Traces.',
     TURN: 'It hands out TURN relay logins: only the call\'s own window asks for them.',
     COMPUTER_SECRETS: 'It sends or takes a project\'s secret values between your computers.',
     HONCHO: 'Where the person\'s conversations are sent is their choice, and its setup holds an API key.',
@@ -76,8 +76,8 @@ const REASONS = {
     INSTALLS: 'It downloads or runs a program on this computer: a person adds agents, in Settings.',
     VIEW_SOURCE: 'It runs a view\'s source, which can be a command: sentinel_try_source tries one under its own class.',
     COMPUTER_INSTALL: 'It installs Beluga on another computer.',
-    KEEP_RUNNING: 'Whether Beluga keeps running on this computer after you quit is a person\'s pick, in Settings › Your Computers.',
-    COMPUTER_SETUP: 'It installs programs on another computer and signs them in: a person sets a computer up, in Settings › Your Computers.',
+    KEEP_RUNNING: 'Whether Beluga keeps running on this computer after you quit is a person\'s pick, in Settings › Devices.',
+    COMPUTER_SETUP: 'It installs programs on another computer and signs them in: a person sets a computer up, in Settings › Devices.',
     FACTORY_INSTALL: 'It installs a program on a factory: an admin does it, from the factory’s Set Up checklist.',
   },
   account: {
@@ -96,6 +96,7 @@ const REASONS = {
     CALL_PORT: 'It opens a local port for a call line: only the call\'s own window asks for one.',
     PHONE_SCREEN: 'The phone\'s own screen and link: the same work has its tools (chat, file, board).',
     REMOTE_VIEW: 'It brings a file of another computer to this screen for a person to open or see: an agent reads it there with its own tools.',
+    FACTORY_ROW: 'What a person does on the row of a factory that is offline, from what that row last showed: an agent settles and archives chats with its own tools.',
     MICROPHONE: 'It opens this computer’s microphone for a person speaking into Beluga’s window: an agent has no voice.',
     CHAT_DROP: 'It sends a folder a person dropped or pasted on a chat, with their message: an agent sends files with its own tools.',
   },
@@ -116,7 +117,7 @@ const { SECRET_VALUES, ENV_LIST, TEAM_ENV, FORK_SECRETS, TRACES, TURN, COMPUTER_
 const { PAIRING, SIGN_IN, COMPUTER_PAIRING, COPIED_INSTALL, DEVICE_LINK } = REASONS.sign_in;
 const { INSTALLS, VIEW_SOURCE, COMPUTER_INSTALL, KEEP_RUNNING, COMPUTER_SETUP, FACTORY_INSTALL } = REASONS.install;
 const { SUBSCRIPTIONS, ACCOUNT, GIT_IDENTITY, PUBLISH } = REASONS.account;
-const { WINDOW_LOAD, PREVIEW, MCP_APP, SAVE_PANEL, AGENT_TERM, SCREEN_REPORT, CALL_PORT, PHONE_SCREEN, REMOTE_VIEW, CHAT_DROP, MICROPHONE } = REASONS.window;
+const { WINDOW_LOAD, PREVIEW, MCP_APP, SAVE_PANEL, AGENT_TERM, SCREEN_REPORT, CALL_PORT, PHONE_SCREEN, REMOTE_VIEW, FACTORY_ROW, CHAT_DROP, MICROPHONE } = REASONS.window;
 const { MOVE, OUTBOX, NO_TOOL } = REASONS.not_yet;
 const INITIATIVES = { refused: INITIATIVE_SECTION } as const;
 
@@ -611,6 +612,9 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'sentinel.webhookUrl': { refused: SECRET_VALUES },
   'sentinel.envGet': 'gated',
   'sentinel.envSet': { refused: SECRET_VALUES },
+  // Its names are in what sentinel_env_get says of any whale.
+  'sentinel.podEnvGet': 'covered',
+  'sentinel.podEnvSet': { refused: SECRET_VALUES },
   'sentinel.metricRead': 'covered',
   'sentinel.document': 'covered',
   'sentinel.documentOpen': 'ui_only',
@@ -620,6 +624,9 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'sentinel.dataList': 'covered',
   'sentinel.runFile': 'covered',
   'sentinel.runFileOpen': 'ui_only',
+  'sentinel.file': 'covered',
+  'sentinel.fileOpen': 'ui_only',
+  'sentinel.filesReveal': 'ui_only',
   'sentinel.dataExport': 'covered',
   'sentinel.dataReveal': 'ui_only',
   'sentinel.runRow': 'covered',
@@ -795,6 +802,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'view.fetch': { refused: VIEW_SOURCE },
   'files.searchContent': 'covered',
   'files.searchNames': 'covered',
+  'files.listNames': 'covered',
   'files.save': 'covered',
   'files.formatter': 'covered',
   'files.format': 'covered',
@@ -867,6 +875,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'workspaces.deletePlan': 'covered',
   'workspaces.deleteLoss': 'covered',
   'workspaces.leavePreview': 'covered',
+  'workspaces.chooseDocker': { refused: KEEP_OR_REMOVE },
   'workbench.pushPr': 'covered',
   'workbench.rerunChecks': 'covered',
   'projects.initGit': 'covered',
@@ -919,7 +928,11 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'assistant.deleteChat': 'gated',
   'voice.models': 'gated',
   'voice.prepare': 'gated',
+  'voice.getGpu': 'gated',
   'voice.transcribe': 'gated',
+  'voice.shapeWarm': { refused: MICROPHONE },
+  'voice.shape': { refused: MICROPHONE },
+  'voice.shapeCancel': { refused: MICROPHONE },
   'voice.claude': { refused: MICROPHONE },
   'voice.claudeWarm': { refused: MICROPHONE },
   'voice.claudeStart': { refused: MICROPHONE },
@@ -955,6 +968,8 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'machines.outbox': { refused: OUTBOX },
   'machines.outbox.add': { refused: PHONE_SCREEN },
   'machines.outbox.cancel': { refused: OUTBOX },
+  'machines.later.add': { refused: FACTORY_ROW },
+  'machines.later.cancel': { refused: FACTORY_ROW },
   'machines.copy': { refused: COPIED_INSTALL },
   'machines.copy.keepHere': { refused: COPIED_INSTALL },
   'machines.copy.makeMine': { refused: COPIED_INSTALL },
@@ -1069,6 +1084,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'projects.publishPrivate': { refused: PUBLISH },
   'projects.setPendingChanges': 'gated',
   'projects.setWhenDone': 'gated',
+  'projects.setDocker': 'gated',
   'projects.openDevDrive': 'ui_only',
   'projects.devDriveChat': 'gated',
   'projects.devDrivePlan': 'covered',
@@ -1093,6 +1109,10 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'workspaces.moveReceive': { refused: MOVE },
   'workspaces.moveUndo': { refused: MOVE },
   'workspaces.ports': 'covered',
+  'workspaces.dockerAct': 'gated',
+  'workspaces.dockerUse': 'covered',
+  'workspaces.dockerLog': 'covered',
+  'workspaces.dockerShell': 'gated',
   'chats.resolve': 'gated',
   'chats.snapshot': 'gated',
   'workspaces.stopPort': { refused: NO_TOOL },

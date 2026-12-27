@@ -75,7 +75,7 @@ export const CLIENT_COMMANDS = [
   'play_tray_spout',
   'set_menu_state',
   'set_menu_keys',
-  'popup_app_menu',
+  'edit_keys',
   'set_vibrancy',
   'take_pending_links',
   'system_idle_seconds',
@@ -105,6 +105,7 @@ export const CLIENT_COMMANDS = [
   'window_control',
   'clipboard_image_types',
   'clipboard_image',
+  'read_clipboard_image',
   'save_image',
   'copy_image_data',
 ] as const;

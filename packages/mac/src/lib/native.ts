@@ -37,6 +37,7 @@ import { t } from '../i18n/index.js';
 import { closeFocused, pickBeside, stepFocus, toggleFull } from '../layout/split/split-actions.js';
 import { isSlackConnectLink } from '@beluga/core/slack/model.js';
 import { openSettings } from './native-routes.js';
+import { checkForUpdates, openUpdateSheet } from './updates.js';
 import { toast } from './beluga.js';
 import { openFactoryJoin } from '../factory/join/join-sheet.js';
 import { INVITE_LINK_RE } from '@beluga/shared/factory.js';
@@ -44,7 +45,7 @@ import { INVITE_LINK_RE } from '@beluga/shared/factory.js';
 /** A pane's key or menu item with no chats side by side. */
 const noSplitWords = (): string => `No chats side by side here. Open one beside this chat first${shortcutKeys('split-open') ? ` (${shortcutKeys('split-open')})` : ''}.`;
 
-const isCommand = (id: string): id is CommandId => (COMMAND_IDS as readonly string[]).includes(id);
+export const isCommand = (id: string): id is CommandId => (COMMAND_IDS as readonly string[]).includes(id);
 
 const GO: Record<string, PlaceKind> = {
   'go-tasks': 'tasks',
@@ -271,7 +272,7 @@ export async function joinRoom(invite: string): Promise<void> {
 export const TRAY_GAP_MS = 1000;
 export const TRAY_GAP_AWAY_MS = 5000;
 
-/** Everything the menu-bar number can count (Settings › Menu Bar picks one). */
+/** Everything the menu-bar number can count (Settings › Appearance › Menu Bar picks one). */
 export function menuBarCounts(st: ReturnType<SocketClient['store']['getState']>): MenuBarCounts {
   return {
     new: dockCount(st),
@@ -282,21 +283,38 @@ export function menuBarCounts(st: ReturnType<SocketClient['store']['getState']>)
   };
 }
 
-const invokeTray = (cmd: 'play_tray_spout' | 'set_tray_spout' | 'set_tray_status' | 'popup_app_menu', args: Record<string, unknown>): void => {
+const invokeTray = (cmd: 'play_tray_spout' | 'set_tray_spout' | 'set_tray_status', args: Record<string, unknown>): void => {
   void appInvoke(cmd, args).catch(() => undefined);
 };
 
 /**
- * Windows: the menu bar's menus, opened at a place in the window (layout/AppMenu.tsx). False when
- * they didn't open (the reason is logged, here and in Beluga's log), so the page opens its own.
+ * Windows: what the menu button's rows do that the app shell did for the menu bar's own items
+ * (layout/AppMenu.tsx). Everything else runs as a menu bar click does.
  */
-export async function popupAppMenu(x: number, y: number): Promise<boolean> {
-  try {
-    await appInvoke('popup_app_menu', { x, y });
-    return true;
-  } catch (e) {
-    console.error('[beluga] the app menu did not open:', e);
-    return false;
+export function runWindowsMenuItem(id: string, client: SocketClient, ui: UiStore, actions: Actions): void {
+  if (id.startsWith('edit-')) {
+    // The keys themselves, to whatever has the focus: a page can't paste, or undo in an editor of its own, otherwise.
+    void appInvoke('edit_keys', { action: id.slice('edit-'.length) })
+      .catch((e: unknown) => toast(client, e instanceof Error ? e.message : String(e), 'error'));
+    return;
+  }
+  switch (id) {
+    case 'about':
+      return openSettings(ui, 'about');
+    case 'check-updates':
+      openUpdateSheet();
+      return void checkForUpdates();
+    case 'hide':
+    case 'close-window':
+      return void windowControl('close');
+    case 'quit':
+      return void import('@tauri-apps/api/core').then(({ invoke }) => invoke('quit_app')).catch(() => undefined);
+    case 'minimize':
+      return void windowControl('minimize');
+    case 'maximize':
+      return void windowControl('toggle-maximize');
+    default:
+      return runMenuItem(id, client, ui, actions);
   }
 }
 

@@ -11,6 +11,7 @@ mod call_float;
 mod call_overlay;
 mod clipboard;
 mod clipboard_image;
+mod clipboard_read;
 mod daemon;
 mod desk_tiles;
 mod device;
@@ -28,6 +29,7 @@ mod menu;
 mod native_menu;
 #[cfg(windows)]
 mod page_failed;
+mod pinch;
 mod popup;
 #[cfg(target_os = "macos")]
 mod power;
@@ -159,7 +161,7 @@ fn set_menu_keys(app: tauri::AppHandle, keys: HashMap<String, Option<String>>) {
 
 /// What the menu-bar icon and the Dock icon say: how many things are new for you (unread
 /// notifications and what waits on you), and how many Claudes are working. `title` is what the
-/// menu bar shows beside the whale (Settings › Menu Bar picks it; "" shows nothing); without
+/// menu bar shows beside the whale (Settings › Appearance › Menu Bar picks it; "" shows nothing); without
 /// one, the count of what's new.
 #[tauri::command]
 fn set_tray_status(
@@ -344,7 +346,7 @@ pub fn run() {
             spout::play_tray_spout,
             set_menu_state,
             set_menu_keys,
-            window_ctl::popup_app_menu,
+            window_ctl::edit_keys,
             set_vibrancy,
             take_pending_links,
             system_idle_seconds,
@@ -374,6 +376,7 @@ pub fn run() {
             window_ctl::window_control,
             clipboard::clipboard_image_types,
             clipboard::clipboard_image,
+            clipboard_read::read_clipboard_image,
             export::save_image,
             clipboard_image::copy_image_data
         ]))
@@ -404,7 +407,7 @@ pub fn run() {
             set_menu_state,
             set_vibrancy,
             set_menu_keys,
-            window_ctl::popup_app_menu,
+            window_ctl::edit_keys,
             window_ctl::window_control,
             set_tray_status,
             set_tray_presence,
@@ -428,6 +431,10 @@ pub fn run() {
             desk_tiles::desk_tile_drag,
             desk_tiles::desk_tile_open,
             voice_pill::set_voice_pill,
+            voice_pill::set_voice_look,
+            voice_pill::set_voice_actions,
+            voice_pill::voice_pill_follow,
+            voice_pill::voice_pill_mark,
             voice_pill::voice_pill_ready,
             voice_pill::voice_pill_listening,
             voice_pill::voice_pill_copy,
@@ -450,6 +457,7 @@ pub fn run() {
             export::save_export,
             export::save_image,
             clipboard_image::copy_image_data,
+            clipboard_read::read_clipboard_image,
             sounds::sound_install,
             sounds::sound_prune,
             sounds::sound_play_system,
@@ -497,11 +505,15 @@ pub fn run() {
                 page_failed::install(&window);
                 // The microphone and camera for calls and dictation (src/media_access.rs).
                 media_access::install(&window);
+                // A touchpad's pinch reaches the page (src/pinch.rs).
+                pinch::install(&window);
             }
             #[cfg(target_os = "linux")]
             if let Some(window) = app.get_webview_window("main") {
                 // The microphone, the camera and WebRTC for calls (src/media_access.rs).
                 media_access::install(&window);
+                // A touchpad's pinch reaches the page (src/pinch.rs).
+                pinch::install(&window);
             }
             menu::hide_main_bar(&handle);
             menu::tray(&handle)?;

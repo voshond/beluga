@@ -78,6 +78,7 @@ import { P2P_SCHEME, decodeInvite, encodeInvite, findInvite, isDirect, toWsUrl }
 import { PeerClient } from '../net/peer-client.js';
 import { closeAllTunnels, offersDirect, openTunnel, waitUntilReachable } from '../net/tunnel.js';
 import { TerminalManager } from '../terminal/index.js';
+import { DockerWatch } from '../workspaces/docker-watch.js';
 import { WorkspaceManager } from '../workspaces/manager.js';
 import { attachToolbox } from '../core/toolbox/registry.js';
 import { ToolboxService } from '../core/toolbox/service.js';
@@ -375,6 +376,11 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let closing = false;
   let saveAsked = false;
   const workspaces = demo ? await createDemoWorkspaces() : new WorkspaceManager();
+  // The demo looks at this computer's Docker only when asked (to check the Docker tab by hand).
+  if (!demo || belugaEnv('DEMO_DOCKER')) {
+    workspaces.dockerWatch = new DockerWatch({ file: path.join(belugaHome(), 'docker.json'), places: () => workspaces.dockerPlaces(), seen: (containers) => store.dispatch({ type: 'docker', docker: workspaces.dockerSeen(containers) }) });
+    workspaces.dockerWatch.start();
+  }
   // Antigravity is one of your ACP agents now: a Mac that ran it before keeps it, added once (acp/agents.ts).
   if (!demo) acpAgents.migrate(() => usedRuntime(saved, workspaces, 'antigravity'));
   // The demo reads Claude Code's conversations only from a pretend ~/.claude (BELUGA_CLAUDE_HOME, the e2e's), never yours.
@@ -729,6 +735,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     stopSkillProposals();
     stopReflection();
     stopClaudeCode();
+    workspaces.dockerWatch?.stop();
     await session.stop();
     terminals.closeAll();
     await room.hub?.close();
