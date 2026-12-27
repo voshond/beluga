@@ -6,6 +6,7 @@ import { chatLink, chatLinkOf, formatChatRef, parseChatRef } from '../../shared/
 import { fenced } from '../gateway/result.js';
 import type { SearchSource } from '../search.js';
 import { isSecretPath } from '../shares.js';
+import { isSentinelInside, isSentinelsAgent } from '../sentinel/whose.js';
 import type { DomainState, LogItem } from '../store.js';
 import { type ChatRefusal, chatAccessOf } from './access.js';
 import { type RecallMatch, recall, snippet, timeBound } from './recall.js';
@@ -138,7 +139,7 @@ export function chatRows(deps: ChatToolsDeps, opts: Parameters<ChatTools['list']
   const words = opts.query?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
   const latest = latestActivity(state.log);
   return addressableChats(state)
-    .filter((c) => mayName(deps, state.selfId, c) && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
+    .filter((c) => mayName(deps, state.selfId, c) && mayList(deps, state, c) && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
     .map((c) => ({ ...c, chat: resolveChat(state, { owner: c.owner, channel: c.channel }) }))
     .filter(({ chat }) => (!opts.state || chat.state === opts.state) && words.every((w) => chat.title?.toLowerCase().includes(w)))
     .map(({ ref, owner, channel, chat, createdAt }) => ({ at: latest.get(channel) ?? createdAt ?? 0, row: { ref, link: chatLink({ owner, channel }), title: chat.title, kind: chat.kind, state: chat.state } }))
@@ -213,12 +214,13 @@ function recalled(deps: ChatToolsDeps, query: string, opts: Parameters<ChatTools
   const asks = new Set(state.assistant.chats.filter((c) => c.ask).map((c) => c.channel));
   const readable = new Map(
     addressableChats(state)
-      .filter((c) => mayName(deps, state.selfId, c) && !(c.owner === state.selfId && (c.channel === deps.own || asks.has(c.channel))) && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
+      .filter((c) => mayName(deps, state.selfId, c) && mayList(deps, state, c) && !(c.owner === state.selfId && (c.channel === deps.own || asks.has(c.channel))) && chatAccessOf(state, { requester: deps.requester, ref: c.ref, action: 'read' }).allow)
       .filter((c) => !opts.state || resolveChat(state, c).state === opts.state)
       .map((c) => [c.channel, c]),
   );
   const items = new Map<string, ChatItem[]>();
-  for (const source of deps.sources?.() ?? sourcesOf(state, [...readable.values()], deps.history)) {
+  const sources = isSentinelsAgent(state, deps.own) ? undefined : deps.sources?.();
+  for (const source of sources ?? sourcesOf(state, [...readable.values()], deps.history)) {
     if (!readable.has(source.channel)) continue;
     items.set(source.channel, [...(items.get(source.channel) ?? []), ...source.items.flatMap((l) => itemsFrom(l, 'messages', redactSecrets, Infinity))]);
   }
@@ -340,6 +342,10 @@ export const redactedActivity = (log: readonly LogItem[], channel: string, fulle
 
 /** Whether this run may name a chat: on a factory, one of this computer's that it doesn't see is not there. */
 const mayName = (deps: ChatToolsDeps, self: string, chat: { readonly owner: string; readonly channel: string }): boolean => chat.owner !== self || deps.only?.(chat.channel) !== false;
+
+/** A sentinel's own working chat is in no list or search of your agent's (a ref still reads it), but the sentinel's own agent finds them. */
+const mayList = (deps: ChatToolsDeps, state: DomainState, chat: { readonly owner: string; readonly channel: string }): boolean =>
+  chat.owner !== state.selfId || !isSentinelInside(state, chat.channel) || isSentinelsAgent(state, deps.own);
 
 /** A ref as text from a ref, a chip's token or a link. Anything else stays as it is, and the access rules refuse it. */
 export function refOf(text: string): string {

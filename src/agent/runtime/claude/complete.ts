@@ -21,6 +21,11 @@ export async function claudeComplete(req: CompletionRequest, claudePath?: string
     prompt = new PromptQueue();
     prompt.push(req.images.length ? [...req.images.map((img) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: img.mime as 'image/png', data: img.data } })), { type: 'text' as const, text: req.prompt }] : req.prompt);
     prompt.close();
+  } else if (req.later) {
+    // Claude Code starts now, and the words go in when they come.
+    prompt = new PromptQueue();
+    prompt.push(req.later);
+    prompt.close();
   }
   const vet = req.vetTool;
   const pick = vet ? req.ownerMcp : undefined;
@@ -37,6 +42,7 @@ export async function claudeComplete(req: CompletionRequest, claudePath?: string
         ...(mounted ? { mcpServers: mounted, strictMcpConfig: true } : {}),
         ...(req.allowedTools ? { allowedTools: [...req.allowedTools] } : {}),
         maxTurns: req.maxTurns ?? 1,
+        ...(req.quick ? (/haiku/i.test(req.model ?? '') ? { thinking: { type: 'disabled' as const } } : { effort: 'low' as const }) : {}),
         settingSources: [],
         persistSession: false,
         abortController,

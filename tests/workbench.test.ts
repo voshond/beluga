@@ -494,7 +494,7 @@ describe('models, usage, space and search', () => {
     const dir = path.join(base, 'assistant');
     const mac = new MacAssistant({ store: kay.store, dir, selfId: () => 'me', system: pretendSystem() });
     attachAssistant(kay.session, mac);
-    const chat = mac.newChat();
+    const chat = mac.newChat({ ask: true });
     const channel = assistantChannel(chat);
     kay.store.dispatch({ type: 'chat', id: 'a', from: 'me', text: 'the loaded quince', ts: 7, byAgent: false, channel });
     writeFileSync(path.join(dir, 'chats', chat, 'history.json'), JSON.stringify([{ id: 'a', type: 'chat', channel, from: 'me', name: 'kay', text: 'the loaded quince', ts: 7, byAgent: false }]));

@@ -15,12 +15,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isTermBusy } from '../shared/terminal-keys.js';
 import { agentLabel } from '../shared/agent-label.js';
 import { KNOWN_RUNTIMES } from '../shared/agent-runtimes.js';
-import { ASSISTANT_TITLE, isAssistant, macChatTarget, THIS_COMPUTER } from '../shared/assistant.js';
+import { ASSISTANT_CHANNEL, ASSISTANT_TITLE, isAssistant, macChatTarget, THIS_COMPUTER } from '../shared/assistant.js';
 import { assistantOf } from './assistant/registry.js';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentBackend, CallFor, ChatChain, RoomBridge } from '../agent/types.js';
-import type { AgentRuntime, RuntimeCapabilities, RuntimeId, RuntimeOptions } from '../agent/runtime/types.js';
+import type { AgentRuntime, Complete, RuntimeCapabilities, RuntimeId, RuntimeOptions } from '../agent/runtime/types.js';
 import { guardedBackend } from '../agent/runtime/guard.js';
 import { type SideRoute, routeSideCall, routedBackend } from '../agent/runtime/router.js';
 import { sideCalls } from '../agent/side-calls.js';
@@ -37,6 +37,7 @@ import { type UsageUpdate, usagesOf, withUsage } from '../agent/usage.js';
 import { dialoguesOf } from './dialogues/registry.js';
 import { agentName } from '../shared/agent-label.js';
 import { parseInput, parseWorkspaceMention, workspaceMentions } from './mentions.js';
+import { projectsToFind } from './sentinel/whose.js';
 import { networkOf, networkSwitchOf } from './network.js';
 import { displayNameOf, handleOf } from '../shared/own-name.js';
 import type { SharedWorkspace } from './collab-store.js';
@@ -570,8 +571,9 @@ export class Session {
    */
   submit(raw: string, { channel: to = 'room', urgent = false, id, terminal = false }: { channel?: string; urgent?: boolean; id?: string; terminal?: boolean } = {}): boolean {
     const state = this.store.getState();
-    // Your Mac's chats are in Chats (the `yourMacInChats` proposal): a moved one's channel is its plain chat; any other starts one.
-    const moved = macChatTarget(state, to);
+    // Your Mac's chats are in Chats: a moved one's channel is its plain chat; any other starts one, as Your Mac's own page always does.
+    const target = macChatTarget(state, to);
+    const moved = target && to === ASSISTANT_CHANNEL ? 'new' : target;
     if (moved === 'new') {
       if (!this.workspaces) return false;
       void this.workspaces.startChat('chats', raw);
@@ -608,7 +610,7 @@ export class Session {
       return true;
     }
     // "@add-auth fix the test" from the main chat goes to the Claude working in that workspace.
-    const toWorkspace = parsed.kind !== 'command' ? parseWorkspaceMention(raw, workspaceMentions(state.projects)) : undefined;
+    const toWorkspace = parsed.kind !== 'command' ? parseWorkspaceMention(raw, workspaceMentions(projectsToFind(state))) : undefined;
     if (toWorkspace) {
       this.askOwnClaude(toWorkspace.prompt, `ws:${toWorkspace.id}`, urgent);
       this.store.dispatch({ type: 'chat', id: randomUUID(), from: this.selfId, text: raw.slice(0, MAX_TEXT), ts: Date.now(), byAgent: false });
@@ -928,7 +930,7 @@ export class Session {
   }
 
   /**
-   * A message an MCP App in this conversation posts for you (ui/message, Settings › Experimental ›
+   * A message an MCP App in this conversation posts for you (ui/message, Settings › Advanced › Experimental ›
    * MCP Apps): said in the chat as yours, marked as the app's (`app`: its tool), and asked of your
    * Claude like a line you typed. Only in a conversation of your own Claude (not the group chat).
    */
@@ -1207,6 +1209,18 @@ export class Session {
     const picked = this.store.getState().prefs.chatNameAgent;
     if (picked) return routeSideCall(this.pickedRoute(picked, { channel }), (on) => on.titleChat?.(content, picked.model ?? ''), undefined);
     return routeSideCall(this.sideRoute({ channel }), (on) => on.titleChat?.(content), undefined);
+  }
+
+  /**
+   * One short answer from an agent you picked, and from no other. Undefined: it isn't set up here, or
+   * can't answer on its own (a model on a local endpoint).
+   */
+  answerOn(agent: Pick<AgentRef, 'runtime'>): { readonly complete: Complete; readonly cwd: string } | undefined {
+    const rt = this.opts.runtime && agent.runtime !== LOCAL_RUNTIME ? this.runtimeOf(agent.runtime) : undefined;
+    if (!rt) return undefined;
+    // Only Claude Code can be opened before its prompt is there: the others are asked once it is.
+    const complete: Complete = agent.runtime === CLAUDE_AGENT.runtime ? rt.complete : async ({ later, ...req }) => rt.complete({ ...req, prompt: later ? await later : req.prompt });
+    return { complete, cwd: this.opts.agentCwd };
   }
 
   /** A short summary of a chat for its Slack thread (undefined without an agent to ask, or when the model couldn't). */
@@ -1874,7 +1888,7 @@ export class Session {
     const forScreens = Object.fromEntries(Object.entries(prefs).map(([k, v]) => [k, v === undefined ? null : v]));
     this.store.dispatch({ type: 'prefs', prefs: forScreens });
     this.opts.saveSettings?.(Object.fromEntries(Object.entries(prefs).map(([k, v]) => [k, v === null ? undefined : v])) as Partial<Settings>);
-    // Live previews turned off (Settings › Experimental): every one is let go at once.
+    // Live previews turned off (Settings › Advanced › Experimental): every one is let go at once.
     if ('startMode' in prefs) resetDraftMode(this.store);
     if ('heavyWork' in prefs) configureHeavyWork(this.store.getState().prefs.heavyWork);
     if ('experiments' in prefs && !experimentOn(this.store.getState().prefs.experiments, 'previews')) void closePreviews();

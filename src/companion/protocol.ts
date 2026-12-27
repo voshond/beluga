@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 91 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 93 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -233,8 +233,12 @@ export const COMPANION_PROTO = { major: 1, minor: 91 } as const;
  * answer it (`sentinel.answer`). A whale shared with a friend: `SentinelSummary.friend`, `SentinelRunView.ranBy`, and three
  * `request` items (`sentinel.shareAnswer`, `sentinel.shareUse`, `sentinel.shareSend`). An older Mac sends none (the phone shows its icon and opens its page); an older phone
  * shows the sentinel by its job, and the question as any decision.
+ * 1.85 (BLG-1840): `ConvView.docker`: the containers of a chat and its project, their state and what is wrong, read only. An older
+ * Mac sends none; an older phone drops them.
+ * 1.86: `DataListView.files`: what a whale made for you in its own folder, as refs, and `sentinel.fileOpen`. Its scripts and
+ * notes are never listed. An older Mac sends none; an older phone drops them.
  */
-export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91 } as const;
+export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91, docker: 92 } as const;
 
 /** One frame's biggest payload, and a file piece. */
 export const MAX_COMPANION_FRAME = 1024 * 1024;
@@ -329,6 +333,8 @@ export const DataListView = z.object({
   metrics: z.array(z.object({ name: z.string().max(80), label: z.string().max(100), kind: z.string().max(10), unit: z.string().max(40), lines: z.number().int().min(0), first: ts.optional(), last: ts.optional(), rows: z.number().int().min(0).optional(), ref: OutputView.shape.ref }).passthrough()).max(200),
   runs: z.array(z.object({ runId: z.string().max(200), at: ts, headline: z.string().max(2000), state: z.string().max(20), files: z.array(z.object({ name: z.string().max(220), label: z.string().max(200), kind: z.string().max(10), size: z.number().int().min(0), ref: OutputView.shape.ref, mime: z.string().max(100) }).passthrough()).max(60) }).passthrough()).max(200),
   keepsDays: z.number().int().min(0),
+  /** 1.86: the files in its own folder that it made for you, newest first. */
+  files: z.array(z.object({ name: z.string().max(500), label: z.string().max(256), size: z.number().int().min(0), at: ts, ref: OutputView.shape.ref, mime: z.string().max(100) }).passthrough()).max(200).optional(),
 });
 export type DataListView = z.infer<typeof DataListView>;
 
@@ -1034,6 +1040,8 @@ export const ConvView = z.object({
    * (sentinel.run) and pauses or turns on (sentinel.pause) one; it never makes or changes one.
    */
   schedules: z.array(z.object({ id, name: z.string().max(200), sentence: z.string().max(200), nextAt: z.number().optional(), paused: z.boolean(), running: z.boolean() })).max(20).optional(),
+  /** 1.85: what this chat (`here`) and its project have in Docker. Read only: it is started and stopped on the computer. */
+  docker: z.array(z.object({ id, name: z.string().max(200), state: z.string().max(40), running: z.boolean(), here: z.boolean(), trouble: z.string().max(200).optional(), whose: z.string().max(300).optional() })).max(40).optional(),
   /**
    * 1.61 (BLG-981, upstream's 1.58): Full Autopilot is on here: a stand-in agent answers what your agent asks. `plan`:
    * on through the plan it works for (named; switched on the plan, not here). Off: left out.
@@ -1662,8 +1670,10 @@ export type VoiceModelId = z.infer<typeof VoiceModelId>;
 /** 1.16: the Mac's voice models, here or coming (companion.voice). */
 export const VoiceMacView = z.object({
   models: z
-    .array(z.object({ model: VoiceModelId, bytes: z.number().int().min(0), ready: z.boolean(), progress: z.number().min(0).max(1).optional(), error: z.string().max(300).optional() }))
+    .array(z.object({ model: VoiceModelId, bytes: z.number().int().min(0), ready: z.boolean(), progress: z.number().min(0).max(1).optional(), error: z.string().max(300).optional(), /** What it last ran on: a graphics card's name, or 'cpu' (Linux and Windows). */ on: z.string().max(120).optional() }))
     .max(10),
+  /** Graphics card support, where the computer can get it (Linux and Windows). */
+  gpu: z.object({ bytes: z.number().int().min(0), ready: z.boolean(), progress: z.number().min(0).max(1).optional(), error: z.string().max(300).optional() }).optional(),
 });
 export type VoiceMacView = z.infer<typeof VoiceMacView>;
 /** 1.16: what the Mac wrote down (companion.transcribe). */
@@ -2194,7 +2204,7 @@ export interface DeviceView {
 }
 
 /**
- * How freely your Claude uses a phone (Settings › Phone, per phone): `off`; `ask` before each
+ * How freely your Claude uses a phone (Settings › Devices › Phone, per phone): `off`; `ask` before each
  * action (looking at it never asks); `use`: taps, typing, opening apps and installs without asking,
  * its shell asks; `full`: its shell too.
  */
@@ -2232,7 +2242,7 @@ export interface PhoneControlView {
   readonly note?: string;
 }
 
-/** adb on this Mac (Settings › Phone): where it is, or that it isn't, and a download under way. */
+/** adb on this Mac (Settings › Devices › Phone): where it is, or that it isn't, and a download under way. */
 export interface AdbView {
   readonly path?: string;
   readonly version?: string;
@@ -2254,6 +2264,6 @@ export interface CableView {
 }
 
 export interface CompanionSlice {
-  /** `relay`: how phones on other networks reach this Mac now (reach.ts), for Settings › Phone (BLG-126). */
+  /** `relay`: how phones on other networks reach this Mac now (reach.ts), for Settings › Devices › Phone (BLG-126). */
   readonly companion: { readonly devices: readonly DeviceView[]; readonly relay?: 'ready' | 'starting' | 'off'; readonly pairing?: { readonly link: string; readonly code: string; readonly expiresAt: number; readonly waiting?: { readonly name: string; readonly fingerprint: string } }; readonly adb?: AdbView };
 }

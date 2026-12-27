@@ -1,3 +1,4 @@
+import type { RunMade } from './whale-file-model.js';
 import type { Manner } from './personality.js';
 import type { AgentRef } from '../../protocol.js';
 import { KNOWN_RUNTIMES } from '../../shared/agent-runtimes.js';
@@ -517,7 +518,7 @@ export interface Bot {
   readonly tint: CreatureTint;
   /** The one small thing it has on, for its job or because you like it (none said yet: it dresses once it has a job). */
   readonly wears?: Wears;
-  /** false: it never comes by in the corner of the window; what it has is in its chat (unset: it does). */
+  /** Whether it comes by in the corner of the window. false: never, what it has is in its chat; unset: with its news unless `notify` is off, and with a question always. */
   readonly visits?: boolean;
   /** What it does when it notices something by itself (bot-notice.ts; unset: suggest). */
   readonly initiative?: Initiative;
@@ -561,6 +562,8 @@ export interface BotMark {
   readonly thought?: string;
   /** That thought, while it is kept (Mind.thoughts): how it got there. */
   readonly thoughtId?: string;
+  /** Files it made for the user in this turn of its chat, shown under it. */
+  readonly made?: readonly RunMade[];
   /** It put itself right, and says so: this undoes it, while nothing else changed it. */
   readonly mended?: string;
 }
@@ -780,6 +783,8 @@ export interface Run {
    * done later) still can't start a loop.
    */
   readonly chain?: readonly string[];
+  /** Files it made or changed for the user in its whale's own folder (whale-files.ts), newest first. */
+  readonly made?: readonly RunMade[];
   /** Its conversations were put away, as its sentinel keeps them (or it was the oldest of 200). */
   readonly putAway?: true;
   /** A factory ran it while this computer was off (cover.ts). */
@@ -1460,7 +1465,7 @@ export const SERVICE_PRESETS: Readonly<Record<ServicePreset, { readonly label: s
     method: 'POST',
     url: '$SLACK_WEBHOOK_URL',
     headers: { 'Content-Type': 'application/json' },
-    body: '{"text": "{{sentinel}}: {{previous}}"}',
+    body: '{"text": "{{whale}}: {{previous}}"}',
     note: 'Make an incoming webhook in Slack and keep its address in Settings › Environment as SLACK_WEBHOOK_URL.',
   },
   discord: {
@@ -1469,7 +1474,7 @@ export const SERVICE_PRESETS: Readonly<Record<ServicePreset, { readonly label: s
     method: 'POST',
     url: '$DISCORD_WEBHOOK_URL',
     headers: { 'Content-Type': 'application/json' },
-    body: '{"content": "{{sentinel}}: {{previous}}"}',
+    body: '{"content": "{{whale}}: {{previous}}"}',
     note: 'Make a webhook in the Discord channel’s settings and keep its address in Settings › Environment as DISCORD_WEBHOOK_URL.',
   },
   url: { label: 'Any URL', line: 'A web request of your own', method: 'GET', url: 'https://', headers: {} },

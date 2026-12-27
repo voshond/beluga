@@ -56,6 +56,7 @@ const KNOWN = {
   focus: true,
   follow: true,
   font_choices: true,
+  docker: true,
   forwards: true,
   fshare_delivery: true,
   fshare_folders: true,

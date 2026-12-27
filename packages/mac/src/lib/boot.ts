@@ -34,6 +34,8 @@ let served = false;
  * folders, uploads for what you drop or pick, downloads for what you save or show.
  */
 export const webServed = (): boolean => served;
+/** A browser on the server's web port (not the app as its client): the app's own bits aren't there. */
+export const serverPage = (): boolean => webServed() && !remoteApp();
 let previewAt: string | undefined;
 /** Where this page's live previews load from, when the server set one up (src/preview/public.ts). */
 export const webPreviewOrigin = (): string | undefined => previewAt;

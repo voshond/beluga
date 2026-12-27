@@ -59,6 +59,8 @@ export const EnvFile = z.object({
    * Archiving keeps them (restoring brings them back); deleting drops them unless carried to the project.
    */
   worktrees: z.record(z.string(), z.object({ vars: Vars.default({}), base: z.array(z.string().regex(ENV_KEY)).max(MAX_ENV_VARS * 2).optional() })).default({}),
+  /** The pod's (docs/sentinel-bots.md): every whale of yours gets them, over a project's and yours, under what a whale holds itself. */
+  pod: Vars.default({}),
   /** By sentinel id (docs/sentinel-bots.md): its own variables, over its project's and yours, for its runs and its own chat. Gone with it. */
   sentinels: z.record(z.string(), z.object({ vars: Vars.default({}) })).default({}),
   /**
@@ -73,7 +75,7 @@ export const EnvFile = z.object({
 });
 export type EnvFile = z.infer<typeof EnvFile>;
 
-const EMPTY: EnvFile = { global: {}, claudeDotenv: false, claudeKeys: false, projects: {}, worktrees: {}, sentinels: {}, endpoints: [], notKeys: [], v: 2 };
+const EMPTY: EnvFile = { global: {}, claudeDotenv: false, claudeKeys: false, projects: {}, worktrees: {}, pod: {}, sentinels: {}, endpoints: [], notKeys: [], v: 2 };
 
 /** A file from before .env loaded by default: its "off" was only never switched on, so it's the default now. */
 function upgrade(file: EnvFile): EnvFile {
@@ -580,8 +582,20 @@ export class EnvVars {
     return { ...this.data.sentinels[id]?.vars };
   }
 
+  /** The pod's variables, values and all: for the runs and the chats of your whales only. */
+  podVars(): Readonly<Record<string, string>> {
+    return { ...this.data.pod };
+  }
+
+  /** Set one of the pod's variables; none given: it goes. */
+  setPodVar(key: string, value: string | undefined): void {
+    const { [key]: _was, ...rest } = this.data.pod;
+    this.data = { ...this.data, pod: checkedVars([...toRows(rest), ...(value === undefined ? [] : [{ key, value }])]) };
+    this.save();
+  }
+
   /**
-   * The names it can use: its own, its project's (the main folder's .env too, when it loads) and yours.
+   * The names it can use: its own, the pod's, its project's (the main folder's .env too, when it loads) and yours.
    * Never a value. For your agent (`claude`) the .env counts only where it may read it, as in envFor.
    */
   sentinelNames(id: string, projectId?: string, opts: { readonly claude?: boolean; readonly uses?: ReadonlyArray<{ readonly name: string; readonly origin?: string }> | undefined } = {}): SentinelEnvNames {
@@ -595,7 +609,8 @@ export class EnvVars {
       const here = this.project(findProject(this.projects, u));
       return { name: here?.name ?? u.name, ...(u.origin ? { origin: u.origin } : {}), here: here !== undefined, keys: here ? keysOf(here.root) : [] };
     });
-    return { own: Object.keys(this.data.sentinels[id]?.vars ?? {}), ...(project ? { project: { name: project.name, keys: keysOf(project.root) } } : {}), ...(uses.length ? { uses } : {}), yours: Object.keys(this.data.global) };
+    const pod = Object.keys(this.data.pod);
+    return { own: Object.keys(this.data.sentinels[id]?.vars ?? {}), ...(pod.length ? { pod } : {}), ...(project ? { project: { name: project.name, keys: keysOf(project.root) } } : {}), ...(uses.length ? { uses } : {}), yours: Object.keys(this.data.global) };
   }
 
   /** Set one of a sentinel's own variables; none given: it goes. */

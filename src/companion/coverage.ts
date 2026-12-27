@@ -164,6 +164,7 @@ export const PHONE: Record<Method, Side> = {
   'workspaces.deletePlan': 'mac',
   'workspaces.deleteLoss': 'mac',
   'workspaces.leavePreview': 'mac',
+  'workspaces.chooseDocker': 'mac',
   'workspaces.freeSpace': 'mac',
   'workspaces.setStay': 'mac',
   'workspaces.lostFolders': 'mac',
@@ -189,6 +190,10 @@ export const PHONE: Record<Method, Side> = {
   'workspaces.ports': 'mac',
   'workspaces.stopPort': 'mac',
   'workspaces.followPort': 'mac',
+  'workspaces.dockerAct': 'mac',
+  'workspaces.dockerUse': 'mac',
+  'workspaces.dockerLog': 'mac',
+  'workspaces.dockerShell': 'mac',
   'workspaces.askClaudeToReview': 'mac',
   // The MCP tool merge_worktree's `force` (B2-71) uses it too, also for uncommitted main-folder files the merge would overwrite: no new method, and the phone sees its card in Needs you.
   'workspaces.askClaudeToMerge': 'mac',
@@ -249,6 +254,7 @@ export const PHONE: Record<Method, Side> = {
   'projects.copyChoice': 'mac',
   'projects.setCopy': 'mac',
   'projects.setWhenDone': 'mac',
+  'projects.setDocker': 'mac',
   'projects.setTasksUse': 'mac',
   'projects.openDevDrive': 'mac',
   'projects.devDriveChat': 'mac',
@@ -783,6 +789,7 @@ export const PHONE: Record<Method, Side> = {
   'apps.context': 'mac',
   'files.searchContent': 'mac',
   'files.searchNames': 'mac',
+  'files.listNames': 'mac',
   'files.save': 'mac',
   'files.formatter': 'mac',
   'files.format': 'mac',
@@ -901,6 +908,8 @@ export const PHONE: Record<Method, Side> = {
   'machines.outbox': 'mac',
   'machines.outbox.add': 'phone',
   'machines.outbox.cancel': 'phone',
+  'machines.later.add': 'mac',
+  'machines.later.cancel': 'mac',
   'machines.copy': 'mac',
   'machines.copy.keepHere': 'mac',
   'machines.copy.makeMine': 'phone',
@@ -963,6 +972,7 @@ export const PHONE: Record<Method, Side> = {
   // The Mac app's own microphone; the phone has companion.transcribe.
   'voice.models': 'mac',
   'voice.prepare': 'mac',
+  'voice.getGpu': 'mac',
   'voice.transcribe': 'mac',
   'voice.load': 'mac',
   'honcho.status': 'mac',
@@ -974,6 +984,9 @@ export const PHONE: Record<Method, Side> = {
   'usageGateway.check': 'mac',
   // BLG-101: the phone reads Honcho's picture of you (Settings › Memory); the rest of Honcho stays on the Mac.
   'honcho.picture': 'phone',
+  'voice.shapeWarm': 'mac',
+  'voice.shape': 'mac',
+  'voice.shapeCancel': 'mac',
   'voice.claude': 'mac',
   'voice.claudeWarm': 'mac',
   'voice.claudeStart': 'mac',
@@ -1039,6 +1052,8 @@ export const PHONE: Record<Method, Side> = {
   // A sentinel's own variables are secrets set on the computer it runs on: neither they nor their names go to the phone.
   'sentinel.envGet': 'mac',
   'sentinel.envSet': 'mac',
+  'sentinel.podEnvGet': 'mac',
+  'sentinel.podEnvSet': 'mac',
   // Numbers and dashboards (docs/sentinel.md §10): the phone reads a number over time and pulls a
   // dashboard to refresh it (Run Now on its sentinels); arranging dashboards is the Mac's.
   'sentinel.metricRead': 'phone',
@@ -1052,6 +1067,9 @@ export const PHONE: Record<Method, Side> = {
   'sentinel.dataList': 'phone',
   'sentinel.runFile': 'mac',
   'sentinel.runFileOpen': 'phone',
+  'sentinel.file': 'mac',
+  'sentinel.fileOpen': 'phone',
+  'sentinel.filesReveal': 'mac',
   'sentinel.dataExport': 'mac',
   'sentinel.dataReveal': 'mac',
   // An action cell's button runs a sentinel with its row, as Run Now does from the phone.

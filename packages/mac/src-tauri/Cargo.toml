@@ -50,6 +50,7 @@ webkit2gtk = { version = "2.0", features = ["v2_40"] }
 # Device screenshots (src/device.rs): xdg-desktop-portal's Screenshot, GNOME on Wayland included.
 ashpd = { version = "0.11", default-features = false, features = ["tokio"] }
 # Pasting a JPEG, WebP or GIF (src/clipboard.rs): WebKitGTK reads only the clipboard's PNG. Tauri's own GTK.
+# A touchpad's pinch, before WebKit takes it (src/pinch.rs): the version Tauri itself uses.
 gtk = "0.18"
 
 [target.'cfg(unix)'.dependencies]

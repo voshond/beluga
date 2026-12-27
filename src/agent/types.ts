@@ -171,6 +171,10 @@ export interface AgentRunInput {
    * adds to it as your follow-ups join the run, so the policy reads it live.
    */
   readonly pastes?: ReadonlySet<string>;
+  /** Your own run in a whale run's conversation: the folder with that run's step outputs (policy.ts PolicyContext.stepFolder). */
+  readonly stepFolder?: string;
+  /** Your own run of a whale, or in its own chat: the whale's own folder (policy.ts PolicyContext.whaleFolder). */
+  readonly whaleFolder?: string;
   /** Ask the person who made the request: Claude's questions, or a plan to approve. */
   readonly askUser?: (question: ClaudeQuestion) => Promise<ClaudeAnswer>;
   /** Your own run: it may put commands only you can run on a card with a Run button (run_for_me, through askUser). */
@@ -232,7 +236,7 @@ export interface AgentRunInput {
   readonly machineBrief?: string;
   /** Names of variables kept for this chat alone (keys pasted and kept out of the chat, BLG-965). */
   readonly chatVars?: readonly string[];
-  /** Live previews are on (Settings › Experimental): what Claude is told about showing them. */
+  /** Live previews are on (Settings › Advanced › Experimental): what Claude is told about showing them. */
   readonly previewBrief?: string;
   /** Beluga's web port serves the network: the name or address other computers reach this one at. */
   readonly servedTo?: string;

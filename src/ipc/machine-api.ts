@@ -3,6 +3,7 @@ import { AppUpdateReport } from '../machines/app-update.js';
 import { BringPiece, SentId } from '../shared/bring.js';
 import { CopyReadyAsk, CopyRunAsk } from '../shared/copy-ask.js';
 import { MACHINE_ICONS } from '../shared/settings-schema.js';
+import { LaterChange } from '../shared/factory-later.js';
 import { PHONE_WAITS } from '../machines/outbox-words.js';
 import { MAX_ENV_SEND_BYTES, MAX_ENV_SEND_FILES } from '../shared/env-send.js';
 import { MAX_UPLOAD_BYTES, UPLOAD_PIECE } from '../shared/uploads.js';
@@ -169,7 +170,7 @@ export const MACHINE_API = {
   'machines.unshare': { args: z.tuple([z.string().min(1).max(200), z.number().int().min(1).max(65535)]) },
   // In the app: answer an ask (Send Once, Always for This Project, Don't Send) → { sent } (file names).
   'machines.env.decide': { args: z.tuple([z.string().uuid(), z.enum(['once', 'always', 'never'])]) },
-  // The projects whose env files go to your computers without asking (Settings › Your Computers).
+  // The projects whose env files go to your computers without asking (Settings › Devices).
   'machines.env.always': { args: z.tuple([]) },
   // Take Always back for a project (by its folder; for a factory: its id too): asked again next time → the list now.
   'machines.env.forget': { args: z.tuple([z.string().min(1).max(4096), z.string().min(1).max(200).optional()]) },
@@ -189,7 +190,7 @@ export const MACHINE_API = {
   'machines.standIn': { args: z.tuple([deviceId, z.boolean()]) },
   // Keep running when the app quits (BLG-1329): on for a computer of yours, off for your app Mac unless you say → on, why, your choice.
   'machines.keepRunning': { args: z.tuple([]) },
-  // Settings › Your Computers › Keep Running When You Quit: on, off (stops fully when you quit), or as Beluga decides → the same.
+  // Settings › Devices › Keep Running When You Quit: on, off (stops fully when you quit), or as Beluga decides → the same.
   // A copied ~/.beluga (BLG-1328): whether this install is a copy held offline, and from where → { copied, since?, from? }.
   'machines.copy': { args: z.tuple([]) },
   // The copy is you (Move My Account Here, a new logic board): this hardware is written down and it goes online → the same.
@@ -204,6 +205,10 @@ export const MACHINE_API = {
   'machines.outbox.add': { args: z.tuple([deviceId, z.object({ method: z.enum(PHONE_WAITS), args: z.array(z.unknown()).max(8) })]) },
   // Cancel a waiting message: it won't be sent → whether it was waiting.
   'machines.outbox.cancel': { args: z.tuple([z.string().uuid()]) },
+  // A chat or worktree on a factory that's offline: settled, un-settled, archived or deleted here now, and there when it's back.
+  'machines.later.add': { args: z.tuple([deviceId, z.string().min(1).max(200), LaterChange]) },
+  // Undo one that still waits → whether it did.
+  'machines.later.cancel': { args: z.tuple([deviceId, z.string().min(1).max(200)]) },
   'machines.keepRunning.set': { args: z.tuple([z.enum(['on', 'off', 'default'])]) },
   // ---- a factory's computer (BLG-1521): its desktop, SSH, and local models. Not built yet: each answers that it isn't ready.
   // A computer's desktop on this screen: start, stop, how it is, and take or give back control.
