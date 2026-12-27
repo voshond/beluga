@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from './fixtures.js';
+import { NAVIGATOR_PLATFORMS, pageUserAgent } from './platform.js';
 
 /**
  * A pasted JPEG, WebP or GIF goes as it is, its own bytes and type (BLG-109): never an empty
@@ -76,31 +77,66 @@ test('one picture offered as JPEG, PNG and WebP goes once, as its PNG', async ({
   await expect(tray(page).locator('img')).toHaveCount(1);
 });
 
-test('in the Linux app, a JPEG WebKitGTK pastes as an empty image.png is read from the clipboard as it is', async ({ page }) => {
-  const adds = await watchAdds(page);
-  const box = await openGroupChat(page);
-  // The app's shell, from here on: GTK's clipboard offers the JPEG (and only that).
-  await page.evaluate((b64) => {
-    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+/** The Linux app's shell, from here on. Its clipboard read gives `b64`'s bytes, or fails with `error`. */
+const inLinuxApp = (page: Page, clipboard: { b64?: string; error?: string }) =>
+  page.evaluate(({ b64, error }) => {
     const calls: string[] = [];
     Object.assign(globalThis, {
       __pasteCalls: calls,
       __TAURI_INTERNALS__: {
         transformCallback: () => 0,
-        invoke: async (cmd: string, args: { mime?: string }) => {
+        invoke: async (cmd: string) => {
           const name = cmd.replace(/^plugin:beluga\|/, '');
-          calls.push(args?.mime ? `${name} ${args.mime}` : name);
-          if (name === 'clipboard_image_types') return ['image/jpeg'];
-          if (name === 'clipboard_image' && args.mime === 'image/jpeg') return bytes.buffer;
-          throw `unknown command ${cmd}`;
+          calls.push(name);
+          if (name !== 'read_clipboard_image') throw `unknown command ${cmd}`;
+          if (error) throw error;
+          return Uint8Array.from(atob(b64 ?? ''), (c) => c.charCodeAt(0)).buffer;
         },
       },
     });
-  }, IMAGES['image/jpeg']);
-  await paste(box, [{ type: 'image/png', b64: '' }]);
-  await expect.poll(() => adds.length).toBe(1);
-  expect(adds[0]).toEqual(['jpeg', IMAGES['image/jpeg']]);
-  expect(await page.evaluate(() => (globalThis as unknown as { __pasteCalls: string[] }).__pasteCalls)).toEqual(['clipboard_image_types', 'clipboard_image image/jpeg']);
-  await page.evaluate(() => delete (globalThis as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__);
-  await expect(tray(page).locator('img')).toHaveCount(1);
+  }, clipboard);
+
+/** What the page asked the app for; the page is a browser's again after. */
+const leaveApp = (page: Page): Promise<string[]> =>
+  page.evaluate(() => {
+    const app = globalThis as unknown as { __pasteCalls: string[]; __TAURI_INTERNALS__?: object };
+    delete app.__TAURI_INTERNALS__;
+    return app.__pasteCalls;
+  });
+
+test.describe('in the Linux app', () => {
+  // The specs' page is a Mac's (platform.ts), and only the Linux app reads the clipboard itself.
+  test.use({ userAgent: pageUserAgent('linux') });
+  test.beforeEach(({ page }) => page.addInitScript((platform: string) => Object.defineProperty(navigator, 'platform', { get: () => platform }), NAVIGATOR_PLATFORMS.linux));
+
+  for (const [what, offered] of [
+    ['an empty paste', []],
+    ['an empty image.png', [{ type: 'image/png', b64: '' }]],
+    ['a PNG made from it', [{ type: 'image/png', b64: IMAGES['image/png'] }]],
+  ] as const) {
+    test(`a JPEG WebKitGTK pastes as ${what} goes as it is, read once`, async ({ page }) => {
+      const adds = await watchAdds(page);
+      const box = await openGroupChat(page);
+      await inLinuxApp(page, { b64: IMAGES['image/jpeg'] });
+      await paste(box, offered);
+      await expect.poll(() => adds.length).toBe(1);
+      await page.waitForTimeout(300);
+      expect(await leaveApp(page)).toEqual(['read_clipboard_image']);
+      expect(adds).toEqual([['jpeg', IMAGES['image/jpeg']]]);
+      await expect(tray(page).locator('img')).toHaveCount(1);
+    });
+  }
+
+  test('an app too old to read the clipboard keeps the web view’s PNG, and says so when there is none', async ({ page }) => {
+    const adds = await watchAdds(page);
+    const box = await openGroupChat(page);
+    await inLinuxApp(page, { error: 'Command read_clipboard_image not found' });
+    await paste(box, [{ type: 'image/png', b64: IMAGES['image/png'] }]);
+    await expect.poll(() => adds.length).toBe(1);
+    expect(adds[0]).toEqual(['png', IMAGES['image/png']]);
+    await paste(box, [{ type: 'image/png', b64: '' }]);
+    await expect(page.getByText('Couldn’t paste the image: This app is too old to read it.')).toBeVisible();
+    await leaveApp(page);
+    expect(adds).toHaveLength(1);
+  });
 });
