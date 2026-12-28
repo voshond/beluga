@@ -1,4 +1,4 @@
-import { appInvoke, native } from './boot-mode.js';
+import { appInvoke, missingCommand, native } from './boot-mode.js';
 
 /**
  * Save as…: a PNG the window drew (a graph's picture) written to a file you pick, on the computer
@@ -11,10 +11,10 @@ export async function saveImageAs(name: string, png: Blob): Promise<string | und
     const data = Array.from(new Uint8Array(await png.arrayBuffer()));
     const saved = await appInvoke<string | null>('save_image', { name, data }).then(
       (to) => ({ to: to ?? undefined }),
-      (err: unknown) => {
+      (err: Error | string) => {
         // A client app from before Save as Image doesn't have the command: the download below does it.
-        if (/not found|not allowed/i.test(String(err))) return undefined;
-        throw err instanceof Error ? err : new Error(String(err));
+        if (missingCommand(err)) return undefined;
+        throw err instanceof Error ? err : new Error(err);
       },
     );
     if (saved) return saved.to;

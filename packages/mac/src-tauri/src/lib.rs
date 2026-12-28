@@ -9,7 +9,6 @@ mod channel;
 mod audio_name;
 mod call_float;
 mod call_overlay;
-mod clipboard;
 mod clipboard_image;
 mod clipboard_read;
 mod daemon;
@@ -374,8 +373,6 @@ pub fn run() {
             device::device_screenshot,
             frame::own_title_bar,
             window_ctl::window_control,
-            clipboard::clipboard_image_types,
-            clipboard::clipboard_image,
             clipboard_read::read_clipboard_image,
             export::save_image,
             clipboard_image::copy_image_data
@@ -473,8 +470,6 @@ pub fn run() {
             updater::update_activity,
             updater::update_dismiss_news,
             frame::own_title_bar,
-            clipboard::clipboard_image_types,
-            clipboard::clipboard_image,
             i18n::set_ui_language
         ])
         .menu(|app| {

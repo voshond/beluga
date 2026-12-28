@@ -18,7 +18,7 @@ export const bestImageType = (offered: readonly string[]): PasteImageType | unde
 export type PastedImage = { readonly name: string; readonly type: string; readonly size: number };
 
 /** What a web view names a picture straight off the clipboard (a file keeps its own name). */
-const rendition = (f: PastedImage): boolean => !f.name || /^image\.\w+$/i.test(f.name);
+export const rendition = (f: PastedImage): boolean => !f.name || /^image\.\w+$/i.test(f.name);
 
 /**
  * The pictures a paste attaches. An empty one is left out (WebKitGTK names any clipboard image

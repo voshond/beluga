@@ -103,8 +103,6 @@ export const CLIENT_COMMANDS = [
   'device_screenshot',
   'own_title_bar',
   'window_control',
-  'clipboard_image_types',
-  'clipboard_image',
   'read_clipboard_image',
   'save_image',
   'copy_image_data',
@@ -130,6 +128,9 @@ export const inShell = (): boolean => '__TAURI_INTERNALS__' in globalThis;
 export const remoteApp = (): boolean => bootMode() === 'remote-app';
 /** Whether this native bit (a row of docs/web.md's table) takes the app's path here. */
 export const native = (row: NativeRow): boolean => nativePath(row, bootMode()) === 'app';
+
+/** Whether a command failed because this app doesn't have it: a client app older than the server's page. */
+export const missingCommand = (err: Error | string): boolean => /not found|not allowed/i.test(String(err));
 
 /** An app command, through the `beluga` plugin when this is the server's page (src-tauri/src/remote.rs). */
 export async function appInvoke<T>(cmd: ClientCommand, args?: Record<string, unknown>): Promise<T> {
