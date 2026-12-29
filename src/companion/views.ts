@@ -27,7 +27,7 @@ import { isSentinelWork } from '../core/sentinel/whose.js';
 import { chatsWithThreadsWorking } from '../core/threads/model.js';
 import { type TaskView as GwTask, isFinal, requestGist, stateLabel, stateTone, targetLabel } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
-import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planForHome, planPlaces, planProjects, planRepos, planSubscriptionProject, planTitle, plansOfHome, prRef, reviewState } from '../core/plans/model.js';
+import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planForHome, planPlaces, planRepos, planSubscriptionProject, planTitle, plansOfHome, prRef, reviewState } from '../core/plans/model.js';
 import { autopilotIn } from '../core/autopilot/model.js';
 import { verifyProgress } from '../core/plans/verify-progress.js';
 import { planOwnerOf } from '../core/plans/owner.js';

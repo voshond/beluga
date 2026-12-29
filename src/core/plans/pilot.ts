@@ -10,7 +10,7 @@ import type { Action, Store } from '../store.js';
 import { MilestoneAlongs, homeOf, placed } from './along.js';
 import { openMilestone } from './apply.js';
 import { openMilestoneEpic } from './epics.js';
-import { type MilestoneAlong, type Plan, type PlanKeepSide, type PlanMainKeepSide, type PlanMerge, type PlanMilestone, type PlanPr, type PlanRescue, allTasks, milestoneAgent, milestoneOfTask, milestoneRepos, openMilestones, planAutonomy, planBranchFor, planBranchName, planMainMerge, planPrFor, planPrs, planProjects, prRef, shipOrder, shippedIn, startsByItself, stuckLine } from './model.js';
+import { type MilestoneAlong, type Plan, type PlanKeepSide, type PlanMainKeepSide, type PlanMilestone, type PlanPr, type PlanRescue, allTasks, milestoneAgent, milestoneOfTask, milestoneRepos, openMilestones, planAutonomy, planBranchFor, planBranchName, planMainMerge, planPrFor, planPrs, planProjects, prRef, shipOrder, shippedIn, startsByItself, stuckLine } from './model.js';
 import type { PlanGit } from './plan-git.js';
 import { CLOSED, type Plans } from './plans.js';
 import { agentMoves } from './agent-sync.js';

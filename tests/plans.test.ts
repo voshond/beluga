@@ -3,7 +3,7 @@ import { Board } from '../src/core/board/board.js';
 import { BoardWork } from '../src/core/board/work.js';
 import { type BodyInput, PlanError, applyOps, normalizeBody } from '../src/core/plans/edit.js';
 import { type Plan, diffBodies, findMilestone, milestoneDeps, planBranchFor, planForHome, planPrs, planRepos, proposedRepos } from '../src/core/plans/model.js';
-import { boardOf, isVisiting, reposOf, showsOn } from '../src/core/board/model.js';
+import { boardOf, isVisiting, showsOn } from '../src/core/board/model.js';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
