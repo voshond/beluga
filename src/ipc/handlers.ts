@@ -46,7 +46,11 @@ import { SLACK_HANDLERS } from './slack-handlers.js';
 import { FACTORY_HANDLERS } from './factory-handlers.js';
 import { keepRunsWith, keptOwnPick, memberPolicyOf } from '../factory/host.js';
 import { noteTurnBy } from '../factory/turns.js';
-import { bringFirst } from './bring-first.js';
+import { bringFirst, landHere } from './bring-first.js';
+import { MINE, landProject, packProject, senderOf } from '../machines/send-project.js';
+import { readyingOf } from '../machines/ready.js';
+import { currentAsker } from '../core/client-context.js';
+import { oncePerPackage } from '../core/move-transfer.js';
 import { withPlaces } from '../core/mentioned-places.js';
 import { SUPPORT_HANDLERS } from './support-handlers.js';
 import { AGENT_SETUP_HANDLERS } from './agent-setup-handlers.js';
@@ -153,6 +157,8 @@ function chatMade(s: Session, opts: { readonly runsWith?: unknown; readonly vars
     },
   };
 }
+
+const projectLandings = oncePerPackage<string>();
 
 export const HANDLERS = {
   // Your prompts count for your stats here, where you typed them (core/stats/counter.ts).
@@ -362,6 +368,21 @@ export const HANDLERS = {
   'workspaces.moveCheck': (s, id) => moverIn(s).check(id),
   'workspaces.movePack': (s, id, opts) => moverIn(s).packOut(id, opts),
   'workspaces.copyPack': (s, id) => moverIn(s).copyOut(id),
+  'workspaces.moveProject': async (s, id) => {
+    const p = s.store.getState().projects.find((x) => x.root && x.workspaces.some((w) => w.id === id));
+    if (!p || p.plastic?.native) throw new Error(p ? `${p.name} is a Plastic project: it can’t be sent. Get it ready there first` : 'Its project isn’t here');
+    return moverIn(s).sendPackage(await packProject(p.root, p.name, currentAsker()?.kind === 'member'), 'This project');
+  },
+  'workspaces.moveProjectLand': (s, token, name) => projectLandings(token, async () => {
+    const by = senderOf() ?? MINE;
+    const land = landHere(s, by);
+    const had = new Set(land.projects().map((p) => p.id));
+    const id = await landProject(moverIn(s).takePackage(token), name, land);
+    const made = had.has(id) ? undefined : s.store.getState().projects.find((p) => p.id === id);
+    // Its tools and setup are seen to beside the work, as for one a message brings.
+    if (made) readyingOf(s).startHere(made, by === MINE ? undefined : by);
+    return id;
+  }),
   'workspaces.moveChunk': (s, token, n) => moverIn(s).chunk(token, n),
   'workspaces.moveReceive': (s, token, n, total, data) => moverIn(s).receive(token, n, total, data),
   'workspaces.moveLand': async (s, token, projectId, from, opts) => {
@@ -377,8 +398,8 @@ export const HANDLERS = {
     residueSoon(s);
   },
   'workspaces.moveUndo': (s, id) => moverIn(s).undo(id),
-  'workspaces.archive': (s, id, force, opts) => (refuseKeeping(opts?.children), ctl(s)?.archive(id, force, { quiet: opts?.quiet })),
-  'workspaces.restore': (s, id) => ctl(s)?.restore(id),
+  'workspaces.archive': (s, id, force, opts) => (refuseKeeping(opts?.children), ctl(s)?.archive(id, force, { quiet: opts?.quiet, offerUndo: true })),
+  'workspaces.restore': (s, id, opts) => ctl(s)?.restore(id, undefined, { stay: opts?.stay ?? false, undo: opts?.undo ?? false }),
   'workspaces.archivePlan': (s, id) => ctl(s)?.archivePlan(id),
   'workspaces.deletePlan': (s, id) => ctl(s)?.deletePlan(id),
   'workspaces.deleteLoss': (s, id) => ctl(s)?.deleteLoss(id),
@@ -452,7 +473,7 @@ export const HANDLERS = {
   'workspaces.showProject': (s, root) => ctl(s)?.showProject(root) ?? false,
   'workspaces.hideProject': (s, projectId) => ctl(s)?.hideProject(projectId),
   'workspaces.removeProject': (s, projectId, opts) => ctl(s)?.removeProject(projectId, opts?.trash ?? false) ?? false,
-  'workspaces.moveProject': (s, projectId, to) => ctl(s)?.moveProject(projectId, expandHome(to)) ?? false,
+  'workspaces.moveFolder': (s, projectId, to) => ctl(s)?.moveProject(projectId, expandHome(to)) ?? false,
   'workspaces.cleanAgentWorktrees': (s, projectId) => ctl(s)?.cleanAgentWorktrees(projectId),
   'workspaces.otherOrigins': (s, projectId) => ctl(s)?.others.origins(projectId) ?? {},
   'workspaces.otherActivity': (s, projectId) => ctl(s)?.others.activity(projectId) ?? {},
@@ -461,7 +482,7 @@ export const HANDLERS = {
   'workspaces.outsideConversations': (s, projectId, dir, source) => ctl(s)?.outsideConversations(projectId, dir, source) ?? { dir: dir ?? '', conversations: [] },
   'workspaces.importOutside': (s, projectId, dir, sessionId, name, source) => ctl(s)?.importOutside(projectId, dir, sessionId, name, source),
   'workspaces.exportConversations': (s, file) => ctl(s)?.exportConversations(file) ?? Promise.reject(new Error('Workspaces aren’t ready yet')),
-  'workspaces.importAll': (s, projectId, source, where) => ctl(s)?.importAll(projectId, source, where) ?? { brought: 0, already: 0, failed: 0 },
+  'workspaces.importAll': (s, projectId, source, where, only) => ctl(s)?.importAll(projectId, source, where, only) ?? { brought: 0, already: 0, failed: 0 },
   'workspaces.importChat': (s, projectId, source, where, conversationId, name) => ctl(s)?.importChat(projectId, source, where, conversationId, name),
   'workspaces.removeOther': (s, id, force) => ctl(s)?.removeOther(id, force ?? false) ?? false,
   'workspaces.staleOthers': (s, projectId, source) => ctl(s)?.others.stale(projectId, source) ?? [],

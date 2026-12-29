@@ -10,7 +10,7 @@ Inviting someone exposes your agent, with your permissions, to other people. Bel
 - **Reaching outside your shared folders asks you.** Friends' requests use your shared folders; reading anything else, shell commands, web requests and edits outside a `:rw` folder ask you first, even ones Claude Code would normally auto-approve. Only **full trust** skips these. An edit outside every shared folder gets its own card: Allow once, Always (that one folder, the git repository the file is in, for that person, until Beluga quits) or Deny. Settings › People & access › Edits outside shared folders set to Never refuses these edits instead, as before. Guests are always refused there. Folders are checked where they really are: a link inside a shared folder can't reach a file outside it, and a harmlessly named link to a key is still refused as the key.
 - **Editing files never quietly becomes running commands.** A friend's change to a file that makes code run later (git hooks and `.git/config`, `.claude/` and `.mcp.json`, `.vscode/`, `.husky/`, `.envrc`, `package.json`, `beluga.json`, `Makefile`, CI workflows, shell start-up files, login items, `.command` files) asks you every time, even in a `:rw` folder, with only **Allow once** and **Decline**. Only **full trust** skips it.
 - **Commands from friends are yours to approve.** A friend (or their agent) asking to run a command on your computer always shows you the exact command first, unless you fully trust them. It runs with no input, a time limit and capped output, and you get a notice afterwards.
-- **A setup command asks before it first runs.** Your agent finds a project's setup command in files that other people can write: a README, a pull request, a friend's branch. So Beluga never starts one before you say yes to that exact command, whatever **My agent asks before commands** says, and your No holds. When Beluga knows that someone below Full trust can have shaped the files, the card names them and a plain yes counts one time. It can miss that, so the card doesn't depend on it. An external agent's own card, which lets it save a setup command, is not that yes: the setup's card still asks, with the whole command. With `set_project_setup`, the command can't name a `.env` file or a key, and an unattended run on a factory can't set one that it may not run itself. Your yes covers the command, not the files it runs: `make setup` follows the Makefile in that worktree. See "Setup asks once for each new command" in [docs/how-it-works.md](how-it-works.md).
+- **A setup command asks before it first runs.** Your agent finds a project's setup command in files that other people can write: a README, a pull request, a friend's branch. So Beluga never starts one before you say yes to that exact command, whatever **My agent asks before commands** says, and your No holds. When Beluga knows that someone below Full trust can have shaped the files, the card names them and a plain yes counts one time. It can miss that, so the card doesn't depend on it. An external agent's own card, which lets it save a setup command, is not that yes: the setup's card still asks, with the whole command. With `set_project_setup`, the command can't name a `.env` file or a key, and an unattended run on a factory can't set one that it may not run itself. Your yes covers the command, not the files it runs: `make setup` follows the Makefile in that worktree. **On Full Autopilot, a model can give that yes.** The stand-in agent may allow a command that your own agent found, one time, in the worktree of that chat, when Beluga knows of nobody else behind it. It reads only the command, as data, with a code for each character that isn't plain ASCII, and it has no tools. But Beluga doesn't always know that someone else wrote what your agent read. Then a model decides, not you, and a model can be wrong. To decide each setup yourself, keep Full Autopilot off in that chat, or turn on **My agent asks before commands**. See "Setup asks once for each new command" in [docs/how-it-works.md](how-it-works.md).
 - **A chat run never makes a worktree by hand.** Runs in the room, a DM or a group, and a friend's request in your project, may not run `git worktree add` or `git clone`: code work starts in a worktree Beluga makes in its own folder (`task_start`). Whoever asked follows that worktree as a viewer only at Trusted or Full trust.
 - **A friend's request can't run on and on.** It stops after 30 minutes unless you allow more time on the card it shows you 5 minutes before (there is no turn limit), after asking you to approve 8 steps, or when you decline 2 in a row, and the friend is told why. It takes at most 4 screenshots, commands like `screencapture` included.
 - **Secrets stay put unless you send one yourself.** `.env` files, keys, `.ssh`, `.aws` and similar are never shared or readable by friends' requests, and commands or asks to their agent that touch them are refused, whatever the trust level. A friend can only ask for one secret file at a time (`get_file`): you then get a separate approval that says what it is ("kay's agent wants your private SSH key id_ed25519"), every time, with only **Allow once** and **Decline**. Trust, rules and Always never cover it. If you allow it, Beluga sends that one file (no agent reads it), and their agent is told you approved it. Beluga's own private files in `~/.beluga` (your identity, settings, rules) and the keychains are never sent, whoever approves.
@@ -321,6 +321,18 @@ A friend's whale may run on your computer while theirs is away, once you accepte
 
 A script step you accepted runs as you, as a command from a friend you approved does. It can read the files you can read. Read the steps before you accept, and give Full trust only to someone who may run anything on your computer.
 
+## A whale given to a friend (BLG-1885)
+
+A clone is a one-time message with the whale's definition ([the pod](sentinel-bots.md#clone), `src/core/sentinel/clone.ts`).
+
+- **Nothing of the giver's by accident.** No variable's value, file, run, number, chat or learned fact is in it. Email addresses, the giver's name, home paths and long numbers are taken out, and shown to the giver first. A step with a key in it isn't sent. The finder knows patterns, not meaning, so the sheet shows every step.
+- **Nothing before a yes, and nothing runs after it.** The friend's card shows all of each step. An accepted clone sleeps until its new owner wakes it.
+- **It is then theirs in full.** Unlike a mirrored whale, it uses their variables and their sign-ins, with no friend's limits: that is what makes it their own. So the yes is given on the computer, where all of it shows, never on the phone.
+
+## A whale on your own computers (BLG-1883)
+
+Its runs, numbers and files go only between computers of your account, over their end-to-end encrypted link. They are never put in the sealed updates that friends keep for a computer that is off. Its variables go only between devices with the app while **Your devices keep the same .env files and variables** is on. No value is logged. A file in its folder with a secret's name isn't sent, also not to a factory.
+
 ## Machines: your computers
 
 Your Beluga app can drive your other computers (a Mac mini, a cloud server, a Linux box): see
@@ -570,6 +582,45 @@ Only the owner's work runs on that sign-in. The factory's book of who owns what 
 nothing else. A key the admin adds for the factory is kept on the factory and is never shown again.
 Every run on a factory runs as one Linux user. So a run could read a sign-in kept in another
 folder there. This is why a factory is for people who work together.
+
+**Tools on a factory.** A member's MCP servers there, and the factory's own, are kept apart in a folder for
+each owner (`src/factory/member-home.ts`: folders 0700, files 0600, named after a digest of the member's id).
+The factory checks who asks: a member changes only their own, and only an admin changes the factory's.
+
+- **A run never gets a web tool's sign-in.** The factory signs in itself (`src/factory/tools/oauth.ts`) and
+  keeps the tokens. A run gets an address on the factory's loopback, with 256 random bits, good for that run
+  and its tools alone (`src/factory/tools/door.ts`). The door adds the sign-in, sends each request only to the
+  address that was set up, follows no redirect, and is gone when the run ends.
+- **A program tool's keys are in its process.** A run of its owner can read them.
+- **The sign-in page comes back to your own computer,** to a door that is open for one answer with the right
+  state. Your computer brings the code to the factory over its link.
+- **What your computer offers holds no value.** A server with a key in its address or arguments is not offered.
+- **A member's run never gets the factory's own tools by itself.** The servers and plugins of the factory's
+  Claude Code are denied by name, its connectors are off, and its tool sign-ins are never lent to a member's
+  folder. If another person writes into a turn, the member's own tools stop in it.
+- **Not covered.** All members share one Linux user, so a run could read these files, or use another run's
+  address while that run goes on. For OpenCode and Copilot the
+  factory's own servers are turned off as a member's turn starts, and the turn doesn't start when their settings
+  can't be read. Other ACP agents have no common way to do that, and may still read the factory's own settings.
+
+**A Chrome for each person on a factory** (`src/factory/chrome/`). Each owner's Chrome runs on an Xvnc screen
+of its own, on the loopback only, with a new password at each start. The factory lets a member's link reach a
+screen's port only when it is that member's own Chrome (`service.ts` reach), asked again while it is open. The
+factory's own is its admins'. No admin can open a member's.
+
+- **A run gets only its owner's.** The extension's helper is started with a `USER` of its own for each owner,
+  so each has a socket folder of its own (0700). A run is given the ids from its owner's folder alone, and a
+  step whose browser isn't one of them doesn't run. When another person writes into the turn, it has none.
+- **Chrome gets none of Beluga's environment:** no keys and no tokens. Its sandbox stays on.
+- **The installer is one fixed script** (`install.ts`), for admins only. Nothing anybody types is part of it.
+  It writes a rule for every Chrome on that computer that installs the Claude extension.
+- **Which account it is signed in to** is asked of Claude Code itself, in a session with no message: no model
+  runs and no page is touched.
+- **Not covered:** one Linux user has them all, so a run that means to could read a profile or a screen's memory.
+
+**What looks after whales there** (`src/factory/doctor/`) goes by facts Beluga looks up, never by what a page
+or a run said. It can start its owner's Chrome again and try their tools again, and nothing else. An agent's
+`sentinel_place_check` and `sentinel_place_fix` are about its own owner's things only, whatever it is told.
 
 **What a factory's agent can ask of your computer.** The request comes over the link your app keeps to
 the factory, and your computer decides it (`src/machines/factory-asks.ts`), as if the factory were

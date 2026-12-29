@@ -51,6 +51,7 @@ const REASONS = {
     FACTORY_START: 'Starting a chat on a factory from Join a Factory is the person’s own step, on their phone; an agent starts work there with Runs on (BLG-1682).',
     // BLG-1580: the every-list decision: an outside agent acts on its person's own work there, never on the factory's set-up.
     FACTORY_SETUP: 'A factory’s projects and how it looks after itself (cleanup, backups, disk, updates) are its admins’ to set, in the app.',
+    FACTORY_GIVE: 'Giving a whale to a factory can’t be undone: its owner does it themselves, in the app.',
     FACTORY_MAILBOX: 'A factory’s mailbox for outside friends, its address and each member’s own box are people’s switches, in the app.',
   },
   secret: {
@@ -99,6 +100,7 @@ const REASONS = {
     FACTORY_ROW: 'What a person does on the row of a factory that is offline, from what that row last showed: an agent settles and archives chats with its own tools.',
     MICROPHONE: 'It opens this computer’s microphone for a person speaking into Beluga’s window: an agent has no voice.',
     CHAT_DROP: 'It sends a folder a person dropped or pasted on a chat, with their message: an agent sends files with its own tools.',
+    UNDO: 'Undo takes back what a person just did on the screen (the Undo bar or ⌘Z): an agent settles and snoozes chats with its own tools.',
   },
   not_yet: {
     MOVE: 'Moving work between your computers is a protocol the app drives between two computers: no tool yet (B2-123).',
@@ -112,12 +114,12 @@ const REASONS = {
 export const REFUSAL_KIND: ReadonlyMap<string, RefusalKind> = new Map(Object.entries(REASONS).flatMap(([kind, reasons]) => Object.values(reasons).map((reason) => [reason, kind as RefusalKind] as const)));
 
 const { APPROVALS, AUTOPILOT, WEB_SESSION, CONSENT, AFTER_DEPLOY, TAKE_OVER, RUN_NOW, MERGE_CHAT, MUTE, HOLD_UPDATES, KEEP_OR_REMOVE, PLASTIC_LABEL, INITIATIVE_SECTION, PR_INSTRUCTIONS, REVIEW_GUIDE } = REASONS.approval;
-const { GRANTS, CHROME, LOCAL_FILES, FACTORY_PEOPLE, FACTORY_UPKEEP, FACTORY_SLACK, FACTORY_SETUP, FACTORY_MAILBOX, FACTORY_CHATS, FACTORY_START } = REASONS.grant;
+const { GRANTS, CHROME, LOCAL_FILES, FACTORY_PEOPLE, FACTORY_UPKEEP, FACTORY_SLACK, FACTORY_SETUP, FACTORY_GIVE, FACTORY_MAILBOX, FACTORY_CHATS, FACTORY_START } = REASONS.grant;
 const { SECRET_VALUES, ENV_LIST, TEAM_ENV, FORK_SECRETS, TRACES, TURN, COMPUTER_SECRETS, HONCHO, USAGE_GATEWAY, FACTORY_RUNNERS } = REASONS.secret;
 const { PAIRING, SIGN_IN, COMPUTER_PAIRING, COPIED_INSTALL, DEVICE_LINK } = REASONS.sign_in;
 const { INSTALLS, VIEW_SOURCE, COMPUTER_INSTALL, KEEP_RUNNING, COMPUTER_SETUP, FACTORY_INSTALL } = REASONS.install;
 const { SUBSCRIPTIONS, ACCOUNT, GIT_IDENTITY, PUBLISH } = REASONS.account;
-const { WINDOW_LOAD, PREVIEW, MCP_APP, SAVE_PANEL, AGENT_TERM, SCREEN_REPORT, CALL_PORT, PHONE_SCREEN, REMOTE_VIEW, FACTORY_ROW, CHAT_DROP, MICROPHONE } = REASONS.window;
+const { WINDOW_LOAD, PREVIEW, MCP_APP, SAVE_PANEL, AGENT_TERM, SCREEN_REPORT, CALL_PORT, PHONE_SCREEN, REMOTE_VIEW, FACTORY_ROW, CHAT_DROP, MICROPHONE, UNDO } = REASONS.window;
 const { MOVE, OUTBOX, NO_TOOL } = REASONS.not_yet;
 const INITIATIVES = { refused: INITIATIVE_SECTION } as const;
 
@@ -459,6 +461,21 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'factory.signIn.start': { refused: SIGN_IN },
   'factory.signIn.paste': { refused: SIGN_IN },
   'factory.signIn.remove': { refused: SIGN_IN },
+  'factory.tools.list': { refused: SIGN_IN },
+  'factory.tools.offers': { refused: SIGN_IN },
+  'factory.tools.add': { refused: SIGN_IN },
+  'factory.tools.remove': { refused: SIGN_IN },
+  'factory.tools.setOn': { refused: SIGN_IN },
+  'factory.tools.setForAll': { refused: SIGN_IN },
+  'factory.tools.setValue': { refused: SIGN_IN },
+  'factory.tools.signIn': { refused: SIGN_IN },
+  'factory.tools.signedIn': { refused: SIGN_IN },
+  'factory.tools.signOut': { refused: SIGN_IN },
+  'factory.chrome.status': { refused: SIGN_IN },
+  'factory.chrome.open': { refused: SIGN_IN },
+  'factory.chrome.stop': { refused: SIGN_IN },
+  'factory.chrome.remove': { refused: SIGN_IN },
+  'factory.chrome.ask': { refused: SIGN_IN },
   'factory.github.signIn': { refused: SIGN_IN },
   'factory.github.signOut': { refused: SIGN_IN },
   'factory.git.identity': { refused: GIT_IDENTITY },
@@ -486,6 +503,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'factory.pickUp': 'gated',
   'factory.follow': 'gated',
   'factory.unfollow': 'gated',
+  'factory.giveWhale': { refused: FACTORY_GIVE },
   'factory.sorting.set': { refused: DEVICE_LINK },
   'factory.chats.list': { refused: FACTORY_CHATS },
   'factory.chats.read': { refused: FACTORY_CHATS },
@@ -635,6 +653,8 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'sentinel.syncMetric': { refused: DEVICE_LINK },
   'sentinel.syncNow': { refused: DEVICE_LINK },
   'sentinel.setCover': { refused: DEVICE_LINK },
+  'sentinel.places': { refused: DEVICE_LINK },
+  'sentinel.setPlaces': { refused: DEVICE_LINK },
   'sentinel.coverSay': { refused: DEVICE_LINK },
   'sentinel.coverTake': { refused: DEVICE_LINK },
   'sentinel.coverChunk': { refused: DEVICE_LINK },
@@ -864,6 +884,10 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'companion.voice': { refused: PHONE_SCREEN },
   'companion.voicePrepare': { refused: PHONE_SCREEN },
   'companion.transcribe': { refused: PHONE_SCREEN },
+  'companion.dictateStart': { refused: PHONE_SCREEN },
+  'companion.dictateHear': { refused: PHONE_SCREEN },
+  'companion.dictateStop': { refused: PHONE_SCREEN },
+  'companion.dictateCancel': { refused: PHONE_SCREEN },
   // ---- what upstream added: read in BLG-246, classed at the merge (BLG-270).
   'session.react': 'covered',
   'session.dismissTaskRun': 'ui_only',
@@ -890,6 +914,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'triage.unsettle': 'covered',
   'triage.snooze': 'covered',
   'triage.wake': 'covered',
+  'triage.undo': { refused: UNDO },
   'triage.setAutoSettle': 'covered',
   'triage.mute': { refused: MUTE },
   'triage.unmute': { refused: MUTE },
@@ -1106,6 +1131,8 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'workspaces.moveLand': { refused: MOVE },
   'workspaces.movePack': { refused: MOVE },
   'workspaces.copyPack': { refused: MOVE },
+  'workspaces.moveProject': { refused: MOVE },
+  'workspaces.moveProjectLand': { refused: MOVE },
   'workspaces.moveReceive': { refused: MOVE },
   'workspaces.moveUndo': { refused: MOVE },
   'workspaces.ports': 'covered',
@@ -1120,7 +1147,7 @@ export const EXTERNAL_ACCESS: Record<Method, ExternalAccess> = {
   'questions.run': { refused: NO_TOOL },
   'questions.runInput': { refused: NO_TOOL },
   'questions.runStop': { refused: NO_TOOL },
-  'workspaces.moveProject': { refused: NO_TOOL },
+  'workspaces.moveFolder': { refused: NO_TOOL },
   'terminals.sshHosts': { refused: NO_TOOL },
   'terminals.ssh': { refused: NO_TOOL },
   'projects.github': { refused: NO_TOOL },

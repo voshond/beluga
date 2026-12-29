@@ -129,6 +129,8 @@ export const PrefsPatch = z
     awakeWhileWorking: bool,
     othersRunHere: bool,
     sameEnvOnDevices: bool,
+    coverAuto: bool,
+    hiddenWhales: z.array(z.string().max(80)).max(500),
     runOn: z.string().regex(RUN_ON),
     lowPower: z.enum(LOW_POWER),
     selfApproval: z.enum(['never', 'ask']),
@@ -441,6 +443,10 @@ export const API = {
   'workspaces.movePack': args(id, z.object({ commit: opt(bool), to: z.string().min(1).max(80), snapshot: opt(bool), noPush: opt(bool) }).strict()),
   // A copy of someone else's chat or worktree on a factory you may see (BLG-1768): nothing there changes → { token, chunks, project, chat? }.
   'workspaces.copyPack': args(id),
+  // The project of a chat or worktree here, whole (its branches with their history), for a computer that can't clone it: it has no git remote → { token, chunks }.
+  'workspaces.moveProject': args(id),
+  // There: it landed in the projects folder, or was there already (token, its name) → its project id.
+  'workspaces.moveProjectLand': args(z.string().uuid(), z.string().trim().min(1).max(200)),
   'workspaces.moveChunk': args(z.string().uuid(), z.number().int().min(0).max(200)),
   // There: one piece coming in, then landed as a worktree on its branch in that project → its id (the .env ask follows).
   'workspaces.moveReceive': args(z.string().uuid(), z.number().int().min(0).max(200), z.number().int().min(1).max(201), z.string().max(2 * 1024 * 1024)),
@@ -453,7 +459,8 @@ export const API = {
   // `children`: from a screen of before threads followed their chat; "keep" is refused (core/threads/family.ts).
   // `quiet`: no success toast; a batch says it once for all its chats (the sidebar's chat selection).
   'workspaces.archive': args(id, opt(bool), opt(z.object({ children: opt(z.enum(['with', 'keep'])), quiet: opt(bool) }).strict())),
-  'workspaces.restore': args(id),
+  // `undo`: it takes back your archive, so its chats sit where they did (Settled, Later). `stay`: the window doesn't go to it.
+  'workspaces.restore': args(id, opt(z.object({ undo: opt(bool), stay: opt(bool) }).strict())),
   // What archiving (or freeing space) would throw away and keep → ArchivePreview (none: not a worktree that's there).
   'workspaces.archivePlan': args(id),
   // What deleting would lose that archiving keeps → DeletePlan (none: nothing pushed nowhere, or not a worktree of ours).
@@ -535,8 +542,8 @@ export const API = {
   'workspaces.hideProject': args(id),
   // Delete Project: out of Beluga (worktrees archived losslessly); `trash`: its folder to the Trash too.
   'workspaces.removeProject': args(id, opt(z.object({ trash: opt(bool) }).strict())),
-  // Move Project: its folder into another folder (same name); worktrees, tasks and history stay its own. → whether it moved.
-  'workspaces.moveProject': args(id, path),
+  // Move Folder: a project's folder into another folder (same name); worktrees, tasks and history stay its own. → whether it moved.
+  'workspaces.moveFolder': args(id, path),
   'workspaces.cleanAgentWorktrees': args(id),
   // Worktrees Beluga didn't make (Conductor's, Claude Code's, a script's): who made them, their info page, tidying up.
   'workspaces.otherOrigins': args(id),
@@ -546,15 +553,15 @@ export const API = {
   // A worktree's tokens by provider and model, read from its Claude Code and Codex logs (BLG-85).
   'workspaces.usageBreakdown': args(id),
   'workspaces.showConversation': args(id, z.string().min(1).max(100)),
-  // Conversations from outside Beluga in a project's folder (or `path`): Claude Code's (BLG-321), Codex's or Gemini CLI's (BLG-1597), and going on with one in a new worktree.
+  // Conversations from outside Beluga in a project's folder (or `path`; 'chats' and no path: in any folder): Claude Code's (BLG-321), Codex's or Gemini CLI's (BLG-1597), and going on with one in a new worktree.
   'workspaces.outsideConversations': args(id, opt(path), opt(z.enum(['claude', 'codex', 'gemini']))),
   'workspaces.importOutside': args(id, path, z.string().regex(/^[\w-]{1,100}$/), opt(z.string().max(120)), opt(z.enum(['claude', 'codex', 'gemini']))),
   // An export file from claude.ai, ChatGPT or Gemini (a zip, its folder, or its JSON; BLG-1597) → { app, conversations }.
   'workspaces.exportConversations': args(path),
-  // Bring one conversation into a new chat of a project ('chats': a chat of its own): from Claude Code, Codex or Gemini CLI in `path` (else the project's folder), or from the export file `path` → the chat's id.
+  // Bring one conversation into a new chat of a project ('chats': a chat of its own): from Claude Code, Codex or Gemini CLI in `path` (else the project's folder; 'chats': any folder), or from the export file `path` → the chat's id.
   'workspaces.importChat': args(id, z.enum(['claude', 'codex', 'gemini', 'export']), opt(path), z.string().regex(/^[\w-]{1,100}$/), opt(z.string().max(120))),
-  // Bring every conversation of a source into a project at once, each as a chat (BLG-1597): `path` is the folder looked in, or the export file → { brought, already, failed }.
-  'workspaces.importAll': args(id, z.enum(['claude', 'codex', 'gemini', 'export']), opt(path)),
+  // Bring every conversation of a source into a project at once, each as a chat (BLG-1597): `path` is the folder looked in, or the export file; the last, only these conversations → { brought, already, failed }.
+  'workspaces.importAll': args(id, z.enum(['claude', 'codex', 'gemini', 'export']), opt(path), opt(z.array(z.string().regex(/^[\w-]{1,100}$/)).max(5000))),
   'workspaces.removeOther': args(id, opt(bool)),
   'workspaces.staleOthers': args(id, opt(z.enum(['conductor', 'claude', 'other']))),
   'workspaces.cleanUpOthers': args(id, z.array(id).max(500)),

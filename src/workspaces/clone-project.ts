@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from '../core/proc.js';
 import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { HTTPS_BROKEN } from '../shared/git-trouble.js';

@@ -193,7 +193,7 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   // Work another device asked for stays in its project here, its row marked with a laptop (BLG-1342).
   // A chat's own worktrees have no row (nesting.ts): the chat's stands for them. One whose chat is gone or archived keeps its own here.
   const filter = useFilterView();
-  // A chat of no project that works only here is listed here too; its row in Chats or its category stays.
+  // A chat that works only here is listed here: one of no project keeps its row in Chats or its category too, one started in another project has none there.
   const rows = useApp((st) => projectRows(st, p, { here, shows: filter.shows }), sameDeep);
   // A plan across repos all in one group sits under the group instead (BLG-20).
   const plans = projectPlans(state, p).filter((x) => 'project' in planPlace(x, groupsOf(entries)) && filter.shows(`plan:${x.id}`));
@@ -224,7 +224,7 @@ const ProjectBlock = memo(function ProjectBlock({ p, depth, entries, arrange }: 
   // Its folder somewhere else on disk (worktrees, tasks and history go along).
   const handleMoveFolder = async (): Promise<void> => {
     const [into] = (await pickFolders(`Move ${p.name} into…`)) ?? [];
-    if (into) await api.workspaces.moveProject(p.id, into);
+    if (into) await api.workspaces.moveFolder(p.id, into);
   };
   const moveFolderItem: ActionItem[] = p.root ? [{ label: 'Move Folder…', icon: 'folder', disabled: busy, ...(busy ? { hint: 'Once your agent is done' } : {}), onSelect: () => void handleMoveFolder() }] : [];
   const extra: ActionItem[] = [...shareItem, ...teamItems, ...agentItem, ...envItem, ...moveFolderItem, ...showArchivedItem, ...cleanUpItem, ...moveItems(entries, item, arrange), ...groupItems(p, entries, arrange), ...githubItems, ...iconItems, ...colorItems, ...(p.scratch ? [{ label: 'Keep This Project', separate: true, onSelect: () => keepScratch(api, p.id) }] : []), { label: 'Hide Project', danger: true, separate: true, onSelect: () => hide(p) }, { label: 'Delete Project…', danger: true, onSelect: () => openSheet({ kind: 'delete_project', projectId: p.id }) }];

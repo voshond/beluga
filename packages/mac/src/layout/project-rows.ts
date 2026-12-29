@@ -13,7 +13,7 @@ import { isOutside } from './outside-model.js';
 export interface ProjectRows {
   /** Everything here with a row of its own somewhere: its main folder and its plans' chats too. */
   readonly live: readonly Workspace[];
-  /** Its worktrees and chats, and the chats of no project that work only here. */
+  /** Its worktrees and chats, and the chats from elsewhere that work only here. */
   readonly own: readonly Workspace[];
   /** Worktrees made outside Beluga. */
   readonly outside: readonly Workspace[];
@@ -37,7 +37,8 @@ function withGuests(own: readonly Workspace[], guests: readonly Workspace[]): re
 export function projectRows(state: NestSource, p: Project, { here, shows = () => true }: { readonly here?: string | undefined; readonly shows?: (channel: string) => boolean } = {}): ProjectRows {
   const holders = rowHolders(state);
   const nesting = nestingOf(state);
-  const live = withGuests(p.workspaces, guestsOf(state, p.id)).filter((w) => !w.archived && !holders.has(w.id) && hasOwnRow(nesting, w.id, shows));
+  // A guest has a row here by being one: only the project's own workspaces are asked whether they have one.
+  const live = withGuests(p.workspaces.filter((w) => !w.archived && !holders.has(w.id) && hasOwnRow(nesting, w.id, shows)), guestsOf(state, p.id));
   const homes = new Set(state.plans.plans.map((x) => x.home));
   const putOff = new Map(live.flatMap((w) => {
     const until = laterUntil(state, `ws:${w.id}`);

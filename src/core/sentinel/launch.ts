@@ -14,6 +14,9 @@ import { agentLabel } from '../../shared/agent-label.js';
 import { defaultAgentOf } from '../../protocol.js';
 import { networkOf, watchNetwork } from '../network.js';
 import { SentinelSync } from './account-sync.js';
+import { LacksHere } from './can-run-here.js';
+import { FileMirror, NumberMirror, RunMirror } from './mirror.js';
+import { computerName } from '../computer-name.js';
 import { git, status } from '../../workspaces/git.js';
 import { findPr, mergePr } from '../../workspaces/pr.js';
 import type { PullRequest } from '../work-store.js';
@@ -29,12 +32,15 @@ import { plasticDeps, plasticPort } from './plastic-port.js';
 import { Sentinels, type SentinelsDeps } from './sentinels.js';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { runAsAsker } from '../client-context.js';
+import { careOf } from '../../factory/chrome/registry.js';
 import { factoriesOf, factoryExtensionOf, memberPolicyOf } from '../../factory/host.js';
 import { accountOf, askerFor, memberOf, teamBehind } from '../../factory/sentinel-rule.js';
 import { coverFile, launchCoverHere } from '../../factory/cover-launch.js';
 import { readKept, stillThere } from '../../factory/cover-kept.js';
 import { coverHomeOf } from '../../factory/cover-home.js';
 import { COVER_HOLD_MS } from './cover.js';
+import { placesOf } from '../../factory/places-here.js';
+import { isFactoryPlace } from '../../shared/whale-places.js';
 import { CHATS_PROJECT } from '../../workspaces/manager.js';
 import { type Sentinel, stepAgent } from './model.js';
 import { launchWhales, sharedWhaleDeps } from '../friend-share/whale-launch.js';
@@ -42,7 +48,7 @@ import { ownWorkOf } from '../../machines/own-work.js';
 import { keepWidgetSnapshot } from './widgets.js';
 import path from 'node:path';
 import { homedir, tmpdir } from 'node:os';
-import { isSecretPath } from '../shares.js';
+import { isSecretHere } from '../shares.js';
 import { computerProbe } from './triggers/computer-probe.js';
 import { folderPath } from './triggers/computer.js';
 
@@ -113,22 +119,31 @@ export function launchSentinel(host: SentinelHost): () => void {
   };
   const shared = sharedWhaleDeps(session);
   const factoryHas = host.demo || onAFactory ? undefined : heldAtFirst(session, belugaHome());
+  let lacksHere: LacksHere | undefined;
   const sentinels = new Sentinels({
     ...parts,
     // A factory that covers for this computer may have run what is due (BLG-1810): asked first. Until its part here is up, for a moment, all wait.
-    ...(onAFactory ? {} : { held: (s: Sentinel) => (factoryHas?.(s) ?? false) || shared.held(s), sharedIn: shared.sharedIn }),
+    // And one that came from another computer of yours waits for it while something it needs isn't here (can-run-here.ts).
+    ...(onAFactory ? {} : { held: (s: Sentinel) => (s.places?.only === true && notHere(session, s)) || (factoryHas?.(s) ?? false) || shared.held(s) || lacksHere?.of(s) !== undefined, sharedIn: shared.sharedIn }),
   });
   attachSentinel(session, sentinels);
+  const port = sentinels.whalePort();
+  const settings = host.demo ? undefined : new SentinelSync(sentinels.syncPort(), belugaHome());
+  const ranHere = (id: string): boolean => port.runsOf(id).some((r) => r.state === 'done' && !r.on && !r.ranBy);
+  settings?.noteBefore(ranHere);
+  if (settings && !onAFactory) lacksHere = new LacksHere({ env: (s) => port.env(s.projectId, s.id), came: (s) => settings.cameHere(s.id) && !ranHere(s.id) });
+  const stopLacks = lacksHere ? showLacks(store, sentinels, lacksHere) : () => undefined;
   // Whales shared with friends: yours that a friend has too, and theirs you accepted. A factory's are its members', never a friend's.
   const stopWhales = onAFactory ? () => undefined : launchWhales({ session, store, sentinels, demo: host.demo });
   // On a factory: standby copies of its members' own sentinels, for while their computers are off.
   const stopCover = onAFactory ? launchCoverHere(session, parts, belugaHome()) : () => undefined;
   // The same sentinels on every computer of yours (BLG-1499): never the demo's.
-  const stopSync = host.demo ? () => undefined : keepInStep(session, sentinels);
+  const stopSync = settings ? keepInStep(session, sentinels, settings) : () => undefined;
   const stopSeed = host.demo && !sentinels.list().length ? seedDemoSentinel(store, sentinels, (ms) => (back = ms)) : () => undefined;
   // The boards' tiles for the desktop: macOS's widgets (BLG-309) and the tiles that lie there. Never the demo's.
   const stopWidgets = !host.demo && hasDesktop ? keepWidgetSnapshot(store, path.join(belugaHome(), 'widgets'), (id) => store.getState().projects.find((p) => p.id === id)?.root) : () => undefined;
   return () => {
+    stopLacks();
     stopWhales();
     stopCover();
     stopSync();
@@ -141,6 +156,9 @@ export function launchSentinel(host: SentinelHost): () => void {
     store.dispatch({ type: 'sentinel_off' });
   };
 }
+
+/** It runs on another place alone. Until this computer knows which it is, only what is a factory's waits. */
+const notHere = (session: Session, s: Sentinel): boolean => placesOf(session)?.notHere(s) ?? isFactoryPlace(s.places?.ids[0] ?? '');
 
 /**
  * Whether a sentinel waits because a factory may have it (factory/cover-home.ts). Until that part is up
@@ -170,12 +188,21 @@ function modelHere(store: Store): NonNullable<SentinelsDeps['ready']> {
  * worktrees are theirs and Private, its steps run on what they picked with their sign-in, git name
  * and token there, and an agent working for one member never reaches another's.
  */
-function onFactory(session: Session, store: Store): Pick<SentinelsDeps, 'as' | 'ready' | 'scope' | 'unlocked' | 'maySee' | 'mayWake' | 'notify' | 'envFor' | 'places'> {
+function onFactory(session: Session, store: Store): Pick<SentinelsDeps, 'care' | 'planUsed' | 'as' | 'ready' | 'scope' | 'unlocked' | 'maySee' | 'mayWake' | 'notify' | 'envFor' | 'places'> {
   const ctl = session.workspaces;
   const places = sentinelPlaces(session);
   const ext = () => factoryExtensionOf(session);
   return {
     as: (s, make) => runAsAsker(askerFor(s), make),
+    // Up a moment after the pod: until then nothing is held up by it.
+    care: {
+      before: async (s, runs) => careOf(session)?.before(s, runs),
+      failed: async (s, run, runs) => careOf(session)?.failed(s, run, runs),
+      check: async (s) => (await careOf(session)?.check(s)) ?? 'Beluga is still starting there: look again in a minute.',
+      fix: async (s) => (await careOf(session)?.fix(s)) ?? 'Beluga is still starting there: try again in a minute.',
+      limits: () => careOf(session)?.limits() ?? [],
+    },
+    planUsed: (s) => ext()?.memberPlan?.(accountOf(s), 'claude'),
     unlocked: (id) => memberPolicyOf(session)?.unlocked?.(id) ?? false,
     ready: async (s, choice) => {
       const look = ext()?.sentinelModel;
@@ -212,11 +239,54 @@ function onFactory(session: Session, store: Store): Pick<SentinelsDeps, 'as' | '
   };
 }
 
-/** Your sentinels kept in step with your other computers while the network runs (account-sync.ts). → stop. */
-function keepInStep(session: Session, sentinels: Sentinels): () => void {
-  const store = new SentinelSync(sentinels.syncPort(), belugaHome());
+/** What this computer lacks for whales that came from your others, kept for the screens. → stop. */
+function showLacks(store: Store, sentinels: Sentinels, lacksHere: LacksHere): () => void {
+  let said = '{}';
+  const look = (): void => {
+    const lacks = Object.fromEntries(sentinels.list().flatMap((s) => ((why) => (why ? [[s.id, why]] : []))(lacksHere.of(s))));
+    const text = JSON.stringify(lacks);
+    if (text === said) return;
+    said = text;
+    store.dispatch({ type: 'sentinel_lacks', lacks });
+  };
+  const timer = setInterval(look, LOOK_MS);
+  timer.unref();
+  queueMicrotask(look);
+  return () => clearInterval(timer);
+}
+
+/** How often the whales' folders are looked at for a change no run made. */
+const FILES_MS = 5 * 60_000;
+const LOOK_MS = 30_000;
+/** A run writes its report, its numbers and its files as it ends: the others hear of all of it together. */
+const SETTLED_MS = 1_500;
+
+/** Your sentinels kept in step with your other computers while the network runs: their settings (account-sync.ts), and what they do and make (mirror.ts). → stop. */
+function keepInStep(session: Session, sentinels: Sentinels, store: SentinelSync): () => void {
   let account: { changed(name: string, keys?: readonly string[]): void } | undefined;
   let offStore: (() => void) | undefined;
+  let soon: NodeJS.Timeout | undefined;
+  const later = (): void => {
+    clearTimeout(soon);
+    soon = setTimeout(() => tell([runs, ...made]), SETTLED_MS);
+    soon.unref();
+  };
+  // Took some: the two compare again, as one answer holds only so much.
+  const mirror = { port: sentinels.whalePort(), files: sentinels.whaleFiles, dir: belugaHome(), computer: computerName, took: later };
+  const runs = new RunMirror(mirror);
+  const made = [new NumberMirror(mirror), new FileMirror(mirror)];
+  // Never with keys: a run and its files are too much for the sealed updates friends keep for a computer that is off. The two compare when they meet.
+  const tell = (of: ReadonlyArray<{ readonly name: string }>): void => {
+    for (const x of of) account?.changed(x.name);
+  };
+  const offRuns = sentinels.onRunEnd(later);
+  // What a factory did while this computer was off is news for the others too.
+  const offAdopted = sentinels.onAdopted(later);
+  const offGone = session.store.onAction((a) => {
+    if (a.type === 'sentinel_runs_gone' && runs.removed(a.ids).length) later();
+  });
+  const files = setInterval(() => tell(made), FILES_MS);
+  files.unref();
   const offChange = sentinels.onChange((c) => {
     if (c.removed && !c.remote) for (const id of c.ids) store.removed(id);
     // Ours go to your other computers at once; one taken from them is compared again with the rest.
@@ -226,9 +296,17 @@ function keepInStep(session: Session, sentinels: Sentinels): () => void {
     offStore?.();
     offStore = undefined;
     account = service?.mesh.account;
-    if (service) offStore = service.mesh.account.add(store);
+    if (service) {
+      const offs = [store, runs, ...made].map((x) => service.mesh.account.add(x));
+      offStore = () => offs.forEach((off) => off());
+    }
   });
   return () => {
+    clearTimeout(soon);
+    clearInterval(files);
+    offRuns();
+    offAdopted();
+    offGone();
     offWatch();
     offStore?.();
     offChange();
@@ -288,7 +366,7 @@ function triggers(session: Session, store: Store): Omit<TriggerDeps, 'store' | '
 /** A folder a sentinel may not watch: one that keeps secrets, or Beluga's own. */
 function folderRefusal(folder: string): string | undefined {
   const dir = folderPath(folder, homedir());
-  return isSecretPath(dir) || isSecretPath(path.join(dir, 'x')) ? `${path.basename(dir)} keeps private files: a whale can’t watch it` : undefined;
+  return isSecretHere(dir) || isSecretHere(path.join(dir, 'x')) ? `${path.basename(dir)} keeps private files: a whale can’t watch it` : undefined;
 }
 
 /** A Cloudflare quick tunnel to the webhook server, handed out once its name answers. */

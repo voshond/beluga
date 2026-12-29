@@ -1,5 +1,6 @@
 import { botChannel, botOf, isNewborn, moodOf, sentinelOfBotChannel } from '../core/sentinel/bot.js';
 import { chatProjectsOf, chatWorktreesOf, ownerChatOf } from '../ui/workspace-models.js';
+import { listedProjectOf } from '../workspaces/listed-in.js';
 import { phoneFactories } from './factory-views.js';
 import path from 'node:path';
 import { splitStarters } from '../shared/starters.js';
@@ -16,7 +17,7 @@ import { type Approval, type DomainState, type LogItem, type SubAgent, isRunning
 import { agentLabel, agentName } from '../shared/agent-label.js';
 import { waitingNote } from '../core/friend-share-people.js';
 import { criteria, tally } from '../core/board/criteria.js';
-import { OFFER_DETAIL, offerWords, waitingOn, waitingWords, workingOn, workingWords } from '../core/team/model.js';
+import { OFFER_DETAIL, offerWords, ownPlaceWords, waitingOn, waitingWords, workingOn, workingWords } from '../core/team/model.js';
 import { type Issue, STATUS_INFO, findIssue, stageName, stageOf, stagesOf, actorName, activityText, assigneeName, boardName, boardOf, byStatus, isArchived, isEpic, isOwnBoard, isStartable, isVisiting, issueById, progressOf as boardProgress, reposOf, showsOn } from '../core/board/model.js';
 import { hasPlanLabel } from '../core/board/labels.js';
 import type { CcAgent } from '../core/claude-code/model.js';
@@ -111,6 +112,7 @@ import { familyOf, threadFamilyOf, threadRowOf } from './thread-family.js';
 export { chatTopic, convTopic, dashboardTopic, planTopic, sentinelTopic, taskTopic } from './needs-you.js';
 export { needsYou };
 import { ASSISTANT_CHANNEL, ASSISTANT_TITLE, assistantChatTitle, isAssistant, macChatTarget, YOUR_COMPUTER } from '../shared/assistant.js';
+import { cardsOf, joinMovedTurns } from '../shared/joined-turns.js';
 import { STEERED_IN, TAKEN_BACK, type SteeredMessage, asSent, placeSteered, steeredMessages, steerWaiting } from '../shared/claude-notices.js';
 import { dockerFor, dockerState, dockerWhose } from '../shared/docker-seen.js';
 import { slotWaitDetail } from '../shared/run-slots.js';
@@ -293,7 +295,13 @@ export function phoneChannel(state: DomainState, channel: string): string {
  */
 export function conversations(state: DomainState): Conversation[] {
   const own = state.projects.flatMap((p) =>
-    p.workspaces.filter((w) => !w.archived && !w.pending && w.kind !== 'main').map((w) => ({ channel: `ws:${w.id}`, title: w.name, project: p.name, projectId: p.id, cwd: w.path, mine: true })),
+    p.workspaces
+      .filter((w) => !w.archived && !w.pending && w.kind !== 'main')
+      .map((w) => {
+        // In the project the Mac's sidebar lists it in.
+        const at = state.projects.find((x) => x.id === listedProjectOf(state.projects, w)) ?? p;
+        return { channel: `ws:${w.id}`, title: w.name, project: at.name, projectId: at.id, cwd: w.path, mine: true };
+      }),
   );
   const shared = state.shared.map((w) => ({ channel: `ws:${w.id}`, title: w.name, project: `${nameOf(state, w.owner) ?? 'a friend'} · ${w.project}`, mine: w.role === 'contribute' }));
   const room = state.log.some((l) => l.channel === 'room') ? [{ channel: 'room', title: state.room || 'The room', mine: true }] : [];
@@ -500,7 +508,8 @@ function withSteers(state: DomainState, all: readonly LogItem[]): Array<{ item: 
   const steered = steeredMessages(items);
   // As on the Mac: one not read yet waits last; one read mid-turn is where Claude read it.
   const { rows, pending } = placeSteered(items.filter((l) => !steered.notes.has(l.id)), steered);
-  return [...rows, ...pending].map((item) => ({ item, ...(steered.waiting.has(item.id) ? { steer: steered.waiting.get(item.id)! } : {}) }));
+  // A request that moved into a worktree is one turn, not one per run (shared/joined-turns.ts).
+  return [...joinMovedTurns(rows), ...pending].map((item) => ({ item, ...(steered.waiting.has(item.id) ? { steer: steered.waiting.get(item.id)! } : {}) }));
 }
 
 /** Your message, editable from the phone (BLG-387): in a worktree or chat of yours, its words whole as shown (no code taken out). */
@@ -604,7 +613,7 @@ function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[
   const mineOut = outputs.filter((o) => o.ts !== undefined && o.ts >= item.ts && o.ts <= end && !(o.by && theirs.has(o.by)));
   const agents = [...subs.map((s) => subView(s, outputs, cc.get(s.id))), ...extra.map((a) => ccSubView(a, outputs.filter((o) => o.by === (a.toolUseId ?? a.id))))].slice(-40);
   // Only a card with an MCP step can have an app: the others never ask.
-  const apps = appSteps && mayHaveApps(item.steps) ? appSteps(item.channel, item.id) : undefined;
+  const apps = appSteps && mayHaveApps(item.steps) ? new Set(cardsOf(item).flatMap((c) => [...appSteps(item.channel, c.id)])) : undefined;
   const trail = trailOf(item.steps, 40, apps);
   const learned = learnedOf(state, item);
   return {
@@ -738,7 +747,7 @@ function worktreeRows(state: DomainState, summaries: ReadonlyMap<string, ConvSum
     return p.workspaces.flatMap((w) => {
       const chat = w.kind === 'worktree' && !w.archived ? ownerChatOf(state.projects, w) : undefined;
       const of = chat ? summaries.get(`conv:ws:${chat.id}`) : undefined;
-      if (!chat || !of || listed.has(chat.id)) return [];
+      if (!chat || !of || of.projectId === p.id || listed.has(chat.id)) return [];
       listed.add(chat.id);
       const { worksIn: _w, ...rest } = of;
       return [{ projectId: p.id, project: p.name, row: { ...rest, project: clip(p.name, 200), projectId: clip(p.id, 200), ...iconOf(ctx, p.id), worktreeOf: clip(of.title, 300) } }];
@@ -939,7 +948,9 @@ export function convTurns(state: DomainState, ctx: ViewContext, named: string, o
   const turned = task ? taskTurns(state, ctx, task) : withLateOutputs(withSteers(state, itemsOf(state, channel)).flatMap(({ item, steer }) => (turnOf(state, item, outputs, cc, steer, pictures, ctx.appSteps, ctx.member) ?? [])), outputs);
   // A run stopped by your usage limit: when it continues on its own (1.42).
   const resume = task ? undefined : resumeOf(state, channel, Date.now());
-  const all = resume ? turned.map((t) => (t.id === resume.id ? { ...t, resumesAt: resume.at } : t)) : turned;
+  // A joined turn goes by its first run's id; the limit stopped its last one.
+  const stopped = resume ? (joinMovedTurns(itemsOf(state, channel)).find((l) => l.type === 'agent' && cardsOf(l).some((c) => c.id === resume.id))?.id ?? resume.id) : undefined;
+  const all = resume ? turned.map((t) => (t.id === stopped ? { ...t, resumesAt: resume.at } : t)) : turned;
   const end = opts.before ? all.findIndex((t) => t.id === opts.before) : all.length;
   const upto = end < 0 ? all.length : end;
   const limit = opts.limit ?? VIEW_TURNS;
@@ -1372,7 +1383,8 @@ function taskSummary(state: DomainState, i: Issue, listedOn?: string): TaskSumma
   const held = i.needsChecks && STATUS_INFO[i.status].open && t.open ? { open: t.open, ...(i.mergedHeld ? { merged: true as const } : {}) } : undefined;
   const conv = taskConv(state, i);
   const who = assigneeWords(state, i);
-  const working = workingWords(workingOn(state.team, i.id).map((p) => p.name));
+  // Teammates on it, and another computer of yours that has it (only while it's open).
+  const working = [workingWords(workingOn(state.team, i.id).map((p) => p.name)), STATUS_INFO[i.status].open ? ownPlaceWords(state.team, i.id) : undefined].filter(Boolean).join(' · ');
   const waiting = waitingWords(waitingOn(state.team, i.id));
   const epicKey = i.parent ? issueById(state.board, i.parent)?.key : undefined;
   // On a board of several repos: which one it runs in.

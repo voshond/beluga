@@ -32,7 +32,7 @@ import type { QuestionBroker } from './questions.js';
 import { OutsideGrants, editFolderOf, outsideEditTitle } from './outside-edits.js';
 import { CHATS_PROJECT } from '../workspaces/manager.js';
 import { MOVE_NEW_PROJECT, moveConfirmQuestion, moveConfirmed, movePick, moveQuestion } from './move-question.js';
-import { type ShareService, realOf } from './shares.js';
+import { lookAhead, type ShareService, realOf } from './shares.js';
 import type { DotenvAccess } from './env-vars.js';
 import { confirmPhrase, typedConfirmOk } from '../shared/transfer-policy.js';
 import { type Approval, type LogItem, type Store, type TransferAsk, peerName, viaName, viaRequester } from './store.js';
@@ -81,6 +81,7 @@ import { localSpeaker } from '../shared/agent-label.js';
 import { fallbackFor } from '../shared/runtime-fallbacks.js';
 import { agentForAsk } from './gateway/serve.js';
 import { type ActingRun, actingRun, asActingRun } from './acting-run.js';
+import type { OpenTools } from '../factory/tools/service.js';
 import type { ActsKept } from '../factory/acts-book.js';
 import { NOBODY, currentAsker, fromMachine, runAsAsker } from './client-context.js';
 import type { AskCard } from '../machines/factory-asks.js';
@@ -546,6 +547,8 @@ export class AgentHost {
   /** The conversation whose run started last: only a fallback, each run's tools post to their own (agent-bridge.ts). */
   currentChannel = 'room';
   private readonly approvals = new Map<string, (answer: ApprovalAnswer) => void>();
+  /** Setup cards that Full Autopilot's stand-in may allow (Approval.ownSetup): whether it still may, asked as it says yes. */
+  private readonly ownSetups = new Map<string, () => boolean>();
   private readonly alwaysTools = new Set<string>();
   /** Always on an edit outside the shared folders: one requester, one folder (BLG-1244). */
   private readonly outsideGrants = new OutsideGrants();
@@ -573,6 +576,8 @@ export class AgentHost {
   /** On a factory: the run's owner's git and GitHub environment. */
   private nextTurn?: NextTurn;
   private ranOn?: (channel: string) => RanOn | undefined;
+  /** On a factory: the tools of a conversation's next run (factory/tools/service.ts). */
+  private toolsThere?: (channel: string, acts: () => string | undefined) => Promise<OpenTools>;
   private ownerEnv?: (channel: string) => Readonly<Record<string, string>> | undefined;
   /** Each chat's keys as its agent last heard of them (see keysNote). */
   private readonly toldKeys = new Map<string, Readonly<Record<string, string>>>();
@@ -1026,6 +1031,11 @@ export class AgentHost {
     this.store.dispatch({ type: 'approval_remove', id: target });
     resolve(answer);
     return true;
+  }
+
+  /** Full Autopilot's stand-in allows a setup card (Approval.ownSetup). → false: it may not (any more), or the card is gone. Nothing is answered then. */
+  allowSetupAsStandIn(id: string): boolean {
+    return Boolean(this.ownSetups.get(id)?.()) && this.answerApproval('yes', id);
   }
 
   stopAgent(): void {
@@ -1984,6 +1994,11 @@ export class AgentHost {
     return [...new Set(Object.entries(env).flatMap(([k, v]) => (/^GIT_(AUTHOR|COMMITTER)_|^GIT_CONFIG_|^GIT_TERMINAL/.test(k) || v.length < 8 ? [] : [v])))].sort((a, b) => b.length - a.length);
   }
 
+  /** On a factory: whose MCP servers a run gets, made as it starts and gone as it ends. */
+  attachTools(open: ((channel: string, acts: () => string | undefined) => Promise<OpenTools>) | undefined): void {
+    this.toolsThere = open;
+  }
+
   /** On a factory: what a conversation's runs get as its owner's (git identity and GitHub token: factory/git-owner.ts). */
   attachOwnerEnv(env: ((channel: string) => Readonly<Record<string, string>> | undefined) | undefined): void {
     this.ownerEnv = env;
@@ -2107,7 +2122,7 @@ export class AgentHost {
   }
 
   /** Ask you to approve something; `peer` is who it's for (each person can have a few waiting at most). */
-  ask(kind: 'request' | 'tool', title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; once?: boolean; why?: string; whole?: true; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; onFull?: () => void; words?: Approval['words']; mirror?: string } = {}): Promise<'yes' | 'no' | 'always'> {
+  ask(kind: 'request' | 'tool', title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; once?: boolean; why?: string; whole?: true; ownSetup?: () => boolean; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; onFull?: () => void; words?: Approval['words']; mirror?: string } = {}): Promise<'yes' | 'no' | 'always'> {
     // Only a secret offers "for this project": anywhere else it's a plain yes. `once` offers no Always: one that comes anyway is a yes.
     return this.pose(kind, title, detail, peer, channel, meta).then((answer) => (answer === 'project' || answer === 'message' || (meta.once && answer === 'always') ? 'yes' : answer));
   }
@@ -2121,7 +2136,7 @@ export class AgentHost {
     return this.pose('transfer', title, detail, peer, channel, { transfer: info, ...(big ? { once: true } : {}), ...(signal ? { signal } : {}) }).then((a) => (a === 'project' || a === 'message' || (big && a === 'always') ? 'yes' : a));
   }
 
-  private pose(kind: Approval['kind'], title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; project?: string; once?: boolean; why?: string; whole?: true; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; onFull?: () => void; transfer?: TransferAsk; words?: Approval['words']; factory?: Approval['factory']; message?: boolean; mirror?: string } = {}): Promise<ApprovalAnswer> {
+  private pose(kind: Approval['kind'], title: string, detail: string, peer?: string, channel = 'room', meta: { task?: string; project?: string; once?: boolean; why?: string; whole?: true; ownSetup?: () => boolean; asker?: string; call?: boolean; signal?: AbortSignal; onExpired?: () => void; onFull?: () => void; transfer?: TransferAsk; words?: Approval['words']; factory?: Approval['factory']; message?: boolean; mirror?: string } = {}): Promise<ApprovalAnswer> {
     if (this.deps.nobodyAt?.(channel, title)) return Promise.resolve('no');
     // Too many cards waiting: no card is shown, and the caller hears it is not a person's no.
     const full = this.approvals.size >= MAX_PENDING_APPROVALS || (peer && peer !== this.selfId && (this.approvalsBy.get(peer) ?? 0) >= MAX_APPROVALS_PER_PERSON);
@@ -2130,6 +2145,7 @@ export class AgentHost {
     const id = randomUUID();
     if (kind !== 'request') this.toolApprovals.set(id, channel);
     if (meta.call) this.callCards.add(id);
+    if (meta.ownSetup) this.ownSetups.set(id, meta.ownSetup);
     return new Promise((resolve) => {
       // Nobody should be stuck waiting forever on an approval you didn't see.
       const expiry = setTimeout(() => {
@@ -2143,10 +2159,11 @@ export class AgentHost {
         clearTimeout(expiry);
         this.toolApprovals.delete(id);
         this.callCards.delete(id);
+        this.ownSetups.delete(id);
         if (peer) this.approvalsBy.set(peer, Math.max(0, (this.approvalsBy.get(peer) ?? 1) - 1));
         resolve(answer);
       });
-      this.store.dispatch({ type: 'approval_add', approval: { id, kind, title, detail, askedAt: Date.now(), timeoutMs: this.approvalTimeoutMs, ...(peer && peer !== this.selfId ? { peer } : {}), ...(meta.task ? { task: meta.task } : {}), ...(meta.project ? { project: meta.project } : {}), ...(meta.once ? { once: true } : {}), ...(meta.why ? { why: meta.why } : {}), ...(meta.whole ? { whole: true } : {}), ...(meta.asker ? { asker: meta.asker } : {}), ...(meta.transfer ? { transfer: meta.transfer } : {}), ...(meta.words ? { words: meta.words } : {}), ...(meta.factory ? { factory: meta.factory } : {}), ...(meta.message ? { message: true } : {}), ...(meta.mirror ? { mirror: meta.mirror } : {}), ...(channel !== 'room' ? { channel } : {}) } });
+      this.store.dispatch({ type: 'approval_add', approval: { id, kind, title, detail, askedAt: Date.now(), timeoutMs: this.approvalTimeoutMs, ...(peer && peer !== this.selfId ? { peer } : {}), ...(meta.task ? { task: meta.task } : {}), ...(meta.project ? { project: meta.project } : {}), ...(meta.once ? { once: true } : {}), ...(meta.why ? { why: meta.why } : {}), ...(meta.whole ? { whole: true } : {}), ...(meta.ownSetup ? { ownSetup: true } : {}), ...(meta.asker ? { asker: meta.asker } : {}), ...(meta.transfer ? { transfer: meta.transfer } : {}), ...(meta.words ? { words: meta.words } : {}), ...(meta.factory ? { factory: meta.factory } : {}), ...(meta.message ? { message: true } : {}), ...(meta.mirror ? { mirror: meta.mirror } : {}), ...(channel !== 'room' ? { channel } : {}) } });
     });
   }
 
@@ -2191,6 +2208,7 @@ export class AgentHost {
     let night: NightRun | undefined;
     let nightStuck: string | undefined;
     let nightIdle: NodeJS.Timeout | undefined;
+    let toolsHere: OpenTools | undefined;
     const external = this.agentOf(from, body);
     lane.runAgent = external;
     const requesterName = this.requesterOf(from, body);
@@ -2284,9 +2302,11 @@ export class AgentHost {
       const phone = from === this.selfId ? this.deps.phone?.(scratch && place ? path.join(place.cwd, scratch) : undefined) : undefined;
       // Calls you were in (BLG-715): your own runs look up what was said, a page at a time.
       const callNotes = from === this.selfId ? this.deps.callNotes?.() : undefined;
+      // On a factory: its member's tools there, or the factory's own. Another agent's run in a member's chat acts for nobody there.
+      toolsHere = yours ? await this.toolsThere?.(body.channel, () => acts.member) : undefined;
       // Your MCP servers: runs you asked for sign in to one from the chat (never a friend's, a guest's or an external agent's); its page opens on your screen.
       const openPage = this.deps.openPage;
-      const mcpTools = from === this.selfId && !external && openPage && agent.mcpSignIn && !this.deps.nobodyAt?.(body.channel) ? mcpSignInTools(agent.forCall?.({ channel: body.channel }) ?? agent, { roots: () => this.store.getState().projects.map((p) => p.root), openPage }) : undefined;
+      const mcpTools = (external ? undefined : toolsHere?.here.about) ?? (from === this.selfId && !external && openPage && agent.mcpSignIn && !this.deps.nobodyAt?.(body.channel) ? mcpSignInTools(agent.forCall?.({ channel: body.channel }) ?? agent, { roots: () => this.store.getState().projects.map((p) => p.root), openPage }) : undefined);
       // What the run remembers, proposes and looks up shows on its card (BLG-102): your own runs only.
       const learn = from === this.selfId && !external ? this.learnFor(body.requestId) : undefined;
       // Live previews (Settings › Advanced › Experimental): your own runs in a project's folder learn to show what they build.
@@ -2544,11 +2564,14 @@ export class AgentHost {
         ...(localRun ? { model: localRun.target.model, localTarget: localRun.target } : {}),
         // Your MCP servers (your logins: Figma, Linear…) are for runs you asked for, never a friend's.
         ...(yours ? { ownerMcp: true } : {}),
+        ...(toolsHere ? { toolsHere: toolsHere.here } : {}),
         // Its MCP Apps are drawn for you to see (a server may tell the model so and say less): not for a
         // Sentinel run's report, an external agent or another chat's agent, who read only the answer.
         ...(yours && !external && !sentinel?.inRun && !body.viaAgent ? { appsShown: true } : {}),
         // Claude in Chrome: as usual on what you sent yourself, asking you on anything else (a Sentinel run included).
-        ...this.chromeFor({ requestId: body.requestId, from, ...(external ? { external } : {}), guest: from !== this.selfId && Boolean(this.deps.isGuest?.(from)), automatic: Boolean(sentinel?.inRun || night), channel: body.channel, ...(place?.cwd ? { dir: place.cwd } : {}), who: chromeAsker(from === this.selfId, external ? requesterName : undefined, requesterName, sentinel?.inRun) }),
+        // Never one on a factory for a member's turn: it is on the screen they all share.
+        // But their own Chrome there, on a screen of its own (factory/chrome).
+        ...(toolsHere?.here.member && !toolsHere.here.chrome ? {} : this.chromeFor({ requestId: body.requestId, from, ...(external ? { external } : {}), guest: from !== this.selfId && Boolean(this.deps.isGuest?.(from)), automatic: Boolean(sentinel?.inRun || night), channel: body.channel, ...(place?.cwd ? { dir: place.cwd } : {}), who: chromeAsker(from === this.selfId, external ? requesterName : undefined, requesterName, sentinel?.inRun) })),
         // Your own flags for `claude` and `codex` (Settings › Agents), never on a friend's run or an agent's below full.
         ...(yours ? this.launchArgs() : {}),
         ...(yours ? this.machineBrief() : {}),
@@ -2598,6 +2621,7 @@ export class AgentHost {
       await night?.end({ ok: false, why: reason, ...(nightStuck ? { stuck: nightStuck } : {}) }).catch(() => undefined);
     } finally {
       initiative?.finish();
+      toolsHere?.close();
       clearInterval(nightIdle);
       clearTimeout(movedLate);
       ended = true;
@@ -2678,8 +2702,10 @@ export class AgentHost {
     // On a factory it acts for the member who opens it, and what goes on here after it for them too.
     const by = currentAsker();
     const opener = by?.kind === 'member' && !openChatBehind(this.store.getState(), channel) ? by.id : undefined;
-    // Its account and git are read as it launches: the member's who opens it.
-    return this.turnFor(channel, () => this.asActing(this.actIn(this.lane(channel), opener), by === undefined, () => outsideYourHand(() => agent.terminal!(
+    // Its account, git and tools are read as it launches: the member's who opens it.
+    const acts = this.actIn(this.lane(channel), opener);
+    const tools = await this.turnFor(channel, () => this.toolsThere?.(channel, () => acts.member));
+    const launch = this.turnFor(channel, () => this.asActing(acts, by === undefined, () => outsideYourHand(() => agent.terminal!(
       {
         terminal: true,
         ...this.links.linkOf(channel),
@@ -2706,6 +2732,7 @@ export class AgentHost {
         ...(initiativeReport ? { initiativeReport } : {}),
         ...this.modelFor(place.model, place.agent, place.effort),
         ownerMcp: true,
+        ...(tools ? { toolsHere: tools.here } : {}),
         ...this.launchArgs(),
         ...this.machineBrief(),
         ...this.memoryFor(channel, place.cwd, undefined, prompt),
@@ -2714,6 +2741,13 @@ export class AgentHost {
       },
       sink,
     ))));
+    return Promise.resolve(launch).then(
+      (l) => (tools ? { ...l, close: () => (tools.close(), l.close()) } : l),
+      (err: unknown) => {
+        tools?.close();
+        throw err;
+      },
+    );
   }
 
   /**
@@ -3214,6 +3248,7 @@ export class AgentHost {
    */
   private async authorizeSecret(toolName: string, input: Record<string, unknown>, channel = 'room', cwd?: string, external?: string): Promise<boolean> {
     const access = this.deps.dotenvAccess;
+    await lookAhead(cwd ?? process.cwd(), [input.file_path, input.notebook_path, input.path]);
     const command = typeof input.command === 'string' ? input.command : undefined;
     const project = access?.project(cwd);
     // A credential file itself (a key, a cloud login, a token file): Allow once or not, every time; no Always covers it.

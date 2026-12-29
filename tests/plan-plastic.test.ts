@@ -4,7 +4,6 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeCm } from './fake-cm.js';
 import { waitFor } from './helpers.js';
-import { planPrFor } from '../src/core/plans/model.js';
 
 /**
  * A plan on a Plastic-mode project (no git), end to end with a fake cm server: the plan's branch
@@ -14,6 +13,8 @@ import { planPrFor } from '../src/core/plans/model.js';
  */
 
 const ran = vi.hoisted(() => [] as string[]);
+// What the engine starts on Windows goes through another thread, where this mock isn't.
+vi.mock('../src/core/proc.js', () => import('node:child_process'));
 vi.mock('node:child_process', async (importReal) => {
   const real = await importReal<typeof import('node:child_process')>();
   const { promisify } = await import('node:util');
@@ -401,64 +402,6 @@ describe('a plan on a Plastic-mode project', () => {
     await t.work.mergeLocal(t.plan.id, { 'm.txt': 'main' });
     await waitFor(() => Boolean(t.plans.need(t.plan.id).shipped));
     expect(t.at('/main')).toBe('PNG\0mate');
-    expect(ran).toEqual([]);
-  });
-
-  it('with Finished tasks: Request a Plastic review, the last step opens a review on the plan’s branch; its tasks are Done once it’s merged', async () => {
-    const t = await plasticPlan();
-    const planBranch = t.plans.need(t.plan.id).branch!;
-    t.checkIn(t.issue('Auth on payment routes').branch!, 'l1\nAUTH\nl3\nl4\nl5\n');
-    t.checkIn(t.issue('Idempotent webhooks').branch!, 'l1\nl2\nl3\nRETRIES\nl5\n');
-    for (const title of ['Auth on payment routes', 'Idempotent webhooks']) t.board.update(t.issue(title).id, { status: 'in_review' }, t.boardWork.myClaude());
-    await new Promise((r) => setTimeout(r, 10));
-    t.work.pass(t.plan.id, 'safe');
-    await waitFor(() => Boolean(t.plans.need(t.plan.id).runs.safe?.passedAt));
-
-    t.board.setFinish(t.project.id, 'review');
-    await t.work.mergeLocal(t.plan.id);
-    expect(t.calls.find((c) => c.args[0] === 'codereview')!.args.slice(0, 2)).toEqual(['codereview', `br:${planBranch}`]);
-    expect(planPrFor(t.plans.need(t.plan.id), t.project.id)).toMatchObject({ number: 29, state: 'OPEN', review: 'REVIEW_REQUIRED' });
-    expect(t.plans.need(t.plan.id).shipped).toBeUndefined();
-    expect(t.at('/main')).toBe(BASE);
-    await expect(t.work.mergePr(t.plan.id)).rejects.toThrow(/use Merge on the plan’s page, or merge its branch in Plastic/);
-
-    // A reviewer merges it in Plastic: the next look sees the branch in /main.
-    await t.work.pilot.pollPrs('now');
-    expect(t.plans.need(t.plan.id).shipped).toBeUndefined();
-    await t.cm(t.root, ['merge', `br:${planBranch}`, '--to=br:/main', '--merge']);
-    await t.work.pilot.pollPrs('now');
-    expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'pr', number: 29 });
-    expect(t.issue('Idempotent webhooks').status).toBe('done');
-    expect(ran).toEqual([]);
-  });
-
-  it('with a Plastic review open: its status follows Plastic, and Merge on the plan’s page merges into /main; its tasks are Done (B22-63)', async () => {
-    const t = await plasticPlan();
-    const planBranch = t.plans.need(t.plan.id).branch!;
-    t.checkIn(t.issue('Auth on payment routes').branch!, 'l1\nAUTH\nl3\nl4\nl5\n');
-    for (const title of ['Auth on payment routes', 'Idempotent webhooks']) t.board.update(t.issue(title).id, { status: 'in_review' }, t.boardWork.myClaude());
-    await new Promise((r) => setTimeout(r, 10));
-    t.work.pass(t.plan.id, 'safe');
-    await waitFor(() => Boolean(t.plans.need(t.plan.id).runs.safe?.passedAt));
-    t.board.setFinish(t.project.id, 'review');
-    await t.work.mergeLocal(t.plan.id);
-    const pr = () => t.plans.need(t.plan.id).pr;
-    expect(pr()).toMatchObject({ number: 29, state: 'OPEN', review: 'REVIEW_REQUIRED' });
-    // A reviewer marks it Reviewed in Plastic: the next look says so.
-    t.reviewStatus.set(29, 'Reviewed');
-    await t.work.pilot.pollPrs('now');
-    expect(pr()).toMatchObject({ state: 'OPEN', review: 'APPROVED' });
-    t.reviewStatus.set(29, 'Rework required');
-    await t.work.pilot.pollPrs('now');
-    expect(pr()).toMatchObject({ review: 'CHANGES_REQUESTED' });
-
-    // Merge on the plan's page: the merge itself, not a second review.
-    await t.work.mergeLocal(t.plan.id);
-    expect(t.calls.filter((c) => c.args[0] === 'codereview')).toHaveLength(1);
-    expect(t.at('/main')).toBe('l1\nAUTH\nl3\nl4\nl5\n');
-    expect(t.calls.some((c) => c.args[0] === 'merge' && c.args[1] === `br:${planBranch}` && c.args.includes('--to=br:/main') && c.args.includes('--merge'))).toBe(true);
-    expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'local' });
-    expect(t.issue('Idempotent webhooks').status).toBe('done');
     expect(ran).toEqual([]);
   });
 

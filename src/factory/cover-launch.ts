@@ -1,8 +1,9 @@
 import { YOUR_COMPUTER } from '../shared/assistant.js';
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
-import { coverAgent } from '../core/sentinel/cover.js';
+import { coverAgent, ownFactory } from '../core/sentinel/cover.js';
 import type { Session } from '../core/session.js';
 import type { NoticeEvent } from '../core/notify.js';
 import type { ModelChoice, Sentinel } from '../core/sentinel/model.js';
@@ -15,7 +16,9 @@ import { runAsAsker } from '../core/client-context.js';
 import { ownWorkOf } from '../machines/own-work.js';
 import { installedVersion } from '../core/version.js';
 import { CoverHere, attachCoverHere } from './cover-here.js';
-import { CoverHome, attachCoverHome } from './cover-home.js';
+import { CoverHome, attachCoverHome, coverHomeOf } from './cover-home.js';
+import { WhalePlacesHere, attachPlaces } from './places-here.js';
+import { ownerMcpEntries } from '../agent/runtime/claude/owner-mcp.js';
 import { sideStore } from './cover-store.js';
 import { factoryExtensionOf, hostFactoriesOf, memberPolicyOf } from './host.js';
 import { askerFor, memberOf } from './sentinel-rule.js';
@@ -82,8 +85,57 @@ function programs(): number[] {
   });
 }
 
+/** A factory of yours that couldn't cover is asked again after this long. */
+const AGAIN_MS = 5 * 60_000;
+
 /** What a computer remembers of the factory that covers for it. */
 export const coverFile = (home: string): string => path.join(home, 'sentinel-cover.json');
+
+export interface PlacesHost extends Pick<CoverHomeHost, 'session' | 'store' | 'sentinels' | 'call'> {
+  readonly here: () => { readonly id: string; readonly name: string };
+  readonly computers: () => ReadonlyArray<{ readonly id: string; readonly name: string; readonly online: boolean }>;
+}
+
+/** Your servers' names are read from Claude Code's own files, this often at most. */
+const SERVERS_MS = 60_000;
+
+/** On your computer: where your whales run, in your order (places-here.ts). */
+export function startPlaces({ session, store, sentinels, call, here, computers }: PlacesHost): WhalePlacesHere {
+  const port = sentinels.coverPort();
+  let servers: { readonly at: number; readonly names: readonly string[] } | undefined;
+  const heard = (id: string) => [...(ownWorkOf(session)?.heardFrom() ?? [])].find(([, h]) => h.dev?.slice(0, 16) === id)?.[1];
+  const places = new WhalePlacesHere({
+    prefs: () => store.getState().prefs,
+    setList: (ids) => void session.setPrefs({ whalePlaces: [...ids] }),
+    cover: (id) => {
+      const cover = coverHomeOf(session);
+      if (!cover) return Promise.reject(new Error('This needs the Beluga app on your own computer.'));
+      return cover.choose(id);
+    },
+    here,
+    computers,
+    heard,
+    factories: () => store.getState().factories ?? [],
+    call,
+    items: () => sentinels.list(),
+    runsOf: port.runsOf,
+    lacks: (id) => store.getState().sentinel.lacks?.[id],
+    coverView: () => store.getState().sentinel.cover,
+    facts: (s) => {
+      const project = store.getState().projects.find((p) => p.id === s.projectId);
+      return { pick: port.pick(s.id) ?? defaultPick(store, s), has: Object.keys(port.env(s.projectId, s.id)), own: port.ownVars(s.id), plastic: (id) => plasticIn(store, id), ...(project ? { project: { name: project.name } } : {}) };
+    },
+    servers: () => {
+      const now = Date.now();
+      if (!servers || now - servers.at > SERVERS_MS) servers = { at: now, names: ownerMcpEntries([homedir()]).map((e) => e.name) };
+      return servers.names;
+    },
+  });
+  attachPlaces(session, places);
+  return places;
+}
+
+const plasticIn = (store: Store, id: string | undefined): boolean => Boolean(id && store.getState().projects.find((p) => p.id === id)?.plastic);
 
 export interface CoverHomeHost {
   readonly session: Session;
@@ -95,24 +147,29 @@ export interface CoverHomeHost {
   readonly computer: () => { readonly id: string; readonly name: string };
   readonly notify: (e: NoticeEvent) => void;
   readonly log?: (line: string) => void;
+  /** Your order, and what the factory lacks. */
+  readonly places?: WhalePlacesHere;
 }
 
 /** On your computer: the factory picked in Settings covers for it. → stop. */
-export function startCoverHome({ session, store, sentinels, home, call, joined, computer, notify, log }: CoverHomeHost): () => void {
+export function startCoverHome({ session, store, sentinels, home, call, joined, computer, notify, log, places }: CoverHomeHost): () => void {
   const port = sentinels.coverPort();
   const sync = sentinels.syncPort();
   const cover = new CoverHome({
     port,
     file: coverFile(home),
     factory: () => store.getState().prefs.coverFactory ?? '',
-    setFactory: (id) => void session.setPrefs({ coverFactory: id }),
+    // Turned off by hand, it stays off: no factory comes back by itself.
+    setFactory: (id) => void session.setPrefs({ coverFactory: id, coverAuto: id !== '' }),
     factories: () => store.getState().factories ?? [],
     joined,
     call,
     computer,
     projectRef: (id) => sync.projectRef(id),
     pick: (s) => defaultPick(store, s),
-    plastic: (id) => Boolean(id && store.getState().projects.find((p) => p.id === id)?.plastic),
+    lacks: (id) => store.getState().sentinel.lacks?.[id],
+    plastic: (id) => plasticIn(store, id),
+    ...(places ? { factoryFirst: places.factoryFirst, elsewhereOnly: places.elsewhereOnly, missing: places.missing } : {}),
     tz: () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
     others: () => [...(ownWorkOf(session)?.heardFrom() ?? [])].map(([id, h]) => ({ id, sentinels: h.sentinels, tells: h.covers === true })),
     notify,
@@ -120,19 +177,45 @@ export function startCoverHome({ session, store, sentinels, home, call, joined, 
   });
   attachCoverHome(session, cover);
   port.heldChanged();
+  // Your own factory does it without being asked to (cover.ts ownFactory), until you turn it off (coverAuto).
+  let trying = false;
+  const byItself = (): void => {
+    const { prefs, factories, sentinel } = store.getState();
+    if (trying || prefs.coverFactory || prefs.coverAuto === false || !sentinel.items.length) return;
+    const id = ownFactory(factories ?? []);
+    const name = factories?.find((f) => f.id === id)?.name;
+    if (!id || !name) return;
+    trying = true;
+    void cover
+      .choose(id)
+      .then(() => notify({ kind: 'done', tag: 'sentinel', title: `${name} keeps your whales going`, body: 'When all your computers are off, your factory runs them. You can change this at the end of the Pod page.', key: `sentinel-cover-on:${id}`, quiet: true }))
+      .catch((err: unknown) => log?.(`sentinel cover: ${name} doesn't cover yet: ${err instanceof Error ? err.message : String(err)}`))
+      // Not at every change of the state when it says no.
+      .finally(() => setTimeout(() => (trying = false), AGAIN_MS).unref());
+  };
   // What a copy is made of changed: the sentinels, their numbers, what is on their minds. And the pick, or a factory that came back.
+  // What the factory has, for what may go there: looked at now and then, and what goes follows it.
+  const looks = (): void => void places?.look().then((asked) => asked && cover.changed(), () => undefined);
+  const looking = setInterval(looks, 60_000);
+  looking.unref();
+  queueMicrotask(looks);
   let seen: readonly unknown[] = [];
+  let had: unknown;
   const off = store.subscribe(() => {
     const { sentinel, factories, prefs } = store.getState();
-    const now = [sentinel.items, sentinel.metrics, sentinel.chats];
+    const now = [sentinel.items, sentinel.metrics, sentinel.chats, prefs.whalePlaces];
     if (now.some((x, i) => x !== seen[i])) cover.changed();
     const talks = [factories?.find((f) => f.id === prefs.coverFactory)?.online, prefs.coverFactory];
     const turned = talks.some((x, i) => x !== seen[now.length + i]);
     seen = [...now, ...talks];
     if (turned) queueMicrotask(() => void cover.beat());
+    if (factories !== had) queueMicrotask(byItself);
+    had = factories;
   });
   return () => {
     off();
+    clearInterval(looking);
+    attachPlaces(session, undefined);
     cover.stop();
     attachCoverHome(session, undefined);
     port.heldChanged();

@@ -35,6 +35,7 @@ import type { TaskHere } from './task-here.js';
 import { PickUpBook, runTimes } from './pick-up.js';
 import { liveFrom } from '../core/plans/progress.js';
 import { ownerChatOf } from '../ui/workspace-models.js';
+import { listedProjectOf } from '../workspaces/listed-in.js';
 import { KEPT_ASKED } from '../workspaces/put-away.js';
 import type { Workspace } from '../workspaces/types.js';
 import { type RunThereDeps, type RunThereResult, runThere, sweepShortLived } from './run-there.js';
@@ -267,11 +268,31 @@ export class FactoryHere {
     this.follows.set(owned?.id ?? sentinel, w.peer, on);
   }
 
-  /** The sentinels this member's app keeps a copy of: their own, and the shared ones they follow. */
+  /**
+   * A member gives a whale of theirs to the factory (docs/factory.md, The factory's own whales): it
+   * leaves their accounts, with the ones it works together with, and its admins look after it from
+   * then on. The team may follow it. Never someone else's, an admin's word neither.
+   */
+  giveWhale(ref: string): void {
+    const w = this.who();
+    const here = this.opts.sentinels?.();
+    const s = this.access.ownedSentinel(ref);
+    if (!here || !s || (s.owner !== w.peer && s.access === 'private')) throw new FactoryError(NOT_HERE);
+    if (w.peer === FACTORY_OWNER || s.owner !== w.peer) throw new FactoryError('Only its owner gives a whale to the factory.');
+    const all = [s.id, ...here.linked(s.id)];
+    here.giveToFactory(all);
+    for (const id of all) this.access.set(this.opts.state(), FACTORY_OWNER, true, { kind: 'sentinel', id }, 'claimed');
+    // They still hear of what they made.
+    for (const id of all) this.follows.set(id, w.peer, true);
+  }
+
+  /** The sentinels this member's app keeps a copy of: their own, the factory's own (its admins), and the shared ones they follow. */
   hears(peer: string): Array<{ readonly id: string; readonly owner: string; readonly mine: boolean; readonly edit: boolean }> {
     return this.access.sentinels().flatMap((s): Array<{ readonly id: string; readonly owner: string; readonly mine: boolean; readonly edit: boolean }> => {
       if (s.owner === peer) return [{ ...s, mine: true, edit: true }];
       const access = this.access.ownedSentinel(s.id)?.access ?? 'private';
+      // The factory's own: every admin looks after it.
+      if (s.owner === FACTORY_OWNER && this.members.isAdmin(peer)) return [{ ...s, mine: false, edit: true }];
       return access !== 'private' && this.follows.followers(s.id).includes(peer) ? [{ ...s, mine: false, edit: access === 'open' }] : [];
     });
   }
@@ -443,7 +464,7 @@ export class FactoryHere {
           // Keep on its row (`stay`), or a mark Beluga or run_on_place left (`kept`).
           const why = w.stay ? KEPT_ASKED : w.kept?.why;
           // A chat outside a project names none (BLG-1629): the app's Chats goes by the id, not the name "Chats".
-          return [{ item: { kind: w.kind === 'chat' ? 'chat' : 'worktree', id: w.id }, title: (w.name || 'Chat').slice(0, 200), ...(p.id === 'chats' ? {} : { project: p.name.slice(0, 200) }), owned: { owner, access: o.access, letIn: [...o.letIn] }, running: false, ...chatOf(w), ...(why ? { kept: { why: why.slice(0, 200) } } : {}) }];
+          return [{ item: { kind: w.kind === 'chat' ? 'chat' : 'worktree', id: w.id }, title: (w.name || 'Chat').slice(0, 200), ...(p.id === 'chats' ? {} : { project: (state.projects.find((x) => x.id === listedProjectOf(state.projects, w)) ?? p).name.slice(0, 200) }), owned: { owner, access: o.access, letIn: [...o.letIn] }, running: false, ...chatOf(w), ...(why ? { kept: { why: why.slice(0, 200) } } : {}) }];
         }),
     );
   }
@@ -804,6 +825,8 @@ export function factoryHost(here: FactoryHere | undefined, mine: Memberships | u
         case 'factory.follow':
         case 'factory.unfollow':
           return own(fid).follow(String(a), method === 'factory.follow');
+        case 'factory.giveWhale':
+          return own(fid).giveWhale(String(a));
         case 'factory.sorting.set':
           return own(fid).setSorting(a as Sorting);
         case 'factory.drop.set':

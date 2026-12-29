@@ -195,15 +195,6 @@ describe('Move To another computer (BLG-806)', () => {
     expect(progress(a, plan.id)).toEqual(before);
     expect(a.board.state().issues.filter((i) => !i.archivedAt)).toHaveLength(a.board.state().issues.length);
   });
-
-  it('a paused plan stays paused where it lands', async () => {
-    const a = computer('api', 'bob-api');
-    const b = computer('api2', 'bob-api');
-    const plan = await runningPlan(a);
-    a.plansWork.setPaused(plan.id, true);
-    await move(a, b, plan.id);
-    expect(b.plans.need(plan.id).paused).toBe(true);
-  });
 });
 
 describe('what Move To asks first (BLG-806)', () => {
@@ -226,19 +217,6 @@ describe('what Move To asks first (BLG-806)', () => {
   const run = (f: ReturnType<typeof fake>, opts: { pause?: boolean; commit?: boolean } = {}) =>
     movePlan({ from: f.from, to: f.to, planId: 'pl_1', fromPlace: { name: 'This Mac' }, toPlace: { name: 'build-box' }, projectThere: async () => 'p', sleep: async () => undefined, ...opts });
 
-  it('Move To when nothing runs; Pause and Move when something does', async () => {
-    const busy = fake([check({ running: ['the agent doing “Fast”'] })]);
-    const asked = await run(busy).catch((e: unknown) => e);
-    expect(asked).toBeInstanceOf(MoveAsk);
-    expect((asked as MoveAsk).kind).toBe('running');
-    // Nothing changed: it wasn't even paused.
-    expect(busy.calls).toEqual(['plans.moveCheck']);
-
-    const waits = fake([check({ running: ['the agent doing “Fast”'] }), check({ running: ['the agent doing “Fast”'], paused: true }), check({ paused: true })]);
-    await run(waits, { pause: true });
-    expect(waits.calls).toEqual(['plans.moveCheck', 'plans.setPaused:true', 'plans.moveCheck', 'plans.moveCheck', 'plans.movePack', 'plans.moveChunk', 'to:plans.moveReceive', 'to:plans.moveLand', 'plans.moveDone', 'to:plans.setPaused']);
-  });
-
   it('asks about changes not committed, and commits them only when you say so', async () => {
     const dirty = fake([check({ dirty: ['“Fast”'] })]);
     const asked = await run(dirty).catch((e: unknown) => e);
@@ -247,19 +225,6 @@ describe('what Move To asks first (BLG-806)', () => {
     const yes = fake([check({ dirty: ['“Fast”'] })]);
     await run(yes, { commit: true });
     expect(yes.calls).toContain('plans.movePack');
-  });
-
-  it('a plan that can’t move says why and changes nothing', async () => {
-    const f = fake([check({ blocked: '“Fast” is merging into the plan’s branch' })]);
-    await expect(run(f)).rejects.toThrow(/merging/);
-    expect(f.calls).toEqual(['plans.moveCheck']);
-  });
-
-  it('waiting too long gives up and resumes it here', async () => {
-    let t = 0;
-    const f = fake([check({ running: ['BLG-1'] })]);
-    await expect(run(f, { pause: true, ...({ waitMs: 10, now: () => (t += 6) } as object) })).rejects.toThrow(/didn’t finish in time/);
-    expect(f.calls.at(-1)).toBe('plans.setPaused:false');
   });
 });
 

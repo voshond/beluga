@@ -3,6 +3,7 @@ import { MAX_RUN_AT_ONCE } from '../core/sentinel/model.js';
 import { SentinelDraftSchema, SentinelPatchSchema } from '../core/sentinel/schema.js';
 import { MAX_ENV_VALUE } from '../shared/env-vars.js';
 import { FactoryId, RunsWith } from '../shared/factory.js';
+import { PLACES_MAX, PlaceId } from '../shared/whale-places.js';
 import { SYNC_RUNS_MAX } from '../core/sentinel/sync-model.js';
 import { COVER_RUNS_MAX, CoverSay } from '../core/sentinel/cover-model.js';
 
@@ -126,6 +127,10 @@ export const SENTINEL_API = {
   // The factory that keeps your sentinels going while this computer is off (docs/factory.md, BLG-1810), by its id; none: off.
   // It is asked first: one that can't cover says why, and nothing changes.
   'sentinel.setCover': { args: z.tuple([FactoryId.optional()]) },
+  // Where your whales run, in order, and what each place lacks for them → PlacesView (core/sentinel/needs.ts).
+  'sentinel.places': { args: z.tuple([]) },
+  // A new order, by the places' ids. Its first factory is the one that covers; it is asked first, as with setCover.
+  'sentinel.setPlaces': { args: z.tuple([z.array(PlaceId).min(1).max(PLACES_MAX)]) },
   // On that factory, for a member's own computer: it is here, or goes, and the sentinels it keeps → CoverHeard (core/sentinel/cover-model.ts).
   'sentinel.coverSay': { args: z.tuple([CoverSay]) },
   // What they did there meanwhile, those runs by id, in one package → { token, chunks }.
@@ -134,7 +139,8 @@ export const SENTINEL_API = {
   'sentinel.coverChunk': { args: z.tuple([z.string().uuid(), z.number().int().min(0).max(1000)]) },
   // Shared with a friend (docs/sentinel-bots.md, Shared with a friend; core/friend-share/whales.ts). Offer one of yours to
   // a friend, by their id: nothing is theirs before they accept.
-  'sentinel.shareWith': { args: z.tuple([id, z.string().regex(/^[\w-]{32}$/)]) },
+  // `clone`: one like it that is theirs alone, nothing linked. What is yours in its steps is taken out, but for the texts in `keep`.
+  'sentinel.shareWith': { args: z.tuple([id, z.string().regex(/^[\w-]{32}$/), z.object({ clone: z.literal(true), keep: z.array(z.string().max(400)).max(200) }).optional()]) },
   // Your answer to a friend's offer, by the offer's id → { sentinelId? }, the whale here once you accepted.
   // `version`: the one the card showed (WhaleOffer.version); another one isn't taken.
   'sentinel.shareAnswer': { args: z.tuple([id, z.boolean(), z.string().max(40)]) },

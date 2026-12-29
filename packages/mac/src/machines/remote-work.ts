@@ -9,6 +9,7 @@ import { planStatus } from '../plans/plans-model.js';
 import type { MachineView } from '../../../../src/machines/machines.js';
 import { sameRepo } from '../../../../src/shared/repo-key.js';
 import { type WorkspaceState, ownerChatOf, stateOf } from '../../../../src/ui/workspace-models.js';
+import { listedProjectOf } from '../../../../src/workspaces/listed-in.js';
 import type { Workspace } from '../../../../src/workspaces/types.js';
 import { type CategoryPlace, type Signal, askedIn, categoryPlaceOf, workspaceSignal } from '../layout/attention-model.js';
 import { secondLine } from '../layout/second-line.js';
@@ -159,12 +160,23 @@ export function snapshotOf(state: AppState, now = Date.now()): RemoteSnapshot {
     const chat = ownerChatOf(state.projects, w);
     return chat !== undefined && listed(chat);
   };
+  // Each in the project it is listed in there: a chat that moved isn't in the one it was started in, nor is what sits under it.
+  const placeOf = (w: Workspace): string => {
+    let top = w.id;
+    while (nesting.under.has(top)) top = nesting.under.get(top)!;
+    return (nesting.moved.has(top) ? nesting.home.get(w.id) : undefined) ?? listedProjectOf(state.projects, w);
+  };
+  const byProject = new Map<string, Workspace[]>();
+  for (const w of state.projects.flatMap((p) => p.workspaces)) {
+    const id = placeOf(w);
+    byProject.set(id, [...(byProject.get(id) ?? []), w]);
+  }
   return {
     projects: state.projects.slice(0, LIMIT).map((p) => ({
       id: p.id,
       name: p.name,
       ...(p.origin ? { origin: p.origin } : {}),
-      workspaces: p.workspaces
+      workspaces: (byProject.get(p.id) ?? [])
         .filter((w) => !w.archived && !ofSentinels.has(w.id) && (listed(w) || withChat(w)))
         .slice(0, LIMIT)
         .map((w) => rowOf(state, w, nesting, now)),
@@ -268,7 +280,12 @@ export function remoteTasksIn(locals: readonly LocalProject[], sources: readonly
     return (src.snapshot?.tasks ?? []).filter((t) => ids.has(t.projectId) && !here.has(t.id)).map((t) => tag(src, { ...t, project: ids.get(t.projectId) }));
   });
 }
-export const remoteDashboards =(sources: readonly RemoteSource[]) => sources.flatMap((src) => (src.snapshot?.dashboards ?? []).map((d) => tag(src, d)));
+/**
+ * The ids of the tasks this Mac's own board shows, so no other computer's or factory's copy lists them
+ * again. Not one that moved away with its plan: here is only its record, and the task is there (BLG-1901).
+ */
+export const tasksHere = (issues: ReadonlyArray<{ readonly id: string; readonly movedTo?: string }>): ReadonlySet<string> => new Set(issues.filter((i) => !i.movedTo).map((i) => i.id));
+export const remoteDashboards = (sources: readonly RemoteSource[]) => sources.flatMap((src) => (src.snapshot?.dashboards ?? []).map((d) => tag(src, d)));
 
 /** "build-box", or "build-box · offline, seen 5 min ago". */
 export function whereLine(t: Pick<Tagged<unknown>, 'machine' | 'offline' | 'at'>, now = Date.now()): string {

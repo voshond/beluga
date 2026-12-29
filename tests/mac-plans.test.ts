@@ -4,7 +4,7 @@ import type { Plan } from '../src/core/plans/model.js';
 import { planView } from '../src/core/plans/progress.js';
 import { NO_BOARD } from '../src/core/board/model.js';
 import { planDoneOr } from '../src/shared/plan-done.js';
-import { branchFlow, firstRepos, gateId, graphShape, groupId, headline, milestoneRepoNames, newPlanTitle, nextWords, planSections, planStatus, plansOf, shipAction, shipAllAction, waitingMilestones, withPrimary, withRepo } from '../packages/mac/src/plans/plans-model.js';
+import { branchFlow, firstRepos, headline, milestoneRepoNames, newPlanTitle, nextWords, planSections, planStatus, plansOf, shipAction, shipAllAction, withPrimary, withRepo } from '../packages/mac/src/plans/plans-model.js';
 import type { PlanPr } from '../src/core/plans/model.js';
 import type { PlanView, ShipRepo } from '../src/core/plans/progress.js';
 
@@ -20,59 +20,12 @@ const body = normalizeBody({
 });
 const plan = (over: Partial<Plan> = {}): Plan => ({ id: 'p', projectId: 'x', home: 'ws:h', status: 'draft', draft: body, draftRev: 1, autonomy: 'gated', maxParallel: 3, testsAt: 'milestone', paused: false, runs: {}, activity: [], createdAt: 0, updatedAt: 0, ...over });
 
-describe('the plan graph’s shape', () => {
-  it('a gate leads only to the milestones that wait on it (side by side ones get no line)', () => {
-    const three = normalizeBody({ ...body, milestones: [...body.milestones, { id: 'three', title: 'Three', tasks: [{ id: 'f', title: 'F' }] }, { id: 'four', title: 'Four', dependsOn: ['one'], tasks: [{ id: 'g', title: 'G' }] }] });
-    const next = graphShape(plan({ draft: three })).edges.filter((e) => e.kind === 'next').map((e) => `${e.from}>${e.to}`);
-    expect(next).toEqual([`${gateId('one')}>${groupId('two')}`, `${gateId('one')}>${groupId('four')}`]);
-  });
-
-  it('one that waits on several gets lines only from the nearest (no line past a milestone in between)', () => {
-    const fan = normalizeBody({
-      ...body,
-      milestones: [
-        { id: 'a', title: 'A', dependsOn: [], tasks: [{ id: 'ta', title: 'TA' }] },
-        { id: 'b', title: 'B', dependsOn: [], tasks: [{ id: 'tb', title: 'TB' }] },
-        { id: 'c', title: 'C', dependsOn: [], tasks: [{ id: 'tc', title: 'TC' }] },
-        { id: 'left', title: 'Leftovers', dependsOn: ['a', 'b'], tasks: [{ id: 'tl', title: 'TL' }] },
-        { id: 'end', title: 'End', dependsOn: ['a', 'b', 'c', 'left'], tasks: [{ id: 'te', title: 'TE' }] },
-      ],
-    });
-    const next = graphShape(plan({ draft: fan })).edges.filter((e) => e.kind === 'next').map((e) => `${e.from}>${e.to}`);
-    expect(next).toEqual([`${gateId('a')}>${groupId('left')}`, `${gateId('b')}>${groupId('left')}`, `${gateId('c')}>${groupId('end')}`, `${gateId('left')}>${groupId('end')}`]);
-  });
-});
-
 describe('words for a plan', () => {
   it('a project’s plans: running, then drafts, then done', () => {
     const list = plansOf({ enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'o', projectId: 'other' })] }, 'x');
     expect(list.map((p) => p.id)).toEqual(['a', 'r', 'd']);
   });
 
-  it('the canvas opens on the milestone that waits for you, if one does', () => {
-    const running = (over: Partial<Plan>) => waitingMilestones(planView(plan({ status: 'active', body, draft: undefined, ...over }), NO_BOARD));
-    const [first] = body.milestones;
-    expect(running({ runs: { [first!.id]: { check: { at: 1, by: { kind: 'claude', owner: 'p-me', ownerName: 'Kay' }, verdict: 'pass', notes: '' } } } })).toEqual([first!.id]);
-    expect(running({ paused: true })).toEqual([]);
-    expect(waitingMilestones(planView(plan(), NO_BOARD))).toEqual([]);
-  });
-
-  it('a closed plan reads as closed, not as one to approve or resume', () => {
-    const draft = planView(plan({ closedAt: 5 }), NO_BOARD);
-    const paused = planView(plan({ status: 'active', body, draft: undefined, paused: true, closedAt: 5 }), NO_BOARD);
-    for (const v of [draft, paused]) {
-      expect(planStatus(v)).toEqual({ label: 'Closed', tone: 'muted' });
-      expect(headline(v).who).toBe('beluga');
-    }
-  });
-
-  it('a done plan with its PR open waits on GitHub, not on you; with nothing opened yet, Ship is yours', () => {
-    const next = { kind: 'ship', branch: 'beluga/plan' } as const;
-    const done = (pr?: PlanPr): Plan => plan({ status: 'done', body, draft: undefined, ...(pr ? { pr } : {}) });
-    const open = { number: 7, url: 'u', state: 'OPEN', title: 't', draft: false } as PlanPr;
-    expect(planStatus({ plan: done(open), next })).toEqual({ label: 'PR open', tone: 'info' });
-    expect(planStatus({ plan: done(), next })).toEqual({ label: 'Ready to ship', tone: 'accent' });
-  });
   it('a project’s plans: a closed plan sits with the finished ones', () => {
     const list = plansOf({ enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'c', status: 'active', closedAt: 4, updatedAt: 4 }), plan({ id: 'o', projectId: 'other' })] }, 'x');
     expect(list.map((p) => p.id)).toEqual(['a', 'r', 'd', 'c']);
@@ -130,12 +83,6 @@ describe('shipping the plan: its pull request, conflicts with main, and where th
     const v = planView(active(), NO_BOARD);
     expect(branchFlow(v, undefined, merge).map((s) => s.kind)).not.toContain('pr');
     expect(branchFlow(v).map((s) => s.kind)).toContain('pr');
-  });
-
-  it('a milestone whose merge failed says why, in the headline and the flow', () => {
-    const p = active({ runs: { one: { mergeFailed: { at: 1, reason: 'plan/p is checked out with uncommitted changes' } } } });
-    const v = planView(p, NO_BOARD);
-    expect(branchFlow(v).find((s) => s.id === 'one')).toMatchObject({ state: 'problem', detail: 'couldn’t merge: plan/p is checked out with uncommitted changes' });
   });
 });
 

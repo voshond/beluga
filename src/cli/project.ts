@@ -16,7 +16,7 @@ export interface ProjectLink {
   /** A git project, or a folder of them (projects.add). */
   add(dir: string): Promise<unknown>;
   remove(id: string): Promise<unknown>;
-  /** Its folder into another one (workspaces.moveProject). */
+  /** Its folder into another one (workspaces.moveFolder). */
   move(id: string, toParent: string): Promise<unknown>;
   /** Where new projects go (projects.newHome): the same folder the Mac app picks. */
   home(): Promise<string>;
@@ -33,7 +33,7 @@ export function projectLinkOf(client: SocketClient): ProjectLink {
     onChange: (l) => client.store.subscribe(l),
     add: (dir) => client.call('projects.add', dir),
     remove: (id) => client.call('workspaces.removeProject', id),
-    move: (id, toParent) => client.call('workspaces.moveProject', id, toParent),
+    move: (id, toParent) => client.call('workspaces.moveFolder', id, toParent),
     home: () => client.call('projects.newHome'),
     onProblem: (l) => client.onIntent((i: Intent) => void (i.type === 'toast' && i.level !== 'success' && i.level !== 'info' ? l(i.text) : undefined)),
   };

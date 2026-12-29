@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 93 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 94 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -237,8 +237,11 @@ export const COMPANION_PROTO = { major: 1, minor: 93 } as const;
  * Mac sends none; an older phone drops them.
  * 1.86: `DataListView.files`: what a whale made for you in its own folder, as refs, and `sentinel.fileOpen`. Its scripts and
  * notes are never listed. An older Mac sends none; an older phone drops them.
+ * 1.94 (BLG-1893, upstream's 1.87): what you say on the phone, written down by Claude Code's own dictation on your computer while you speak
+ * (`companion.dictateStart` / `dictateHear` / `dictateStop` / `dictateCancel`), and `VoiceMacView.claude`: whether it can. An
+ * older computer has neither: the phone sends it phrases for its own model, as before.
  */
-export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91, docker: 92 } as const;
+export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91, docker: 92, claudeVoice: 94 } as const;
 
 /** One frame's biggest payload, and a file piece. */
 export const MAX_COMPANION_FRAME = 1024 * 1024;
@@ -1674,11 +1677,18 @@ export const VoiceMacView = z.object({
     .max(10),
   /** Graphics card support, where the computer can get it (Linux and Windows). */
   gpu: z.object({ bytes: z.number().int().min(0), ready: z.boolean(), progress: z.number().min(0).max(1).optional(), error: z.string().max(300).optional() }).optional(),
+  /** 1.94: whether Claude Code's dictation can write down what the phone hears, and why not (src/agent/claude-voice.ts). */
+  claude: z.object({ available: z.boolean(), why: z.string().max(40).optional() }).optional(),
 });
 export type VoiceMacView = z.infer<typeof VoiceMacView>;
 /** 1.16: what the Mac wrote down (companion.transcribe). */
 export const TranscriptView = z.object({ text: z.string().max(64_000), language: z.string().max(16).optional(), ms: z.number().int().min(0) });
 export type TranscriptView = z.infer<typeof TranscriptView>;
+/** 1.94: Claude's words so far (companion.dictateHear). Not listening: it's over, and the phone's own recording is written down another way. */
+export const DictationView = z.object({ text: z.string().max(64_000), listening: z.boolean() });
+export type DictationView = z.infer<typeof DictationView>;
+/** One piece of sound for it, at most (6 s of 16 kHz 16-bit mono). */
+export const DICTATION_PIECE = 192_000;
 
 export const TerminalsView = z.object({ terminals: z.array(TerminalView).max(40) });
 export type TerminalsView = z.infer<typeof TerminalsView>;

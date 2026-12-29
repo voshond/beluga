@@ -90,6 +90,8 @@ export const SYNCED_SETTINGS = [
   'standbyComputers',
   // The factory can only cover while none of your computers is on, so each of them tells it (BLG-1810).
   'coverFactory',
+  'coverAuto',
+  'whalePlaces',
 ] as const satisfies ReadonlyArray<keyof Settings>;
 export type SyncedSetting = (typeof SYNCED_SETTINGS)[number];
 
@@ -115,6 +117,8 @@ export const LOCAL_SETTINGS = [
   'awakeWhileWorking',
   // Whether your other devices may run work here is this device's own say (BLG-1338).
   'othersRunHere',
+  // What you'd rather not see on this computer (the pod's Hide on This Computer).
+  'hiddenWhales',
   // Where new work starts is each device's own pick (BLG-1426): your Mac may send to the PC while the PC sends to the Mac.
   'runOn',
   'lowPower',
@@ -216,6 +220,8 @@ export const SETTING_LABELS: Readonly<Record<SyncedSetting, string>> = {
   sameEnvOnDevices: 'Your devices keep the same .env files and variables',
   standbyComputers: 'Computers on your friends network while your devices sleep',
   coverFactory: 'The factory that keeps your whales going',
+  coverAuto: 'Your own factory keeps your whales going',
+  whalePlaces: 'Where your whales run',
 };
 
 const MAX_CONFLICTS = 20;

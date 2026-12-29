@@ -149,6 +149,16 @@ export function mcpConfig(servers: Readonly<Record<string, StdioServerConfig>>):
   return Object.fromEntries(Object.entries(servers).map(([name, s]) => [`mcp_servers.${name}`, { command: s.command, args: s.args, env: s.env, tool_timeout_sec: TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' }]));
 }
 
+/** A factory run's tools (AgentRunInput.toolsHere) as Codex config: Codex asks before their calls, as before your own servers'. */
+export function toolsHereConfig(here: AgentRunInput['toolsHere'], factorys: readonly string[]): Record<string, unknown> {
+  if (!here) return {};
+  const mounted = Object.fromEntries(Object.entries(here.servers).map(([name, s]) => [`mcp_servers.${name}`, s.type === 'http' ? { url: s.url } : { command: s.command, args: s.args, env: s.env }]));
+  if (!here.member) return mounted;
+  // A member's turn: the servers of the factory's own config.toml are off, and so are its plugins' and its apps.
+  const off = Object.fromEntries(factorys.filter((n) => !Object.hasOwn(here.servers, n)).map((n) => [`mcp_servers.${n}.enabled`, false]));
+  return { ...off, 'features.plugins': false, 'features.apps': false, ...mounted };
+}
+
 /**
  * Codex's own features a side call (complete.ts) never uses: its multi-agent (a one-shot answer
  * spawns no helpers).
@@ -329,7 +339,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
             throw new Error(`${method} isn’t supported in Beluga`);
           });
           // A friend's task gets none of your own Codex MCP servers: their names, to switch them off.
-          const yourServers = trustRow(origin, input.scope).yourTools ? [] : await rpc.request<{ config?: { mcp_servers?: Record<string, unknown> } }>('config/read', {}).then((r) => Object.keys(r.config?.mcp_servers ?? {}), () => []);
+          const yourServers = trustRow(origin, input.scope).yourTools && !input.toolsHere?.member ? [] : await rpc.request<{ config?: { mcp_servers?: Record<string, unknown> } }>('config/read', {}).then((r) => Object.keys(r.config?.mcp_servers ?? {}), () => []);
           const writableRoots = planning || !autoEdit ? (fixup ? [fixup] : []) : [cwd, ...extraDirs, ...(fixup ? [fixup] : [])];
           const gitDirs = writableRoots.includes(cwd) ? await worktreeGitDirs(cwd) : undefined;
           const launch = codexLaunch(input.launchArgs?.codex ?? []);
@@ -345,7 +355,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
           // On another subscription, its commands see what they would on your first one.
           const commands = link.moved ? commandEnv(link.moved.from, link.moved.to, { ...(await configOf(rpc)).shell_environment_policy, ...(confined.row.yourTools ? {} : { inherit: 'core' }) }) : {};
           const provider = await providerHere(rpc);
-          const params = { cwd, ...(model ? { model } : {}), developerInstructions: runInstructions(input, opts.bridge.selfName(), CODEX_AGENT), config: { ...confined.config, ...PROJECT_DOCS, ...runFeatures(confined.row.yourTools), ...mcpConfig(mounted.servers), ...commands, ...roles }, approvalPolicy: approval, ...(confined.sandbox ? { sandbox: confined.sandbox } : {}) };
+          const params = { cwd, ...(model ? { model } : {}), developerInstructions: runInstructions(input, opts.bridge.selfName(), CODEX_AGENT), config: { ...confined.config, ...PROJECT_DOCS, ...runFeatures(confined.row.yourTools), ...(input.lean ? {} : toolsHereConfig(input.toolsHere, yourServers)), ...mcpConfig(mounted.servers), ...commands, ...roles }, approvalPolicy: approval, ...(confined.sandbox ? { sandbox: confined.sandbox } : {}) };
           let thread: ThreadStartResponse | undefined;
           if (resume) {
             thread = await rpc.request<ThreadStartResponse>('thread/resume', { threadId: resume, ...params }).catch(() => undefined);
