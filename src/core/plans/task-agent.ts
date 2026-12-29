@@ -17,13 +17,13 @@ export interface TaskAgentState {
 }
 
 /** A plan as it's read here: its builder, and its milestones (each may have its own, BLG-1558). */
-type SeenPlan = { readonly agent?: AgentRef; readonly projectId?: string; readonly body?: PlanBody; readonly draft?: PlanBody };
+type SeenPlan = { readonly agent?: AgentRef; readonly body?: PlanBody; readonly draft?: PlanBody };
 
 /** A plan's task as it's read here: the repo it runs in, and who it's given to. */
 interface SeenTask {
   readonly worktree?: string;
   readonly forYou?: boolean;
-  readonly task?: { readonly id?: string };
+  readonly task?: { readonly id?: string; readonly project?: string };
   readonly issue?: { readonly agent?: AgentRef; readonly projectId?: string };
 }
 
@@ -57,7 +57,7 @@ export function taskAgentSeen(
     }
   }
   if (!plan) return { ran: false };
-  const at = t.issue?.projectId ?? plan.projectId;
+  const at = t.issue?.projectId ?? t.task?.project;
   const project = at && st.projects.find((p) => p.id === at)?.name;
   const builder = milestoneAgent(plan, t.task?.id ? milestoneOfTask(plan.body ?? plan.draft, t.task.id) : undefined);
   const own = t.issue?.agent ?? builder ?? (project ? st.prefs.projectAgents?.[project] : undefined);

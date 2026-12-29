@@ -349,15 +349,15 @@ describe('a plan on a Plastic-mode project', () => {
     t.checkIn('/main', 'l1\nTEAMMATE\nl3\nl4\nl5\n');
     await t.work.mergeLocal(t.plan.id);
     const now = () => t.plans.need(t.plan.id);
-    await waitFor(() => Boolean(now().mainMerge?.conflict));
+    await waitFor(() => Boolean(now().along?.[t.project.id]?.mainMerge?.conflict));
     // Nothing changed in /main: cm 11 would open its Mergetool window on a conflicting merge-to.
     const intoMain = (): boolean => t.calls.some((c) => c.args[0] === 'merge' && c.args.includes('--to=br:/main') && c.args.includes('--merge'));
     expect(intoMain()).toBe(false);
     expect(t.at('/main')).toBe('l1\nTEAMMATE\nl3\nl4\nl5\n');
     expect(t.plans.need(t.plan.id).shipped).toBeUndefined();
     // /main is brought into a hidden workspace on the plan's branch, with Beluga's markers, and the plan's agent asked to solve it.
-    const conflict = now().mainMerge!.conflict!;
-    expect(now().mainMerge).toMatchObject({ main: '/main', then: 'merge' });
+    const conflict = now().along?.[t.project.id]?.mainMerge!.conflict!;
+    expect(now().along?.[t.project.id]?.mainMerge).toMatchObject({ main: '/main', then: 'merge' });
     expect(t.on.get(conflict.dir)).toBe(planBranch);
     expect(readFileSync(path.join(conflict.dir, 'm.txt'), 'utf8')).toBe(`l1\n<<<<<<< ${planBranch}\nAUTH\n=======\nTEAMMATE\n>>>>>>> /main\nl3\nl4\nl5\n`);
     // In a conversation of its own (the fork's fixer), not the plan's home.
@@ -373,7 +373,7 @@ describe('a plan on a Plastic-mode project', () => {
     await waitFor(() => Boolean(t.plans.need(t.plan.id).shipped));
     expect(t.at('/main')).toBe('l1\nAUTH and TEAMMATE\nl3\nl4\nl5\n');
     expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'local' });
-    expect(now().mainMerge).toBeUndefined();
+    expect(now().along?.[t.project.id]?.mainMerge).toBeUndefined();
     expect(t.issue('Auth on payment routes').status).toBe('done');
     expect(ran).toEqual([]);
   });
@@ -387,7 +387,7 @@ describe('a plan on a Plastic-mode project', () => {
     await waitFor(() => Boolean(t.plans.need(t.plan.id).runs.safe?.passedAt));
     t.checkIn('/main', 'PNG\0mate');
     await t.work.mergeLocal(t.plan.id);
-    const mainMerge = () => t.plans.need(t.plan.id).mainMerge;
+    const mainMerge = () => t.plans.need(t.plan.id).along?.[t.project.id]?.mainMerge;
     await waitFor(() => Boolean(mainMerge()?.conflict));
     expect(mainMerge()!.conflict).toMatchObject({ files: ['m.txt'], binary: [{ file: 'm.txt' }] });
     expect(t.asked.some((a) => a.prompt.includes(mainMerge()!.conflict!.dir))).toBe(false);
@@ -442,7 +442,7 @@ describe('a plan on a Plastic-mode project', () => {
     await waitFor(() => Boolean(t.plans.need(t.plan.id).runs.safe?.passedAt));
     t.board.setFinish(t.project.id, 'review');
     await t.work.mergeLocal(t.plan.id);
-    const pr = () => t.plans.need(t.plan.id).pr;
+    const pr = () => t.plans.need(t.plan.id).along?.[t.project.id]?.pr;
     expect(pr()).toMatchObject({ number: 29, state: 'OPEN', review: 'REVIEW_REQUIRED' });
     // A reviewer marks it Reviewed in Plastic: the next look says so.
     t.reviewStatus.set(29, 'Reviewed');

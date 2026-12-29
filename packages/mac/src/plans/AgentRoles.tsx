@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AgentRef } from '@beluga/protocol.js';
 import type { AgentPick } from '@beluga/shared/settings-schema.js';
-import { PLAN_ROLES, PLAN_ROLE_INFO, type Plan, type PlanMilestone, type PlanRole, roleAgent } from '@beluga/core/plans/model.js';
+import { PLAN_ROLES, PLAN_ROLE_INFO, type Plan, type PlanMilestone, type PlanRole, planSubscriptionProject, roleAgent } from '@beluga/core/plans/model.js';
 import { runtimeMark } from '@beluga/shared/agent-marks.js';
 import { agentName } from '@beluga/shared/agent-label.js';
 import { agentChoiceLabel, agentForChoice, choiceForAgent } from '@beluga/ui/agent-choice.js';
@@ -13,7 +13,6 @@ import { Button } from '../components/ui.js';
 import { YOUR_AGENT, useAgentEntries, useRuntimesIn } from '../components/agent-options.js';
 import { usePickItems } from '../chat/BuildWith.js';
 import { agentModelItems } from './agent-menu-model.js';
-import { planSubscriptionProject } from './plans-model.js';
 import { useMyAgent } from '../lib/agent-words.js';
 import { t } from '../i18n/index.js';
 import p from './plans.module.css';

@@ -381,9 +381,9 @@ function Milestone({ m, last, i, draft, titles, after, picked }: { m: PlanView['
                       <T v="callout" c={t.state === 'done' ? color.text2 : color.text} numberOfLines={shown ? undefined : 2}>
                         {t.title}
                       </T>
-                      {t.agent ? (
-                        <T v="caption" c={t.agentAtWork ? color.text2 : color.text3} numberOfLines={1}>
-                          {agentName(t.agent, { model: true })}
+                      {t.agent || t.project || t.noProject ? (
+                        <T v="caption" c={t.noProject ? toneInk('butter') : t.agentAtWork ? color.text2 : color.text3} numberOfLines={1}>
+                          {[t.noProject ? 'No project yet' : t.project ? `In ${t.project}` : '', t.agent ? agentName(t.agent, { model: true }) : ''].filter(Boolean).join(' · ')}
                         </T>
                       ) : null}
                       {waits.length ? (

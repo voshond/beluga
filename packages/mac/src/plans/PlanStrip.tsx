@@ -1,13 +1,13 @@
 import { useMemo } from 'react';
-import { planForHome, planTitle, planTaskOfIssue, reviewState } from '@beluga/core/plans/model.js';
+import { planForHome, planSubscriptionProject, planTitle, planTaskOfIssue, reviewState } from '@beluga/core/plans/model.js';
 import { issueForWorkspace } from '@beluga/core/board/model.js';
 import { Icon } from '../components/Icon.js';
 import { Button, Tip } from '../components/ui.js';
 import { useApp } from '../lib/beluga.js';
 import { usePlanBeside } from '../lib/panel.js';
 import { PlanPrChips, Said } from './marks.js';
-import { headline, planSubscriptionProject, taskHeadline } from './plans-model.js';
-import { usePlanActions, usePlanDone, usePlanView } from './use-plans.js';
+import { headline, taskHeadline } from './plans-model.js';
+import { usePlanActions, usePlanDone, usePlanView, useProjectName } from './use-plans.js';
 import { useStartWith } from '../components/agent-options.js';
 import { SplitButton } from '../components/SplitButton.js';
 import type { AgentRef } from '@beluga/protocol.js';
@@ -28,7 +28,8 @@ export function PlanStrip({ workspaceId }: { workspaceId: string }) {
   const view = usePlanView(home ?? part?.plan);
   const { api, act, open } = usePlanActions();
   const startWith = useStartWith(planSubscriptionProject(home));
-  const done = usePlanDone(home?.projectId);
+  const done = usePlanDone(home);
+  const projectName = useProjectName();
   const beside = usePlanBeside();
   // Its Plan tab is open beside this chat: it says all of this, and has the same buttons.
   if (home && beside) return null;
@@ -57,7 +58,7 @@ export function PlanStrip({ workspaceId }: { workspaceId: string }) {
           <button type="button" className={p.stripMain} onClick={() => open(home.id)}>
             <Icon name="flag" size={12} />
             <span className={p.stripTitle}>{planTitle(home)}</span>
-            <Said line={headline(view, undefined, done)} className={p.stripNext} />
+            <Said line={headline(view, (id) => projectName(id) ?? id, done)} className={p.stripNext} />
           </button>
         </Tip>
         {/* Its pull requests, as on the plan's page: the conversation opened whole still says where the work stands. */}

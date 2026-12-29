@@ -26,6 +26,8 @@ const task = z.object({
   labels: z.array(z.string().max(32)).max(8).optional(),
   touches: z.array(z.string().max(200)).max(20).optional(),
   assignee: z.enum(['claude', 'me']).optional(),
+  // The project it runs in (id or name, BLG-1183); null: the plan's default one.
+  project: z.string().min(1).max(200).nullable().optional(),
 });
 const autonomy = z.enum(AUTONOMIES);
 /** The computer a plan moves from or to: its device id (none: the app's own Mac) and name. */
@@ -47,12 +49,13 @@ export const PlanOpSchema = z.discriminatedUnion('op', [
 ]);
 
 export const PLANS_API = {
-  // A new plan with Claude: its own conversation (in the project's main folder) and its page → the plan.
+  // A new plan with Claude: its own conversation (in the project's main folder, or in no project) and its page → the plan.
   // `agent`: who works its milestones and tasks (BLG-497); none: your default. `planner` / `checker`: who plans it
   // and who checks it when not that agent (BLG-982). `fullAuto`: Full Autopilot, a stand-in answers for you (BLG-981).
-  // No `projectId` (or `chats`): no project; the plan gets a new folder of its own, added as a project (BLG-37).
-  // `runsWith`: on a factory, what its work runs with (BLG-1572).
-  'plans.create': { args: z.tuple([z.object({ projectId: z.string().min(1).max(200).optional(), projectIds: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional(), goal: z.string().min(1), autonomy: autonomy.optional(), testsAt: z.enum(TESTS_AT).optional(), maxParallel: z.number().int().min(1).max(MAX_PARALLEL).optional(), agent: AgentPick.optional(), planner: AgentRef.optional(), checker: AgentRef.optional(), fullAuto: z.boolean().optional(), runsWith: RunsWith.optional() })]) },
+  // `projectId`: the default project of its tasks; none (or `chats`): each task says where it runs. `projectIds`: the projects
+  // picked for it. `newProject`: the goal is a brand new project: its folder is made, named from the goal, added to your
+  // projects and taken as that default (BLG-37). `runsWith`: on a factory, what its work runs with (BLG-1572).
+  'plans.create': { args: z.tuple([z.object({ projectId: z.string().min(1).max(200).optional(), projectIds: z.array(z.string().min(1).max(200)).max(MAX_PLAN_REPOS).optional(), goal: z.string().min(1), autonomy: autonomy.optional(), testsAt: z.enum(TESTS_AT).optional(), maxParallel: z.number().int().min(1).max(MAX_PARALLEL).optional(), agent: AgentPick.optional(), planner: AgentRef.optional(), checker: AgentRef.optional(), fullAuto: z.boolean().optional(), newProject: z.boolean().optional(), runsWith: RunsWith.optional() })]) },
   // Plan in this conversation (the composer's Plan with Tasks) → the plan.
   'plans.here': { args: z.tuple([z.string().min(1).max(200), autonomy.optional()]) },
   // The draft goes on the board (a new plan, or changes to one). Refused while it has open questions (BLG-8), unless `anyway`.
@@ -127,8 +130,9 @@ export const PLANS_API = {
   'plans.moveChunk': { args: z.tuple([z.string().uuid(), z.number().int().min(0).max(200)]) },
   // There: one piece of it coming in (its number, how many in all, the piece).
   'plans.moveReceive': { args: z.tuple([z.string().uuid(), z.number().int().min(0).max(200), z.number().int().min(1).max(201), z.string().max(2 * 1024 * 1024)]) },
-  // There: every piece is in, landed in that project, paused → the plan (or nothing is left there).
-  'plans.moveLand': { args: z.tuple([z.string().uuid(), z.string().min(1).max(200), move]) },
+  // There: every piece is in, landed in that project (`chats`: a plan in no project), paused → the plan (or nothing is left there).
+  // A plan in several projects: each one's id on the old computer → its id there.
+  'plans.moveLand': { args: z.tuple([z.string().uuid(), z.string().min(1).max(200), move, z.record(z.string().max(200), z.string().min(1).max(200)).optional()]) },
   // Here: the copy runs there; this one becomes its record (its tasks archived, its conversations put away) → the plan.
   'plans.moveDone': { args: z.tuple([id, move.extend({ planId: id.optional() }).strict()]) },
   // There: a landed copy whose move didn't finish, taken back off.

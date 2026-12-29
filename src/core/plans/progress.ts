@@ -1,5 +1,5 @@
 import { type BoardState, type Issue, isOpen, issueById } from '../board/model.js';
-import { type Autonomy, type Combining, type MilestoneAgent, type MilestoneRun, type Plan, type PlanBody, type PlanMerge, type PlanMilestone, type PlanPr, type PlanShipped, type PlanTask, type TaskWatch, autonomyOf, isMultiRepo, milestoneDeps, milestoneRepos, openMilestones, planBranchFor, planPrFor, shipOrder, shippedIn, shownBody, startsByItself } from './model.js';
+import { type Autonomy, type Combining, type MilestoneAgent, type MilestoneRun, type Plan, type PlanBody, type PlanMerge, type PlanMilestone, type PlanPr, type PlanShipped, type PlanTask, type TaskWatch, autonomyOf, milestoneDeps, openMilestones, planBranchFor, planPrFor, planProjects, shipOrder, shippedIn, shownBody, startsByItself } from './model.js';
 import { type RunInfo, type TaskPulse, type WaitingMessage, messageState, pulseOf, pulseWords } from './watchdog.js';
 
 /**
@@ -117,6 +117,14 @@ export const shipRepos = (plan: Plan): readonly ShipRepo[] =>
     return branch ? [{ projectId, branch, ...(pr ? { pr } : {}), ...(shipped ? { shipped } : {}) }] : [];
   });
 
+/** What's left to ship: in one repo its pull request, in several each repo's. */
+function shipping(plan: Plan): { readonly pr?: PlanPr; readonly repos?: readonly ShipRepo[] } {
+  const [sole, ...more] = planProjects(plan);
+  if (more.length) return { repos: shipRepos(plan) };
+  const pr = sole && planPrFor(plan, sole);
+  return pr ? { pr } : {};
+}
+
 export type NextStep =
   | { readonly kind: 'approve' }
   | { readonly kind: 'review_changes' }
@@ -127,8 +135,8 @@ export type NextStep =
   | { readonly kind: 'failed'; readonly milestone: MilestoneView }
   /** A passed milestone merging into the plan's branch; `text`: “Fixing a merge conflict in KLD-9”. */
   | { readonly kind: 'merging'; readonly milestone: MilestoneView; readonly text: string }
-  /** Every milestone passed: the plan's branch waits to reach main (Open PR, or merge it here). */
-  | { readonly kind: 'ship'; readonly branch: string; readonly pr?: Plan['pr']; readonly repos?: readonly ShipRepo[] }
+  /** Every milestone passed: the plan's branch waits to reach main in each of its repos. In one repo: `pr`, its pull request. In several: `repos`. */
+  | { readonly kind: 'ship'; readonly branch: string; readonly pr?: PlanPr; readonly repos?: readonly ShipRepo[] }
   | { readonly kind: 'answer'; readonly tasks: readonly TaskView[] }
   /** Tasks that stopped again after a wake: Resume them, or open their chat. */
   | { readonly kind: 'stalled'; readonly tasks: readonly TaskView[] }
@@ -314,12 +322,17 @@ export function planView(plan: Plan, board: BoardState, live: Live = NOBODY_LIVE
   const openIds = new Set(openMilestones(plan));
   const milestoneTitle = new Map(body.milestones.map((m) => [m.id, m.title]));
 
+  // A milestone's worktrees in other projects (BLG-1184): its agent runs in its own one, so a task there is that agent's.
+  const viaAgent = new Map(Object.values(plan.runs).flatMap((r) => (r?.agent ? (r.agent.along ?? []).map((a) => [a.worktree, r.agent!.worktree] as const) : [])));
   // Pass one: each task's own state from its board task.
   const base = new Map<string, BaseState>();
   for (const m of body.milestones) {
     for (const t of m.tasks) {
       const issue = t.issueId ? issueById(board, t.issueId) : undefined;
-      base.set(t.id, { ...taskState(board, issue, live), ...(issue ? { issue } : {}) });
+      const last = issue?.worktrees.at(-1);
+      const agentIn = last ? viaAgent.get(last) : undefined;
+      const seen = issue && agentIn ? { ...issue, worktrees: [...issue.worktrees.slice(0, -1), agentIn] } : issue;
+      base.set(t.id, { ...taskState(board, seen, live), ...(issue ? { issue } : {}) });
     }
   }
   for (const m of body.milestones) pickUp(plan, m, base, live);
@@ -346,9 +359,8 @@ export function planView(plan: Plan, board: BoardState, live: Live = NOBODY_LIVE
       if (state === 'ready') {
         // Board blockers from outside the plan count too.
         const outside = (own.issue?.blockedBy ?? []).map((id) => issueById(board, id)).filter((i): i is Issue => Boolean(i && i.status !== 'done' && i.status !== 'canceled' && i.status !== 'in_review' && !body.milestones.some((x) => x.tasks.some((y) => y.issueId === i.id))));
-        // Only branches in its own repo can be built on; one in another repo reaches it through that repo's plan branch.
-        const repo = own.issue?.projectId ?? milestoneRepos(plan, m)[0]!;
-        const unmerged = t.blockedBy.filter((b) => finished(b) && !merged(b) && (base.get(b)?.issue?.projectId ?? repo) === repo);
+        // Only what's in its own repo can be built on there: another repo's branch isn't in it.
+        const unmerged = t.blockedBy.filter((b) => finished(b) && !merged(b) && base.get(b)?.issue?.projectId === own.issue?.projectId);
         if (!openIds.has(m.id) && !plan.runs[m.id]?.passedAt) {
           state = 'later';
           const waits = milestoneDeps(body, m).filter((d) => !plan.runs[d]?.passedAt);
@@ -364,7 +376,8 @@ export function planView(plan: Plan, board: BoardState, live: Live = NOBODY_LIVE
           from = base.get(unmerged[0]!)?.issue?.branch;
         }
         // Nothing unmerged to build on: the plan's branch as it is now (earlier milestones merged in).
-        const repoBranch = planBranchFor(plan, repo);
+        const repo = own.issue?.projectId ?? t.project;
+        const repoBranch = repo && planBranchFor(plan, repo);
         if (state === 'ready' && !from && !froms && repoBranch) from = repoBranch;
         // Being combined right now: shown as under way, never as waiting in silence.
         combining = state === 'ready' ? plan.combining?.[t.id] : undefined;
@@ -451,7 +464,7 @@ function nextStep(plan: Plan, v: Omit<PlanView, 'next'>): NextStep {
   if (plan.status === 'done') {
     if (plan.draft) return { kind: 'review_changes' };
     // Its work is on the plan's branch, not in main yet.
-    if (plan.branch && !plan.shipped && v.milestones.some((m) => m.tasks.some((t) => t.state === 'planned'))) return { kind: 'ship', branch: plan.branch, ...(plan.pr ? { pr: plan.pr } : {}), ...(isMultiRepo(plan) ? { repos: shipRepos(plan) } : {}) };
+    if (plan.branch && !plan.shipped && v.milestones.some((m) => m.tasks.some((t) => t.state === 'planned'))) return { kind: 'ship', branch: plan.branch, ...shipping(plan) };
     return { kind: 'done' };
   }
   if (plan.draft) return { kind: 'review_changes' };
@@ -534,6 +547,8 @@ export function overlaps(view: PlanView): ReadonlyArray<readonly [TaskView, Task
     for (let j = i + 1; j < busy.length; j++) {
       const a = busy[i]!;
       const b = busy[j]!;
+      // The same path in two repos is two files.
+      if (a.task.project !== b.task.project) continue;
       const shared = (a.task.touches ?? []).filter((x) => (b.task.touches ?? []).some((y) => x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`)));
       if (shared.length) out.push([a, b, shared]);
     }

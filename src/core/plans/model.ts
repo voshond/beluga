@@ -79,6 +79,8 @@ export interface PlanTask {
   readonly touches?: readonly string[];
   /** Who works on it: your Claude (the default) or you. */
   readonly assignee?: 'claude' | 'me';
+  /** The project (repo) it runs in, by id. Only a draft's task may have none yet: the plan can't be approved until each has one. */
+  readonly project?: string;
   /** Yours (assignee "me"): what you're asked when it's ready, in the plan's conversation (see decisions.ts). */
   readonly decision?: PlanDecision;
   /** Its task on the board, once the plan is approved. */
@@ -159,8 +161,8 @@ export interface PlanMilestone {
    * from its tasks' blockers in other milestones; empty, it runs alongside from the start.
    */
   readonly dependsOn?: readonly string[];
-  /** The repos it works in (project ids, from the plan's): absent or empty, the plan's primary. */
-  readonly repos?: readonly string[];
+  /** Repos it works in beside those of its tasks (project ids): its agent has a worktree there too. */
+  readonly also?: readonly string[];
   /**
    * Its own builder (BLG-1558): the agent and model its one worktree starts on, the same shape as
    * the plan's builder (`Plan.agent`; effort is left to Settings). None: the plan's builder.
@@ -244,7 +246,7 @@ export interface PlanBody {
   readonly decisions?: readonly PlanDecisionEntry[];
   /** What's still to be settled: the plan can't be approved while one is open. */
   readonly openQuestions?: readonly string[];
-  /** A draft's changes to the plan's repos (never on an approved body: approving applies them to `Plan.repos`). */
+  /** A draft's changes to the plan's repos (never on an approved body: approving applies them to `Plan.picked`). The repos its tasks name need none. */
   readonly repoChanges?: readonly PlanRepoChange[];
 }
 
@@ -318,6 +320,8 @@ export interface MilestoneRun {
    * agent starts from the branch its agent there left (its work so far), not from the plan's.
    */
   readonly resumeFrom?: string;
+  /** The same, for each repo the milestone was at work in (by project id). */
+  readonly resumeIn?: Readonly<Record<string, string>>;
   /** Built on another computer (BLG-1559): where, and how far (see remote-milestone.ts). */
   readonly away?: MilestoneAway;
 }
@@ -373,17 +377,36 @@ export interface MilestoneAgent {
   readonly at: number;
   /** Plan task ids handed to it so far (more come when a check adds fix tasks). */
   readonly tasks: readonly string[];
-  /** A milestone across repos: its worktrees in the other repos (it edits them too), each merged into its repo's plan branch. */
+  /** Its worktrees in the milestone's other repos (BLG-1184): the same agent works in them too. */
   readonly along?: readonly MilestoneAlong[];
   /** Worktrees being made in other repos, by repo: the id each gets (BLG-1715). A try after a failure or a restart takes that one. */
   readonly making?: Readonly<Record<string, string>>;
 }
 
-/** A milestone agent's worktree in one of its other repos. */
+/** A milestone's worktree in another repo than its agent's own one (BLG-1184). */
 export interface MilestoneAlong {
-  readonly projectId: string;
+  readonly project: string;
   readonly worktree: string;
   readonly branch?: string;
+}
+
+/** How the plan's work stands in one of its repos (BLG-1184): each repo has its own pull request, merge of main and way into main. */
+export interface PlanAlong {
+  /** The pull request of the plan's branch into main there, as last seen. */
+  readonly pr?: PlanPr;
+  /** The plan's work reached main there. */
+  readonly shipped?: PlanShipped;
+  /**
+   * Its earlier rounds' pull requests there (merged already): work merged into the plan's branch after
+   * it reached main goes in a new one, and finding one of these again ships none of it.
+   */
+  readonly shippedBefore?: readonly number[];
+  /** Main being merged into the plan's branch there (its PR conflicted with main), or stopped at a conflict for the agent to fix. */
+  readonly mainMerge?: PlanMainMerge;
+  /** The plan's branch pushed to an origin that isn't GitHub (cnb.cool, GitLab…), and where its merge request is opened. */
+  readonly published?: PlanPublished;
+  /** The project's own last step ran there (beluga.json "planDone"), and nothing was merged into the branch there since. */
+  readonly lastStepAt?: number;
 }
 
 /** The plan's branch as last pushed to an origin that isn't GitHub. */
@@ -414,7 +437,6 @@ export interface PlanMainMerge {
   readonly at: number;
   /** What was merged in ("origin/main"). */
   readonly main: string;
-  readonly projectId?: string;
   readonly conflict?: {
     readonly at: number;
     readonly dir: string;
@@ -461,11 +483,11 @@ export interface PlanMerge {
   readonly conflict?: {
     readonly at: number;
     readonly dir: string;
+    /** The repo it's in (none: from before this was kept). */
+    readonly project?: string;
     /** The branch that conflicted, and its task's key. */
     readonly merging: string;
     readonly key?: string;
-    /** The repo it conflicts in (project id); absent, the plan's primary. */
-    readonly projectId?: string;
     readonly files: readonly string[];
     /** Claude was asked and it's still there: it waits for you. */
     readonly stuck?: boolean;
@@ -543,16 +565,21 @@ export type PlanStatus = 'draft' | 'active' | 'done';
 
 export interface Plan {
   readonly id: string;
-  /** Its primary repo. */
-  readonly projectId: string;
-  /** Every repo it covers (project ids, primary first); absent, only projectId. */
-  readonly repos?: readonly string[];
   /** Another of your devices asked for it, over a device link (BLG-1340): that device owns it. */
   readonly askedBy?: AskedBy;
-  /** A plan across repos: the board its tasks go on (one covering its repos, BLG-12); absent, each repo's own. */
-  readonly board?: string;
-  /** The conversation it's planned and run from (`ws:<id>`): its head Claude. */
+  /** Projects picked or tagged for it (New Plan, a draft's approved repo changes): its agent is told them. Its repos are still those of its tasks (planProjects). */
+  readonly picked?: readonly string[];
+  /** The conversation it belongs to, planned and run from there (`ws:<id>`): its head Claude. */
   readonly home: string;
+  /**
+   * The project its conversation is in (none: a chat in no project): what a task that names no
+   * project is given. A suggestion only: the plan's repos are the repos of its tasks (planProjects).
+   */
+  readonly defaultProject?: string;
+  /** Kept the way this Beluga keeps it, each repo's state in `along` (see legacy.ts for how older ones did). */
+  readonly perRepo?: true;
+  /** The board its tasks and epics are on, chosen when it's first approved: they stay together there when it gains a repo. */
+  readonly board?: string;
   readonly status: PlanStatus;
   /**
    * What you asked for, in your own words (BLG-3): the New Plan box, or what you said in its
@@ -592,25 +619,16 @@ export interface Plan {
   readonly watch?: Readonly<Record<string, TaskWatch>>;
   /** Its branch (plan/<slug>, from main): every task starts from it, passed milestones merge into it, and it ends as one PR. */
   readonly branch?: string;
-  /** A plan across repos: each repo's plan/<slug> (by project id; the primary's is `branch` too). Absent: only `branch`, in the primary. */
+  /** Where that branch is, by project id: a Plastic project's has a name of its own. None kept: from before, in its one repo. */
   readonly branches?: Readonly<Record<string, string>>;
   /** Passed milestones being merged into the branch (by milestone id). */
   readonly merging?: Readonly<Record<string, PlanMerge>>;
-  /** Main being merged into the plan's branch (its PR conflicted with main), or stopped at a conflict for Claude to fix. */
-  readonly mainMerge?: PlanMainMerge;
-  /** The branch's pull request into main, as last seen. */
-  readonly pr?: PlanPr;
-  readonly prs?: Readonly<Record<string, PlanPr>>;
+  /** It's in main, in every one of its repos. */
   readonly shipped?: PlanShipped;
-  readonly shippedIn?: Readonly<Record<string, PlanShipped>>;
-  /** The plan's branch pushed to a repo's origin that isn't GitHub (cnb.cool, GitLab…), by project id, and where its merge request is opened. */
-  readonly published?: Readonly<Record<string, PlanPublished>>;
+  /** How its work stands in each of its repos, by project id. */
+  readonly along?: Readonly<Record<string, PlanAlong>>;
+  /** Merge All under way across its repos, in order (see shipOrder); `auto`: each merges once its checks pass. */
   readonly mergeAll?: { readonly at: number; readonly auto: boolean };
-  /**
-   * The pull requests of its earlier rounds to main (merged already): work merged into its branch
-   * after it reached main goes in a new one, and finding one of these again ships none of it.
-   */
-  readonly shippedBefore?: readonly number[];
   /** Plans that ran before they had a branch were caught up once (passed milestones merged into one). */
   readonly caughtUp?: boolean;
   /**
@@ -898,56 +916,57 @@ export function planTaskOfIssue(state: PlansState, issueId: string): { readonly 
   return undefined;
 }
 
-export const planRepos = (plan: Pick<Plan, 'projectId' | 'repos'>): readonly string[] => [...new Set([plan.projectId, ...(plan.repos ?? [])])];
+/** What says which repos a plan has to do with. */
+type Placed = Pick<Plan, 'body' | 'draft' | 'along' | 'defaultProject' | 'picked'>;
 
-export const isMultiRepo = (plan: Pick<Plan, 'projectId' | 'repos'>): boolean => planRepos(plan).length > 1;
+/** The repos a plan covers: those it works in (before it's approved: its chat's), its chat's project first, and those picked for it. */
+export function planRepos(plan: Placed): readonly string[] {
+  const works = planProjects(plan);
+  const home = plan.defaultProject && (!works.length || works.includes(plan.defaultProject)) ? plan.defaultProject : undefined;
+  return unique([home, ...works, ...(plan.picked ?? [])]);
+}
 
-/** The repos `changes` make of `base` (primary first, and never dropped). */
+export const isMultiRepo = (plan: Placed): boolean => planRepos(plan).length > 1;
+
+/** The repos `changes` make of `base`. */
 export function reposWith(base: readonly string[], changes: readonly PlanRepoChange[] | undefined): readonly string[] {
   const dropped = new Set((changes ?? []).filter((c) => c.change === 'drop').map((c) => c.repo));
   const added = (changes ?? []).filter((c) => c.change === 'add').map((c) => c.repo);
-  return [...new Set([...base.filter((r, i) => i === 0 || !dropped.has(r)), ...added])];
+  return [...new Set([...base.filter((r) => !dropped.has(r)), ...added])];
 }
 
-/** The repos a plan covers once its draft is approved: what the draft's milestones may name (BLG-29). */
-export const proposedRepos = (plan: Pick<Plan, 'projectId' | 'repos' | 'draft'>): readonly string[] => reposWith(planRepos(plan), plan.draft?.repoChanges);
-
-/** The plan's repos as its draft would make them: for what's drawn and checked while drafting. */
-export const draftRepoPlan = (plan: Pick<Plan, 'projectId' | 'repos' | 'draft'>): Pick<Plan, 'projectId' | 'repos'> => ({ projectId: plan.projectId, repos: proposedRepos(plan) });
-
-/** A repo's plan branch: its own, else (plans from before branches per repo) `branch` for the primary. */
-export const planBranchFor = (plan: Pick<Plan, 'projectId' | 'branch' | 'branches'>, projectId: string): string | undefined =>
-  plan.branches?.[projectId] ?? (projectId === plan.projectId ? plan.branch : undefined);
-
-export function milestoneRepos(plan: Pick<Plan, 'projectId' | 'repos'>, milestone: Pick<PlanMilestone, 'repos'> | undefined): readonly string[] {
-  const all = planRepos(plan);
-  const named = (milestone?.repos ?? []).filter((r) => all.includes(r));
-  return named.length ? [...new Set(named)] : [plan.projectId];
+/** The plan as its draft would make it: for what's drawn and checked while drafting (BLG-29). */
+export function draftRepoPlan(plan: Placed): Placed {
+  if (!plan.draft) return plan;
+  return { ...plan, body: plan.draft, picked: reposWith(plan.picked ?? [], plan.draft.repoChanges) };
 }
 
-export const planPrFor = (plan: Pick<Plan, 'projectId' | 'pr' | 'prs'>, projectId: string): PlanPr | undefined =>
-  plan.prs?.[projectId] ?? (projectId === plan.projectId ? plan.pr : undefined);
+/** The repos a plan covers once its draft is approved. */
+export const proposedRepos = (plan: Placed): readonly string[] => planRepos(draftRepoPlan(plan));
 
-/** Every pull request a plan has, by the project it is in (the primary's too). */
-export const planPrs = (plan: Pick<Plan, 'projectId' | 'pr' | 'prs'>): ReadonlyArray<{ readonly project: string; readonly pr: PlanPr }> => {
-  const byProject = { ...(plan.pr ? { [plan.projectId]: plan.pr } : {}), ...plan.prs };
-  return Object.entries(byProject).map(([project, pr]) => ({ project, pr }));
-};
+/** The repos a milestone works in: its tasks' in their order, then any other it names; with none said, where the plan is filed. */
+export function milestoneRepos(plan: Placed, milestone: Pick<PlanMilestone, 'also' | 'tasks'> | undefined): readonly string[] {
+  const named = milestone ? bodyRepos([milestone]) : [];
+  const filed = named.length ? undefined : filedUnder(plan);
+  return filed ? [filed] : named;
+}
 
-/** The merge of main into the plan's branch under way, and the repo it's in. */
-export const planMainMerge = (plan: Pick<Plan, 'projectId' | 'mainMerge'>): { readonly project: string; readonly merge: PlanMainMerge } | undefined =>
-  plan.mainMerge ? { project: plan.mainMerge.projectId ?? plan.projectId, merge: plan.mainMerge } : undefined;
+/** The plan's branch in a repo, once it's there. */
+export const planBranchFor = (plan: Pick<Plan, 'body' | 'along' | 'branch' | 'branches'>, project: string): string | undefined =>
+  plan.branches ? plan.branches[project] : planProjects(plan).length < 2 ? plan.branch : undefined;
 
-export const shippedIn = (plan: Pick<Plan, 'projectId' | 'repos' | 'shipped' | 'shippedIn'>, projectId: string): PlanShipped | undefined =>
-  plan.shipped ?? plan.shippedIn?.[projectId];
+export const planPrFor = (plan: Pick<Plan, 'along'>, project: string): PlanPr | undefined => plan.along?.[project]?.pr;
+
+export const shippedIn = (plan: Pick<Plan, 'shipped' | 'along'>, project: string): PlanShipped | undefined => plan.along?.[project]?.shipped ?? plan.shipped;
 
 export const prRef = (pr: Pick<PlanPr, 'number' | 'url'>): string => {
   const m = /github\.com\/([^/]+)\/([^/]+)\/pull\//.exec(pr.url);
   return m ? `${m[1]}/${m[2]}#${pr.number}` : `#${pr.number}`;
 };
 
-export function shipOrder(plan: Pick<Plan, 'projectId' | 'repos' | 'body'>): readonly string[] {
-  const repos = planRepos(plan);
+/** The plan's repos in the order they merge into main: what another repo's milestone builds on goes first. */
+export function shipOrder(plan: Placed): readonly string[] {
+  const repos = planProjects(plan);
   const upstream = new Map(repos.map((r) => [r, new Set<string>()]));
   const milestones = plan.body?.milestones ?? [];
   const byId = new Map(milestones.map((m) => [m.id, m]));
@@ -962,8 +981,7 @@ export function shipOrder(plan: Pick<Plan, 'projectId' | 'repos' | 'body'>): rea
     const left = repos.filter((r) => !order.includes(r));
     order.push(left.find((r) => [...upstream.get(r)!].every((u) => order.includes(u))) ?? left[0]!);
   }
-  const touched = new Set(milestones.flatMap((m) => milestoneRepos(plan, m)));
-  return touched.size ? order.filter((r) => touched.has(r)) : [plan.projectId];
+  return order;
 }
 
 /** How the plan runs as a whole: on Full Autopilot it's Autopilot, whatever was picked before. */
@@ -1062,7 +1080,7 @@ export function diffBodies(before: PlanBody | undefined, after: PlanBody | undef
     const b = now.get(id)!;
     return a && (a.milestone.id !== b.milestone.id || taskSignature(a.task) !== taskSignature(b.task));
   });
-  const ms = (b: PlanBody | undefined): string => (b?.milestones ?? []).map((m) => `${m.id}\0${m.title}\0${m.goal ?? ''}\0${m.criteria.join('\0')}\0${m.dependsOn?.join(',') ?? '-'}\0${m.repos?.join(',') ?? '-'}`).join('\n');
+  const ms = (b: PlanBody | undefined): string => (b?.milestones ?? []).map((m) => `${m.id}\0${m.title}\0${m.goal ?? ''}\0${m.criteria.join('\0')}\0${m.dependsOn?.join(',') ?? '-'}\0${m.also?.join(',') ?? '-'}`).join('\n');
   const milestones = ms(before) === ms(after) ? 0 : Math.max(1, Math.abs((after?.milestones.length ?? 0) - (before?.milestones.length ?? 0)));
   const notes = (b: PlanBody | undefined): Set<string> => new Set([...activeDecisions(b).map((d) => JSON.stringify(d)), ...(b?.openQuestions ?? []).map((q) => `?${q}`)]);
   const was = notes(before);
@@ -1078,3 +1096,52 @@ export function taskSignature(t: PlanTask): string {
 }
 
 export const isEmptyDiff = (d: PlanDiff): boolean => !d.added.length && !d.changed.length && !d.removed.length && !d.milestones && !d.decisions && !d.repos;
+
+/** The tasks a worktree is made for: not yours (a decision), unless there is nothing else. */
+const workOf = (tasks: readonly PlanTask[]): readonly PlanTask[] => {
+  const work = tasks.filter((t) => t.assignee !== 'me');
+  return work.length ? work : tasks;
+};
+
+const unique = (ids: ReadonlyArray<string | undefined>): string[] => [...new Set(ids.filter((x): x is string => Boolean(x)))];
+
+/** The repos these milestones work in: their tasks', then any other they name. */
+const bodyRepos = (milestones: ReadonlyArray<Pick<PlanMilestone, 'tasks' | 'also'>>): string[] =>
+  unique([...workOf(milestones.flatMap((m) => m.tasks)).map((t) => t.project), ...milestones.flatMap((m) => m.also ?? [])]);
+
+/**
+ * A plan's repos (project ids): the repos its approved milestones work in, in the plan's order, and
+ * any other its work was merged in already. None is the plan's main one.
+ */
+export const planProjects = (plan: Pick<Plan, 'body' | 'along'>): string[] => unique([...bodyRepos(plan.body?.milestones ?? []), ...Object.keys(plan.along ?? {})]);
+
+/** Every project a plan has to do with, for lists and scopes: the one its chat is in, those picked for it, and those its tasks name (a draft's too). */
+export const planPlaces = (plan: Placed): string[] =>
+  unique([plan.defaultProject, ...planProjects(plan), ...bodyRepos(plan.draft?.milestones ?? []), ...allTasks(plan.body).map((t) => t.task.project), ...allTasks(plan.draft).map((t) => t.task.project), ...(plan.picked ?? [])]);
+
+/** The project whose default subscription a plan-wide agent pick starts from: the one it has to do with, none when there are several. */
+export function planSubscriptionProject(plan: Placed | undefined): string | undefined {
+  const projects = plan ? planPlaces(plan) : [];
+  return projects.length === 1 ? projects[0] : undefined;
+}
+
+/**
+ * One project to file something under that is the whole plan's and no repo's (its epics, a
+ * conversation that reviews it): its chat's when the plan works there, else the first it works in.
+ */
+export function filedUnder(plan: Placed): string | undefined {
+  const repos = planProjects(plan);
+  return plan.defaultProject && (!repos.length || repos.includes(plan.defaultProject)) ? plan.defaultProject : (repos[0] ?? planPlaces(plan)[0]);
+}
+
+/** A body's tasks with no repo yet: the plan can't be approved until there are none. */
+export const tasksWithoutProject = (body: PlanBody | undefined): readonly PlanTask[] => allTasks(body).flatMap(({ task }) => (task.project ? [] : [task]));
+
+/** A plan's pull requests, one per repo that has one. */
+export const planPrs = (plan: Pick<Plan, 'along'>): ReadonlyArray<{ readonly project: string; readonly pr: PlanPr }> => Object.entries(plan.along ?? {}).flatMap(([project, a]) => (a.pr ? [{ project, pr: a.pr }] : []));
+
+/** A merge of main into the plan's branch under way in one of its repos (one stopped at a conflict first). */
+export function planMainMerge(plan: Pick<Plan, 'along'>): { readonly project: string; readonly merge: PlanMainMerge } | undefined {
+  const all = Object.entries(plan.along ?? {}).flatMap(([project, a]) => (a.mainMerge ? [{ project, merge: a.mainMerge }] : []));
+  return all.find((m) => m.merge.conflict?.stuck) ?? all.find((m) => m.merge.conflict) ?? all[0];
+}

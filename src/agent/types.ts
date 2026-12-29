@@ -432,6 +432,8 @@ export interface PlanTools {
   ask?(input: PlanAskInput): string;
   /** Hand work outside this milestone's tasks back to the plan's head (BLG-7). */
   handback?(what: string, why: string): string;
+  /** Make a new, empty project for work that is one (its folder named from `name`) → what it's called and where it is. */
+  newProject?(name: string): Promise<string>;
   /** chatPlans: make this chat the home of a new draft plan (a follow-up turn writes it). */
   open?(): string;
   /** chatPlans: close this chat's current plan (kept, read-only). */

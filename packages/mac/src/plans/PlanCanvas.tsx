@@ -14,7 +14,7 @@ import { type ElkInput, type ElkOutput, type Placed, type Point, type Route, pla
 import { layout } from '../components/graph/layout.js';
 import { useSharpZoom } from '../components/graph/sharp-zoom.js';
 import { breath, turn, useLive } from '../lib/live-motion.js';
-import { MILESTONE_STATE, type MilestoneJoin, type PlanGraphShape, TASK_STATE, changeMarks, gateId, graphShape, groupId, lockWords, milestoneJoin, milestoneLink, milestoneNowWords, repoProgress, startingMilestones, taskNodeId, taskWords, waitingMilestones } from './plans-model.js';
+import { MILESTONE_STATE, type MilestoneJoin, type PlanGraphShape, TASK_STATE, changeMarks, gateId, graphShape, groupId, lockWords, milestoneJoin, milestoneLink, milestoneNowWords, repoProgress, startingMilestones, taskNodeId, taskWords, tasksSayProject, waitingMilestones } from './plans-model.js';
 import { type Box, COMPACT_STATES, FOLDS_KEY, type Folds, GLIDE_MS, type Lane, MILESTONE, type MilestoneFrame, PLAN_GAPS, acrossShown, arrowHead, firstFraming, framing, isFolded, joinAt, labelAt, milestoneAnchors, milestoneFrame, milestoneHeadWidth, milestoneRoute, panLimits, placeInLanes, placeMilestones, TASK_CARD, readFolds, taskSize, taskWidth, withFold, zoomStep } from './plan-layout.js';
 import { type Collapsed, type Column, type ColumnKind, LIST, type OpenLists, type Spot, atWork, atWorkFold, collapse, columnsOf, isLong, stay, taskSteps } from './plan-collapse.js';
 import { measureText } from './measure-text.js';
@@ -52,6 +52,8 @@ interface TaskData extends Record<string, unknown> {
   readonly quietAgent?: boolean;
   /** In a milestone that can collapse: which of its shapes it has now (it turns from one into the other). */
   readonly shape?: TaskShape;
+  /** Each card says its project (see tasksSayProject). */
+  readonly sayProject?: boolean;
 }
 interface TaskShape {
   readonly form: 'card' | 'slim' | 'row';
@@ -63,7 +65,7 @@ interface TaskShape {
 interface MilestoneData extends Record<string, unknown> {
   readonly view: MilestoneView;
   /** The plan's repos (its chip names the milestone's, on a plan across repos). */
-  readonly plan: Pick<PlanView['plan'], 'projectId' | 'repos'>;
+  readonly plan: PlanView['plan'];
   readonly current: boolean;
   readonly folded: boolean;
   /** What it waits on that hasn't passed yet (titles): locked until they do. */
@@ -267,6 +269,7 @@ function Canvas({ view, keys, selected, onSelect, onStart, startable, readOnly =
   // window's language: ELK sizes them.
   const quietAgents = usePlanAgentsQuiet(view);
   const agentWords = useTaskAgentWords(quietAgents);
+  const sayProject = tasksSayProject(view.plan);
   const widthKey = useMemo(
     () =>
       JSON.stringify(
@@ -507,7 +510,7 @@ function Canvas({ view, keys, selected, onSelect, onStart, startable, readOnly =
           ...hidden,
           // Past the end of a list: unseen at its “N more” until you open it.
           ...(spot?.tucked && !away ? { className: c.tucked, focusable: false, domAttributes: { 'aria-hidden': true } } : {}),
-          data: { view: t, ...(shape ? { shape } : {}), ...(key ? { key } : {}), ...(mark ? { mark } : {}), canStart: startable.has(t.task.id), onStart, selected: selected === t.task.id, linked: linked.has(taskNodeId(t.task.id)), ...(quietAgents ? { quietAgent: true } : {}) },
+          data: { view: t, ...(shape ? { shape } : {}), ...(key ? { key } : {}), ...(mark ? { mark } : {}), canStart: startable.has(t.task.id), onStart, selected: selected === t.task.id, linked: linked.has(taskNodeId(t.task.id)), ...(quietAgents ? { quietAgent: true } : {}), ...(sayProject ? { sayProject: true } : {}) },
         });
       }
       const gate = laid.places.get(gateId(id));
@@ -516,7 +519,7 @@ function Canvas({ view, keys, selected, onSelect, onStart, startable, readOnly =
       }
     }
     return out;
-  }, [laid, view, byMs, folded, keys, marks, selected, linked, startable, onStart, onFold, starting, quietAgents, readOnly, long, working, collapsed, packs, widthKey, onCollapse, onList]);
+  }, [laid, view, byMs, folded, keys, marks, selected, linked, startable, onStart, onFold, starting, quietAgents, sayProject, readOnly, long, working, collapsed, packs, widthKey, onCollapse, onList]);
 
   const edges = useMemo<PlanEdge[]>(() => {
     if (!laid) return [];

@@ -52,7 +52,7 @@ describe('Advanced Planning on the phone (BLG-69)', () => {
     const store = state();
     const plan = {
       id: 'pl_pk',
-      projectId: 'p1',
+      defaultProject: 'p1',
       home: 'ws:w1',
       status: 'draft',
       draft: {

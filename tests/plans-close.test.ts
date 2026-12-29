@@ -54,9 +54,9 @@ describe('closing a plan', () => {
     const t = setup();
     const plan = t.plans.create({ projectId: 'api', home: 'ws:main' }, me);
     t.plans.close(plan.id, me);
-    expect(t.plans.setBranch(plan.id, 'plan/x', true).branch).toBe('plan/x');
-    expect(t.plans.setPr(plan.id, { number: 2, url: 'https://github.com/bob/api/pull/2', state: 'OPEN', title: 'x', draft: false, checks: 'none' }).pr?.number).toBe(2);
-    expect(t.plans.setPublished(plan.id, 'api', 'https://cnb.cool/bob/api').published?.api?.url).toBe('https://cnb.cool/bob/api');
+    expect(t.plans.setBranch(plan.id, 'plan/x', true, 'api').branch).toBe('plan/x');
+    expect(t.plans.setPr(plan.id, 'api', { number: 2, url: 'https://github.com/bob/api/pull/2', state: 'OPEN', title: 'x', draft: false, checks: 'none' }).along?.api?.pr?.number).toBe(2);
+    expect(t.plans.setPublished(plan.id, 'api', 'https://cnb.cool/bob/api').along?.api?.published?.url).toBe('https://cnb.cool/bob/api');
     expect(t.plans.note(plan.id, 'note', 'kept', me).activity.at(-1)).toMatchObject({ text: 'kept' });
   });
 

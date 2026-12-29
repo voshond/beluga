@@ -1,16 +1,17 @@
 import type { Board } from '../board/board.js';
 import { criteria, criterionLine } from '../board/criteria.js';
 import { labelsFor } from '../board/labels.js';
-import { type Actor, type Assignee, type BriefSection, type Issue, boardOf, isOpen, reposOf } from '../board/model.js';
+import { type Actor, type Assignee, type BriefSection, type Issue, boardOf, isOpen, isOwnBoard, reposOf } from '../board/model.js';
 import { PlanError } from './edit.js';
-import { type Plan, type PlanBody, type PlanTask, allTasks, decisionLines, diffBodies, milestoneDeps, milestoneRepos, planRepos, taskById } from './model.js';
+import { type Plan, type PlanBody, type PlanTask, allTasks, decisionLines, diffBodies, filedUnder, milestoneDeps, taskById, tasksWithoutProject } from './model.js';
 
 /**
  * Approving a plan: its draft goes on the board. New tasks are made (in the plan's milestone, its
  * sub-tasks and blockers wired up), tasks that changed are rewritten (ticks kept), and tasks taken
  * out are canceled. Tasks of milestones that can be worked on now (what they build on has passed)
  * are Ready (todo); the others wait in the Backlog. Started work keeps its status, unless the plan now
- * has it wait on work that isn't finished: then it's Ready again, waiting for that. → the plan as approved, each task with its board task.
+ * has it wait on work that isn't finished: then it's Ready again, waiting for that. New tasks go on
+ * `boardId` (the plan's board, see planBoard), wherever they run. → the plan as approved, each task with its board task.
  */
 
 export interface ApplyActors {
@@ -42,18 +43,6 @@ const inPlanSet = (board: Board, issue: Issue, labels: readonly string[]): strin
 };
 
 /**
- * The board a plan across repos puts its tasks on: none (BLG-34), so each task goes on the board of
- * the repo it runs in, and the plan is the view across them. A plan given a board of its own before
- * (BLG-12) keeps it while it still covers the plan's repos; once it doesn't, it's let go and new tasks
- * go on their repos' boards (those already made stay where they are).
- */
-export function planBoard(plan: Plan, board: Board): string | undefined {
-  if (!plan.board) return undefined;
-  const state = board.state();
-  return state.projects[plan.board] && planRepos(plan).every((r) => reposOf(state, plan.board!).includes(r)) ? plan.board : undefined;
-}
-
-/**
  * Who does a board task the plan takes in (or changes) is the plan's call. A task of the board
  * is often yours only as its owner (a worktree's task is assigned to you), and a task given to a
  * person never gets a worktree: it would come back to you as a decision card to click Done on, with
@@ -67,19 +56,60 @@ function assignFor(task: PlanTask, issue: Issue, me: Assignee, changed: boolean)
   return mine ? { assignee: null } : {};
 }
 
-export function applyDraft(plan: Plan, board: Board, actors: ApplyActors): Applied {
+/** Why a draft can't be approved yet: the tasks with no repo, by name (undefined: each has one). */
+export function unplaced(body: PlanBody | undefined): string | undefined {
+  const tasks = tasksWithoutProject(body);
+  if (!tasks.length) return undefined;
+  const names = tasks.slice(0, 6).map((t) => `“${t.title}”`).join(', ') + (tasks.length > 6 ? ` and ${tasks.length - 6} more` : '');
+  return `${names} ${tasks.length === 1 ? 'has no project to run in' : 'have no project to run in'}: pick one for ${tasks.length === 1 ? 'it' : 'each'} first (Runs In, in the task’s ••• menu in the List), or tell the plan’s agent where ${tasks.length === 1 ? 'it goes' : 'they go'}`;
+}
+
+/** At most this much of a plan's title names the board made for it. */
+const MAX_BOARD_NAME = 48;
+
+/**
+ * The board a plan's tasks go on: the one it has (kept when it gains a repo: its board covers that one
+ * too from then on, and nobody's other tasks move), or where its epics went when you deleted that one. Else, for one repo, that repo's; for several, one
+ * that covers them all: the one covering the fewest others, or a new one named from the plan.
+ * None: a plan across repos approved with each task on its own repo's board (BLG-34) goes on that way.
+ */
+export function planBoard(plan: Plan, board: Board): string | undefined {
+  if (plan.body && !plan.board) return undefined;
+  const { projects } = board.state();
+  if (plan.board && (!isOwnBoard(plan.board) || projects[plan.board])) return plan.board;
+  const epic = plan.epics && board.get(plan.epics.plan);
+  if (epic) return boardOf(epic);
+  const body = plan.draft ?? plan.body;
+  return boardFor(allTasks(body).flatMap((t) => (t.task.project ? [t.task.project] : [])), body?.title, board) ?? filedUnder(plan);
+}
+
+/** The board for work in these repos (see planBoard): a new one is named `title`. None for no repo. */
+export function boardFor(projectIds: readonly string[], title: string | undefined, board: Board): string | undefined {
+  const { projects } = board.state();
+  const repos = [...new Set(projectIds)];
+  if (repos.length < 2) return repos[0];
+  const fits = Object.keys(projects)
+    .map((id) => ({ id, covers: reposOf({ projects }, id) }))
+    .filter((b) => repos.every((r) => b.covers.includes(r)))
+    .sort((a, b) => a.covers.length - b.covers.length || Number(isOwnBoard(b.id)) - Number(isOwnBoard(a.id)));
+  return fits[0]?.id ?? board.createBoard({ name: (title || 'Plan').slice(0, MAX_BOARD_NAME).trim(), repos });
+}
+
+export function applyDraft(plan: Plan, board: Board, actors: ApplyActors, boardId?: string): Applied {
   const linked = new Map<string, string>();
   try {
-    return applyInto(plan, board, actors, linked);
+    return applyInto(plan, board, actors, linked, boardId);
   } catch (err) {
     throw new ApplyError(err instanceof Error ? err.message : String(err), linked);
   }
 }
 
-function applyInto(plan: Plan, board: Board, actors: ApplyActors, linked: Map<string, string>): Applied {
+function applyInto(plan: Plan, board: Board, actors: ApplyActors, linked: Map<string, string>, boardId?: string): Applied {
   const draft = plan.draft;
   if (!draft) throw new PlanError('There are no changes to approve');
   if (!draft.milestones.length || !allTasks(draft).length) throw new PlanError('The plan has no tasks yet: ask your agent to write it first');
+  const missing = unplaced(draft);
+  if (missing) throw new PlanError(missing);
   const diff = diffBodies(plan.body, draft);
   const passed = (id: string): boolean => Boolean(plan.runs[id]?.passedAt);
   const waiting = new Set(draft.milestones.filter((m) => !passed(m.id) && !milestoneDeps(draft, m).every(passed)).map((m) => m.id));
@@ -97,20 +127,20 @@ function applyInto(plan: Plan, board: Board, actors: ApplyActors, linked: Map<st
     // Yours is assigned to you; Claude's is no one's (a task is for a person, BLG-278): who's on it shows while it runs.
     const assignee = task.assignee === 'me' ? actors.me : undefined;
     let existing = issueOf.get(task.id);
-    const repo = milestoneRepos(plan, milestone)[0]!;
-    // On its repos' own boards (BLG-34) a task not started yet that follows its milestone to another
+    // On its repos' own boards (BLG-34) a task not started yet that moves to another
     // repo is made again on that repo's board (a task's key is its board's); the old one is canceled.
-    if (existing && !plan.board && existing.projectId !== repo && (existing.status === 'todo' || existing.status === 'backlog')) {
+    if (existing && !boardId && existing.projectId !== task.project && (existing.status === 'todo' || existing.status === 'backlog')) {
       board.update(existing.id, { status: 'canceled' }, actors.by);
-      board.setPlan(existing.id, undefined, actors.by, 'its milestone moved to another repo: a task on that repo’s board takes over');
+      board.setPlan(existing.id, undefined, actors.by, 'it moved to another repo: a task on that repo’s board takes over');
       issueOf.delete(task.id);
       existing = undefined;
     }
     if (!existing) {
       const made = board.create(
         {
-          projectId: repo,
-          ...(plan.board ? { board: plan.board } : {}),
+          // It sits on the plan's board, and runs in its own repo (BLG-1183).
+          projectId: task.project!,
+          ...(boardId && boardId !== task.project ? { board: boardId } : {}),
           title: task.title,
           status: fresh,
           ...(assignee ? { assignee } : {}),
@@ -143,9 +173,9 @@ function applyInto(plan: Plan, board: Board, actors: ApplyActors, linked: Map<st
         ...(task.estimate && differs('estimate') ? { estimate: task.estimate } : {}),
         // Claude wrote the plan: its labels come from the project's set (and any the task already had).
         ...(task.labels && old && differs('labels') ? { labels: inPlanSet(board, existing, task.labels) } : {}),
+        // Moved to another project before it started: it runs there from now on (it stays on its board).
+        ...(notStarted && task.project !== existing.projectId ? { projectId: task.project! } : {}),
         ...((notStarted && moved && existing.status !== fresh) || revived ? { status: fresh } : {}),
-        // A plan on a board of its own (BLG-12): a task not started yet follows its milestone to another repo, keeping its board and key.
-        ...(plan.board && notStarted && existing.projectId !== repo ? { projectId: repo } : {}),
       },
       actors.by,
     );
@@ -169,7 +199,9 @@ function applyInto(plan: Plan, board: Board, actors: ApplyActors, linked: Map<st
   const planIssues = new Set([...issueOf.values()].map((i) => i.id));
   for (const { task } of allTasks(draft)) {
     const issue = board.need(issueOf.get(task.id)!.id);
-    const parent = task.parent ? issueOf.get(task.parent)?.id : undefined;
+    // A sub-task is on its parent's board: one taken in from another board stays on its own.
+    const above = task.parent ? board.get(issueOf.get(task.parent)?.id ?? '') : undefined;
+    const parent = above && boardOf(above) === boardOf(issue) ? above.id : undefined;
     if ((parent ?? undefined) !== issue.parent && (parent || (issue.parent && planIssues.has(issue.parent)))) board.update(issue.id, { parent: parent ?? null }, actors.by);
     const want = new Set(task.blockedBy.map((b) => issueOf.get(b)?.id).filter((x): x is string => Boolean(x)));
     const added = [...want].filter((id) => !issue.blockedBy.includes(id));

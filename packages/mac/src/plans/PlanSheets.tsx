@@ -28,8 +28,9 @@ const AUTONOMY_ICON: Record<Autonomy, IconName> = { step: 'hand', gated: 'flag',
  * (Autopilot can go all the way: Full Autopilot, BLG-981), and who plans, builds and checks it, as
  * one sentence (BLG-982; your default agent for all three unless you pick others). Opened from a
  * project, that project is picked first; the picker always shows, so No project is a pick away. Plan Across More
- * Projects… ticks other projects of this Mac's (primary first); a group's Plan Across Group… opens it with the
- * group's projects ticked (BLG-19). No project (BLG-37): Beluga makes the plan a folder of its own.
+ * Projects… ticks other projects of this Mac's (the first is where it's talked through); a group's Plan Across Group… opens it with the
+ * group's projects ticked (BLG-19). With no project, each task says where it
+ * runs; for a new project (BLG-37), Beluga makes a folder.
  */
 export function NewPlanSheet(props: { projectId?: string; projectIds?: readonly string[]; close: () => void }) {
   // Opened while Beluga is still finding your projects: wait for them, so the form starts from the ones you have.
@@ -49,8 +50,10 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
   const ids = projects.map((p) => p.id);
   const [repos, setRepos] = useState(() => firstRepos(ids, projectIds ?? (projectId ? [projectId] : []), prefs.project));
   const [across, setAcross] = useState(repos.length > 1);
-  // No project (BLG-37): the plan gets a new folder of its own. With no projects yet, that's where it starts.
-  const project = repos[0] ?? NO_PROJECT;
+  // Neither one of yours: no project (each task says where it runs), or a new one (BLG-37). With no projects yet, the plan is for a new one.
+  const [none, setNone] = useState(NEW_PROJECT);
+  const project = repos[0] ?? none;
+  const real = repos.length > 0;
   // How you plan (BLG-1366): it starts as your last plan did, and what you pick here is how the next one starts.
   const defaults = usePlanDefaults();
   const remember = useRememberPlanDefaults();
@@ -75,14 +78,14 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
       onSubmit={async () => {
         const agents = rolesInput(roles, runtimes, mine, buildWith);
         const fullAuto = autonomy === 'autopilot' && full;
-        const input = { goal: goal.trim(), autonomy, testsAt, maxParallel: atOnce, ...agents, ...(fullAuto ? { fullAuto: true } : {}), ...runsWithHere() };
+        const input = { goal: goal.trim(), autonomy, testsAt, maxParallel: atOnce, ...agents, ...(fullAuto ? { fullAuto: true } : {}), ...(project === NEW_PROJECT ? { newProject: true } : {}), ...runsWithHere() };
         // Runs on one of your computers (BLG-788): the plan is made there and opens at once; held, the sheet stays.
-        const sent = repos.length > 1 ? 'here' : sendToComputer(startDeps, project || undefined, (agents.planner ?? agents.agent)?.runtime ?? myRuntime(prefsNow()), { kind: 'plan', input });
+        const sent = repos.length > 1 ? 'here' : sendToComputer(startDeps, real ? project : undefined, (agents.planner ?? agents.agent)?.runtime ?? myRuntime(prefsNow()), { kind: 'plan', input });
         if (sent === 'held') return;
         remember({ autonomy, fullAuto, maxParallel: atOnce, testsAt });
         close();
         if (sent === 'sent') return;
-        await act(() => api.create({ ...(project ? { projectId: project } : {}), ...(repos.length > 1 ? { projectIds: [...repos] } : {}), ...input }));
+        await act(() => api.create({ ...(real ? { projectId: project } : {}), ...(repos.length > 1 ? { projectIds: [...repos] } : {}), ...input }));
       }}
     >
       <div className={p.newPlan}>
@@ -92,11 +95,11 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
         <GoalBox value={goal} onChange={setGoal} />
         <div className={p.newPlanHint}>What it’s for and what done looks like. {chordLabel('Cmd+Enter')} starts planning.</div>
         <div className={p.newPlanRow}>
-          <span className={p.newPlanLabel}>{across ? 'Primary project' : 'Project'}</span>
-          <Popup label="Project" value={project} options={projectChoices(projects)} onChange={(id) => (id === NO_PROJECT ? (setRepos([]), setAcross(false)) : setRepos(withPrimary(repos, id)))} />
+          <span className={p.newPlanLabel}>Project</span>
+          <Popup label="Project" value={project} options={projectChoices(projects)} onChange={(id) => (id === NO_PROJECT || id === NEW_PROJECT ? (setNone(id), setRepos([]), setAcross(false)) : setRepos(withPrimary(repos, id)))} />
         </div>
-        {project === NO_PROJECT ? <div className={p.newPlanHint}>{NO_PROJECT_HINT}</div> : null}
-        {project !== NO_PROJECT && projects.length > 1 ? (
+        {HINTS[project] ? <div className={p.newPlanHint}>{HINTS[project]}</div> : null}
+        {real && projects.length > 1 ? (
           <>
             <button type="button" className={p.newPlanMore} aria-expanded={across} onClick={() => setAcross(!across)}>
               <Icon name={across ? 'chevronDown' : 'chevronRight'} size={10} />
@@ -110,16 +113,16 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
                     checked={repos.includes(x.id)}
                     onChange={(on) => setRepos(withRepo(repos, x.id, on))}
                     label={x.name}
-                    {...(x.id === project ? { detail: 'Primary: the plan is talked through here' } : {})}
+                    {...(x.id === project ? { detail: 'The plan is talked through here' } : {})}
                   />
                 ))}
-                <div className={p.newPlanHint}>Each milestone runs in one of them, and each gets its own plan branch and pull request.</div>
+                <div className={p.newPlanHint}>Your agent plans over all of them. Each one that gets a task has its own plan branch and pull request.</div>
               </div>
             ) : null}
           </>
         ) : null}
         {/* Where it runs (BLG-786): the plan and its worktrees. Only with a computer paired. */}
-        <RunsOnRow {...(project !== NO_PROJECT ? { project } : {})} className={p.newPlanRow} />
+        <RunsOnRow {...(real ? { project } : {})} className={p.newPlanRow} />
         <div className={p.newPlanLabel} id="plan-runs">
           How it runs
         </div>
@@ -138,14 +141,19 @@ function NewPlanForm({ projectId, projectIds, close }: { projectId?: string; pro
   );
 }
 
-/** The project picker's value for no project (BLG-37). */
+/** The project picker's values for no project, and for a new one (BLG-37). */
 const NO_PROJECT = '';
+const NEW_PROJECT = 'new';
 export const NO_PROJECT_LABEL = 'No project';
-export const NO_PROJECT_HINT = 'Beluga makes a new folder for it in your code folder, named from the goal, and adds it to your projects.';
+export const NEW_PROJECT_LABEL = 'New project';
+const HINTS: Readonly<Record<string, string>> = {
+  [NO_PROJECT]: 'For work in several projects, or when you’re not sure yet. Your agent proposes a project for each task, and you can change it before you approve.',
+  [NEW_PROJECT]: 'Beluga makes a new folder for it in your code folder, named from the goal, and adds it to your projects.',
+};
 
-/** The plan's project, or none (it gets a folder of its own): your projects first. */
+/** Where the plan's tasks run unless they say: one of your projects, none (each task says), or a new one. */
 export function projectChoices(projects: readonly { readonly id: string; readonly name: string }[]): { value: string; label: string }[] {
-  return [...projects.map((x) => ({ value: x.id, label: x.name })), { value: NO_PROJECT, label: NO_PROJECT_LABEL }];
+  return [...projects.map((x) => ({ value: x.id, label: x.name })), { value: NO_PROJECT, label: NO_PROJECT_LABEL }, { value: NEW_PROJECT, label: NEW_PROJECT_LABEL }];
 }
 
 /** Autopilot, all the way: nothing waits for you (BLG-981). Under the cards, only with Autopilot picked. */

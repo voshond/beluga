@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { Plan } from '@beluga/core/plans/model.js';
+import { type Plan, filedUnder } from '@beluga/core/plans/model.js';
 import { planRequestCount } from '@beluga/core/triage/facts.js';
 import { Icon } from '../components/Icon.js';
 import { ActionsContext, type ActionItem } from '../components/SpecMenu.js';
@@ -108,7 +108,7 @@ function PlanLine({ plan }: { plan: Plan }) {
   const items = (): ActionItem[] => [
     { label: 'Open Plan', icon: 'chevronRight', onSelect: () => open(plan.id) },
     ...planWayOutItems(plan, planRequestCount(client.store.getState(), plan.id), { api, act }).map((item, i) => (i === 0 ? { ...item, separate: true } : item)),
-    { label: 'All Plans', separate: true, onSelect: () => openList(plan.projectId) },
+    { label: 'All Plans', separate: true, onSelect: () => openList(filedUnder(plan)) },
   ];
   return (
     <ActionsContext items={items}>

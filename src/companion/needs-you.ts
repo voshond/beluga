@@ -13,7 +13,7 @@ import { teamEnvDetail, teamEnvWords, teamOfferWords, teamShareDetail, teamShare
 import type { PendingQuestion } from '../core/collab-store.js';
 import type { TaskView as GwTask } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
-import { type Plan, isMultiRepo, planBranchFor, planMainMerge, planPrFor, planTitle, prRef, reviewState, shipOrder, shippedIn, stuckLine } from '../core/plans/model.js';
+import { type Plan, isMultiRepo, planBranchFor, planMainMerge, planPrFor, planTitle, prRef, reviewState, shipOrder, shippedIn, stuckLine, tasksWithoutProject } from '../core/plans/model.js';
 import { firstLine, isToldOf, sentinelById } from '../core/sentinel/model.js';
 import { type PlanView as PlanProgress, planView } from '../core/plans/progress.js';
 import { type NeedsYou, Topic } from './protocol.js';
@@ -243,7 +243,8 @@ function stuckItems(plan: Plan, progress: PlanProgress, at: Pick<NeedsYou, 'topi
     }));
   // A merge conflict Claude couldn't fix (a milestone into the plan's branch, or main into it for its PR): ask it again.
   const merging = Object.entries(plan.merging ?? {}).filter(([, m]) => m.conflict?.stuck);
-  const main = plan.mainMerge?.conflict?.stuck ? plan.mainMerge : undefined;
+  const under = planMainMerge(plan)?.merge;
+  const main = under?.conflict?.stuck ? under : undefined;
   const conflicts = [
     ...merging.map(([id, m]) => ({ key: id, files: m.conflict!.files, at: m.conflict!.at, what: `merging “${titles.get(id) ?? 'a milestone'}” into ${plan.branch ?? 'the plan’s branch'}` })),
     ...(main?.conflict?.stuck ? [{ key: 'main', files: main.conflict.files, at: main.conflict.at, what: `merging ${main.main} into ${plan.branch ?? 'the plan’s branch'} for its pull request` }] : []),
@@ -265,17 +266,16 @@ function shipItems(state: DomainState, plan: Plan): NeedsYou[] {
   const topic = planTopic(plan.id);
   const at = { ...(topic ? { topic } : {}), from: `the plan “${clip(planTitle(plan), 80)}”` };
   const nameOf = (id: string): string => state.projects.find((x) => x.id === id)?.name ?? id;
-  const main = plan.mainMerge?.conflict?.stuck ? plan.mainMerge : undefined;
-  const mainIn = main ? (main.projectId ?? plan.projectId) : undefined;
   return shipOrder(plan)
     .filter((repo) => !shippedIn(plan, repo))
     .flatMap((repo): NeedsYou[] => {
       const pr = planPrFor(plan, repo);
       const name = nameOf(repo);
-      if (main?.conflict && mainIn === repo)
+      const main = plan.along?.[repo]?.mainMerge;
+      if (main?.conflict?.stuck)
         return [{ id: `plan:${plan.id}:conflict:main:${repo}`, kind: 'stuck', title: clip(`A merge conflict in ${name} Claude couldn’t fix`, 500), detail: clip(`While merging ${main.main} into ${planBranchFor(plan, repo) ?? 'the plan’s branch'} for its pull request: ${main.conflict.files.join(', ')}`, 64_000), ...at, askedAt: main.conflict.at, actions: [{ label: 'Ask Claude again', tone: 'main', method: 'plans.retryConflicts', args: [plan.id] }] }];
       if (pr?.state === 'CLOSED') return [{ id: `plan:${plan.id}:closed:${repo}`, kind: 'stuck', title: clip(`${name}’s pull request ${prRef(pr)} was closed`, 500), detail: 'Closed without merging, so the plan can’t be Done: open it again from the plan on your Mac (Open PRs Again), or merge locally.', ...at, askedAt: plan.updatedAt, actions: [] }];
-      if (pr?.state === 'OPEN' && pr.conflicts && !plan.mainMerge) return [{ id: `plan:${plan.id}:resolve:${repo}`, kind: 'stuck', title: clip(`${name}’s pull request ${prRef(pr)} conflicts with main`, 500), detail: 'Merge All waits for it: Resolve Conflicts on your Mac brings main into its plan branch.', ...at, askedAt: plan.updatedAt, actions: [] }];
+      if (pr?.state === 'OPEN' && pr.conflicts && !main) return [{ id: `plan:${plan.id}:resolve:${repo}`, kind: 'stuck', title: clip(`${name}’s pull request ${prRef(pr)} conflicts with main`, 500), detail: 'Merge All waits for it: Resolve Conflicts on your Mac brings main into its plan branch.', ...at, askedAt: plan.updatedAt, actions: [] }];
       return [];
     });
 }
@@ -312,6 +312,21 @@ function gateItems(plan: Plan, progress: PlanProgress, title: string, at: Pick<N
           { label: 'Approve anyway', tone: 'plain', method: 'plans.approve', args: [plan.id] },
           { label: 'Discard', tone: 'danger', method: 'plans.discard', args: [plan.id] },
         ],
+      },
+    ];
+  }
+  // A task with no project to run in: approving would be refused, and where it runs is set on the Mac (or by the plan's agent).
+  const unplaced = next.kind === 'approve' || next.kind === 'review_changes' ? tasksWithoutProject(plan.draft) : [];
+  if (unplaced.length) {
+    return [
+      {
+        id: `plan:${plan.id}:projects:${plan.draftRev}`,
+        kind: 'decision',
+        title: clip(`${unplaced.length === 1 ? 'A task' : `${unplaced.length} tasks`} of “${title}” ${unplaced.length === 1 ? 'has' : 'have'} no project to run in`, 500),
+        detail: clip(`${unplaced.map((t) => `- ${plainLine(t.title, 200)}`).join('\n')}\nPick a project for ${unplaced.length === 1 ? 'it' : 'each'} on your Mac, or tell the plan’s agent where ${unplaced.length === 1 ? 'it goes' : 'they go'}. Then you can approve the plan.`, 64_000),
+        ...at,
+        askedAt: plan.updatedAt,
+        actions: [{ label: 'Discard', tone: 'danger', method: 'plans.discard', args: [plan.id] }],
       },
     ];
   }

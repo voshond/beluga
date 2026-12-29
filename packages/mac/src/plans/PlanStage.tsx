@@ -2,8 +2,9 @@ import { shortBranch } from '@beluga/shared/branch-label.js';
 import { planTarget } from '@beluga/shared/plan-done.js';
 import { useRunAllOnItem } from './MilestoneRunsOn.js';
 import { type ReactElement, Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AUTONOMIES, AUTONOMY_INFO, type Autonomy, FULL_AUTOPILOT_INFO, type Plan, type PlanRole, TESTS_AT, TESTS_AT_INFO, isMultiRepo, planMainMerge, planPrFor, planRepos, prRef, reviewState, shownBody, startsByItself } from '@beluga/core/plans/model.js';
+import { AUTONOMIES, AUTONOMY_INFO, type Autonomy, FULL_AUTOPILOT_INFO, type Plan, type PlanRole, TESTS_AT, TESTS_AT_INFO, filedUnder, planMainMerge, planPlaces, planProjects, planSubscriptionProject, prRef, reviewState, shownBody, startsByItself } from '@beluga/core/plans/model.js';
 import { type PlanView, tidyOffer } from '@beluga/core/plans/progress.js';
+import { shipAction } from '@beluga/core/plans/ship.js';
 import { CONTINUE_PROMPT, decodeFailure, resetWords } from '@beluga/shared/run-failure.js';
 import { formatDuration } from '@beluga/shared/text.js';
 import { activityOf } from '@beluga/ui/workspace-models.js';
@@ -31,7 +32,7 @@ import { PlanRepos } from './PlanRepos.js';
 import { ReviewLine } from './ReviewLine.js';
 import { DEFAULT_PLAN_LAYOUT, type Display, PLAN_LAYOUT_KEY, type PlanLayout, readPlanLayout } from './plan-layout.js';
 import { PlanReadOnly } from './read-only.js';
-import { barColumns, changeWords, headline, nextWords, planSubscriptionProject, plasticReviewPr, projectsOf, shipAction, shipAllAction, titleOf } from './plans-model.js';
+import { barColumns, changeWords, headline, nextWords, plasticReviewPr, projectsOf, shipAllAction, shipStep, titleOf } from './plans-model.js';
 import { useCheckerChat, useConversationLoaded, usePlanActions, usePlanDone, usePlanStep, usePlanView, usePlans, useProjectName } from './use-plans.js';
 import { parallelOptions } from './use-plan-defaults.js';
 import { parallelWarning } from '@beluga/shared/plan-defaults.js';
@@ -242,21 +243,26 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     [plan.id, act, api, view, showChat],
   );
   const next = view.next;
-  const words = nextWords(next);
+  const words = nextWords(next, plan);
   const checker = useCheckerChat(next.kind === 'checking' ? next.milestone : undefined);
   const projectName = useProjectName();
   const nameOf = (projectId: string): string => projectName(projectId) ?? projectId;
-  const done = usePlanDone(plan.projectId);
-  const line = headline(view, nameOf, done);
+  const doneIn = usePlanDone(plan);
+  const line = headline(view, nameOf, doneIn);
+  const several = planProjects(plan).length > 1;
   // Claude is writing the first plan: one placeholder and one line say so, nothing else.
   const drafting = !plan.body && !body?.milestones.length;
 
   // The big steps (Open PR, Merge, Resolve Conflicts, Pass): the button says what's under way and
   // waits; what went wrong stays on the page with Try Again (see usePlanStep).
   const step = usePlanStep(plan.id);
-  const pr = plan.pr;
-  const conflictWaits = Boolean(plan.mainMerge?.conflict?.stuck || Object.values(plan.merging ?? {}).some((m) => m.conflict?.stuck));
-  const conflictHere = Boolean(plan.mainMerge?.conflict || Object.values(plan.merging ?? {}).some((m) => m.conflict) || Object.values(plan.combining ?? {}).some((c) => c.conflict));
+  // In one repo: its pull request, and the step that's next there (several: shipAllAction).
+  const soleProject = several ? undefined : planProjects(plan)[0];
+  const pr = next.kind === 'ship' ? next.pr : undefined;
+  const soleStep = next.kind === 'ship' && soleProject ? shipStep(plan, soleProject, doneIn) : undefined;
+  const mainMerge = planMainMerge(plan)?.merge;
+  const conflictWaits = Boolean(mainMerge?.conflict?.stuck || Object.values(plan.merging ?? {}).some((m) => m.conflict?.stuck));
+  const conflictHere = Boolean(mainMerge?.conflict || Object.values(plan.merging ?? {}).some((m) => m.conflict) || Object.values(plan.combining ?? {}).some((c) => c.conflict));
   // Conflicts go to the plan's head agent: yours.
   const who = agentName(mine);
   const askAgain = (): void => void step.run(`ask ${who} to fix the conflict again`, `Asking ${who}…`, () => api.retryConflicts(plan.id), `${who} is on the conflict again`);
@@ -268,7 +274,6 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     void step.run(auto ? 'merge every repo’s pull request as its checks pass' : 'merge every repo’s pull request', auto ? 'Turning On…' : 'Merging All…', () => api.mergePr(plan.id, auto ? { auto: true } : {}), auto ? 'Each pull request merges in order once its checks pass' : 'Every repo’s pull request is merged: the plan’s tasks are Done');
   const bringMainInto = (projectId: string): void => void step.run(`bring main into ${nameOf(projectId)}’s plan branch`, 'Bringing Main In…', () => api.bringInMain(plan.id, projectId));
   // A Plastic-mode project's plan merges into the branch it was made under, on Plastic, or goes to a Plastic review (its board's Finished tasks).
-  const soleProject = isMultiRepo(plan) ? undefined : plan.projectId;
   const plastic = useApp((s) => soleProject !== undefined && s.projects.find((x) => x.id === soleProject)?.plastic?.native === true);
   const plasticReview = useApp((s) => soleProject !== undefined && s.board.projects[soleProject]?.plasticFinish === 'review');
   // `reviewed`: its Plastic review is open, so this is the merge itself (B22-63).
@@ -277,7 +282,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     if (reviewed !== undefined) return openSheet({ kind: 'confirm', title: `Merge ${branch} into ${into}?`, message: `It merges on Plastic, and the plan’s tasks go to Done. Plastic review #${reviewed} stays as it is.`, confirm: 'Merge', run: () => void step.run(`merge ${branch} into ${into}`, 'Merging…', () => api.mergeLocal(plan.id), `Merged into ${into}: the plan’s tasks are Done`) });
     if (plastic && plasticReview) return openSheet({ kind: 'confirm', title: `Request a Plastic review of ${branch}?`, message: `The plan’s tasks go to Done once it’s merged into ${into} in Plastic.`, confirm: 'Request Review', run: () => void step.run(`request a Plastic review of ${branch}`, 'Requesting…', () => api.mergeLocal(plan.id), 'Plastic review requested') });
     if (plastic) return openSheet({ kind: 'confirm', title: `Merge ${branch} into ${into}?`, message: 'It merges on Plastic. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into ${into}`, 'Merging…', () => api.mergeLocal(plan.id), `Merged into ${into}: the plan’s tasks are Done`) });
-    openSheet({ kind: 'confirm', title: `Merge ${branch} into main here?`, message: 'The main folder must be on main with no uncommitted changes. The plan’s tasks go to Done.', confirm: 'Merge', run: () => void step.run(`merge ${branch} into main here`, 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main: the plan’s tasks are Done') });
+    openSheet({ kind: 'confirm', title: `Merge ${branch} into main here?`, message: `${several ? 'Each project’s main folder' : 'The main folder'} must be on main with no uncommitted changes. The plan’s tasks go to Done.`, confirm: 'Merge', run: () => void step.run(`merge ${branch} into main here`, 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main: the plan’s tasks are Done') });
   };
 
   // Start with ▸ (BLG-506): "Your agent" over a plan with its own agent is yours by name (none would mean the plan's again).
@@ -358,7 +363,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
         return { label: 'Not Yet…', run: () => openSheet({ kind: 'plan_send_back', planId: plan.id, milestone: next.milestone.milestone.id }) };
       case 'ship': {
         if (next.repos) {
-          const all = shipAllAction(plan, next.repos);
+          const all = shipAllAction(plan, doneIn);
           switch (all.kind) {
             case 'open':
               return { label: all.again ? 'Open PRs Again' : 'Open PRs', icon: 'pr', run: openPrs };
@@ -372,6 +377,9 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
               if (all.action.kind === 'stuck') return { label: `Ask ${who} Again`, icon: agentMark(mine), run: askAgain };
               if (all.action.kind === 'fixing') return { label: `${who} Is Fixing ${where}`, busy: true };
               if (all.action.kind === 'pick') return { label: 'Keep a Side of Each File', busy: false };
+              if (all.action.kind === 'local') return { label: `Merge ${where} into Main`, icon: 'merge', run: () => mergeHere(plan.branch!) };
+              if (all.action.kind === 'status' || all.action.kind === 'agent') return { label: `Finish ${where}`, icon: 'check', run: () => void step.run(`do ${where}’s last step`, 'Finishing…', () => api.finish(plan.id), `Did ${where}’s last step`) };
+              if (all.action.kind === 'ran') return undefined;
               if (all.action.kind === 'draft' && all.pr) return { label: `Mark ${where} Ready on GitHub`, icon: 'external', run: () => void openExternal(all.pr!.url) };
               return { label: 'Bringing Main In…', busy: true };
             }
@@ -380,7 +388,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
           }
         }
         // One pull request for the whole plan (plan/<slug> → main): opened, brought up to date with main when it conflicts, merged.
-        const a = shipAction(plan, next.pr, done);
+        const a = shipStep(plan, soleProject, doneIn);
         // A Plastic review doesn't merge: Merge into P here (a merge in Plastic is followed all the same).
         if ((a.kind === 'wait' || a.kind === 'merge' || a.kind === 'draft') && next.pr && plasticReviewPr(next.pr)) {
           const { number } = next.pr;
@@ -409,7 +417,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
             return { label: 'Resolve Conflicts', icon: 'merge', run: () => void step.run(`bring main into ${next.branch}`, 'Bringing Main In…', () => api.bringInMain(plan.id)) };
           case 'draft':
             // Marked ready and merged from here: now if its checks passed, else once they pass.
-            return shipAction(plan, next.pr && { ...next.pr, draft: false }, done).kind === 'merge' ? { label: 'Mark Ready and Merge', icon: 'merge', run: () => mergeNow(false) } : { label: 'Mark Ready, Merge When Checks Pass', icon: 'check', run: () => mergeNow(true) };
+            return pr && soleProject && shipAction({ pr: { ...pr, draft: false } }, doneIn(soleProject)).kind === 'merge' ? { label: 'Mark Ready and Merge', icon: 'merge', run: () => mergeNow(false) } : { label: 'Mark Ready, Merge When Checks Pass', icon: 'check', run: () => mergeNow(true) };
           case 'wait':
             return { label: 'Merge When Checks Pass', icon: 'check', run: () => mergeNow(true) };
           case 'merge':
@@ -427,7 +435,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     }
   })();
 
-  const teamItems = usePlanTeamItems(plan.id, planRepos(plan));
+  const teamItems = usePlanTeamItems(plan.id, planPlaces(plan));
   // Move To ▸ another computer of yours (BLG-806): Pause and Move To while something runs in it.
   const moveTo = useMoveTo(plan, view, step);
   // Every milestone not started yet built there (BLG-1559); the plan stays here.
@@ -440,11 +448,12 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     void act(() => api.setRoleAgent(plan.id, role, agent)).then((said) => {
       if (typeof said === 'string') toast(client, said, 'success');
     });
-  // Where its work went: each repo's pull request, one click from GitHub.
-  const links: ActionItem[] = planRepos(plan).flatMap((id): ActionItem[] => {
-    const repoPr = planPrFor(plan, id);
-    if (!repoPr) return [];
-    return [{ label: isMultiRepo(plan) ? `View ${nameOf(id)}’s PR ${prRef(repoPr)}` : `View PR #${repoPr.number} on GitHub`, onSelect: () => void openExternal(repoPr.url) }];
+  // Where its work went: each repo's pull request, or its branch on an origin that isn't GitHub (cnb.cool, GitLab…), whose merge request is opened there.
+  const links: ActionItem[] = Object.entries(plan.along ?? {}).flatMap(([project, there]): ActionItem[] => {
+    const { pr, published } = there;
+    const azure = pr && /\/\/(dev\.azure\.com|[\w-]+\.visualstudio\.com)\//.test(pr.url);
+    if (pr?.url) return [{ label: several ? `View ${nameOf(project)}’s PR ${prRef(pr)}` : `View PR #${pr.number} on ${azure ? 'Azure DevOps' : 'GitHub'}`, onSelect: () => void openExternal(pr.url) }];
+    return published?.url && plan.branch ? [{ label: `Open ${plan.branch}${several ? ` in ${nameOf(project)}` : ''} on ${hostOf(published.url)}`, onSelect: () => void openExternal(published.url!) }] : [];
   });
   // An earlier plan: only what reads it (where its work went, the Markdown).
   const edits: ActionItem[] = [
@@ -466,16 +475,16 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     ...links,
     ...(next.kind === 'ship' && next.repos
       ? [
-          ...(shipAllAction(plan, next.repos).kind === 'merge_all' ? [{ label: 'Merge All Now', hint: 'Merge every pull request now, upstream repos first', onSelect: () => mergeAll(false) }] : []),
-          ...next.repos.filter((r) => !r.shipped && r.pr?.state === 'OPEN' && !r.pr.conflicts && !plan.mainMerge).map((r) => ({ label: `Bring Main into ${nameOf(r.projectId)}`, hint: `Merge main into ${r.branch} there now`, onSelect: () => bringMainInto(r.projectId) })),
+          ...(shipAllAction(plan, doneIn).kind === 'merge_all' ? [{ label: 'Merge All Now', hint: 'Merge every pull request now, upstream repos first', onSelect: () => mergeAll(false) }] : []),
+          ...next.repos.filter((r) => !r.shipped && r.pr?.state === 'OPEN' && !r.pr.conflicts && !mainMerge).map((r) => ({ label: `Bring Main into ${nameOf(r.projectId)}`, hint: `Merge main into ${r.branch} there now`, onSelect: () => bringMainInto(r.projectId) })),
           { label: 'Merge into Main Locally', onSelect: () => openSheet({ kind: 'confirm', title: `Merge each repo’s ${next.branch} into its main here?`, message: 'Each repo’s main folder must be on main with no uncommitted changes. They merge upstream first; the first that can’t stops it.', confirm: 'Merge All', run: () => void step.run('merge each repo’s plan branch into main here', 'Merging…', () => api.mergeLocal(plan.id), 'Merged into main in every repo: the plan’s tasks are Done') }) },
         ]
       : []),
     ...(next.kind === 'ship' && !next.repos
       ? [
-          ...(shipAction(plan, next.pr, done).kind === 'wait' ? [{ label: 'Merge Now', onSelect: () => mergeNow(false) }] : []),
-          ...(next.pr?.state === 'OPEN' && !next.pr.conflicts && !plan.mainMerge ? [{ label: 'Bring Main In', hint: `Merge main into ${next.branch} now`, onSelect: () => void step.run(`bring main into ${next.branch}`, 'Bringing Main In…', () => api.bringInMain(plan.id), `Main is in ${next.branch}`) }] : []),
-          ...(shipAction(plan, next.pr, done).kind === 'local' ? [] : [{ label: 'Merge into Main Locally', onSelect: () => mergeHere(next.branch) }]),
+          ...(soleStep?.kind === 'wait' ? [{ label: 'Merge Now', onSelect: () => mergeNow(false) }] : []),
+          ...(pr?.state === 'OPEN' && !pr.conflicts && !mainMerge ? [{ label: 'Bring Main In', hint: `Merge main into ${next.branch} now`, onSelect: () => void step.run(`bring main into ${next.branch}`, 'Bringing Main In…', () => api.bringInMain(plan.id), `Main is in ${next.branch}`) }] : []),
+          ...(soleStep?.kind === 'local' ? [] : [{ label: 'Merge into Main Locally', onSelect: () => mergeHere(next.branch) }]),
         ]
       : []),
     ...(conflictWaits && primary?.run !== askAgain ? [{ label: `Ask ${who} Again`, onSelect: askAgain }] : []),
@@ -489,7 +498,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
     // How it runs and when its tests run, in one sheet (plans/PlanSettingsSheet.tsx).
     ...(plan.status !== 'done' ? [{ label: 'Plan Settings…', onSelect: () => openSheet({ kind: 'plan_settings', planId: plan.id }) }] : []),
     ...(plan.draft ? [{ label: plan.body ? 'Discard Changes' : 'Discard Draft', danger: true, separate: true, onSelect: () => openSheet({ kind: 'confirm', title: plan.body ? 'Discard the proposed changes?' : 'Discard this draft?', message: plan.body ? 'The plan stays as you approved it.' : 'Nothing was put on the board, so nothing else changes.', confirm: 'Discard', destructive: true, run: () => void act(() => api.discard(plan.id)) }) }] : []),
-    ...(plan.body ? [{ label: 'Delete Plan…', danger: true, separate: !plan.draft, hint: 'Archive it instead to keep it', onSelect: () => openSheet({ kind: 'confirm', title: `Delete “${titleOf(plan)}”?`, message: 'Its tasks stay on the board; only the plan goes.', confirm: 'Delete', destructive: true, run: () => void act(() => api.remove(plan.id)).then(() => openList(plan.projectId)) }) }] : []),
+    ...(plan.body ? [{ label: 'Delete Plan…', danger: true, separate: !plan.draft, hint: 'Archive it instead to keep it', onSelect: () => openSheet({ kind: 'confirm', title: `Delete “${titleOf(plan)}”?`, message: 'Its tasks stay on the board; only the plan goes.', confirm: 'Delete', destructive: true, run: () => void act(() => api.remove(plan.id)).then(() => openList(filedUnder(plan))) }) }] : []),
   ];
   const own: ActionItem[] = readOnly ? [...links, { label: 'Copy as Markdown', onSelect: () => void copyText(markdownOf(view)) }] : edits;
   const more = tab ? [...tab.menu, ...own.map((item, i) => (i === 0 && tab.menu.length ? { ...item, separate: true } : item))] : own;
@@ -544,7 +553,7 @@ function Stage({ view, prefs, picked, setPicked, readOnly, back, chat, decide, t
       <header className={p.pageHead}>
         <div className={p.headMain}>
           <div className={p.titleRow}>
-            {back ? <IconButton size="small" icon="back" label="All Plans" className={p.back} onClick={() => openList(plan.projectId)} /> : null}
+            {back ? <IconButton size="small" icon="back" label="All Plans" className={p.back} onClick={() => openList(filedUnder(plan))} /> : null}
             <TitleField value={titleOf(plan)} readOnly={readOnly} onSave={(title) => void act(() => api.edit(plan.id, [{ op: 'retitle', title }]))} />
           </div>
           <PlanRepos view={view} />
@@ -815,14 +824,15 @@ function ConflictLine({ view, onShow }: { view: PlanView; onShow: (id: string) =
   const { plan } = view;
   const merging = Object.entries(plan.merging ?? {}).find(([, m]) => m.conflict);
   const projectName = useProjectName();
-  const main = plan.mainMerge?.conflict;
+  const toMain = planMainMerge(plan);
+  const main = toMain?.merge.conflict;
   const c = main ?? merging?.[1].conflict;
   // Files that aren't text wait for your side of each (BinaryLine), not for an agent.
   if (!c || (main ? main.binary?.length : merging?.[1].conflict?.binary?.length)) return null;
   const m = merging ? view.milestones.find((x) => x.milestone.id === merging[0]) : undefined;
-  const what = main ? `${plan.mainMerge!.main} into ${plan.branch}` : `${merging![1].conflict!.key ?? merging![1].conflict!.merging} (“${m?.milestone.title ?? 'a milestone'}”) into ${plan.branch}`;
-  const where = main ? (plan.mainMerge!.projectId ?? plan.projectId) : merging?.[1].conflict?.projectId;
-  const inProject = where && isMultiRepo(plan) ? projectName(where) : undefined;
+  const what = main ? `${toMain!.merge.main} into ${plan.branch}` : `${merging![1].conflict!.key ?? merging![1].conflict!.merging} (“${m?.milestone.title ?? 'a milestone'}”) into ${plan.branch}`;
+  const where = main ? toMain!.project : merging?.[1].conflict?.project;
+  const inProject = where && planProjects(plan).length > 1 ? projectName(where) : undefined;
   const shown = c.files.slice(0, 4);
   return (
     <div className={cx(p.changes, c.stuck ? p.trouble : undefined)} role="status" aria-label="Merge conflict">
@@ -898,4 +908,13 @@ function MergeFailed({ view, onPass }: { view: PlanView; onPass: (milestoneId: s
       ))}
     </>
   );
+}
+
+/** "cnb.cool" from a page's address (the address itself when it isn't one). */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
 }

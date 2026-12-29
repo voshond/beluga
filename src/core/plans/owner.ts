@@ -1,5 +1,6 @@
 import type { BoardState, Issue } from '../board/model.js';
 import { type Plan, type PlanMilestone, type PlanTask, type PlansState, allTasks, checkerOf, fixerOf, planById, planForHome } from './model.js';
+import { NO_PROJECT } from './own-folder.js';
 
 /**
  * Which plan a worktree belongs to: one doing a task of a plan that's still running (its task not
@@ -20,16 +21,16 @@ export interface PlanOwner {
  * with its branch not in main yet (its pull request still to open or merge): it goes once it ships.
  * Never a closed one.
  */
-export const isLivePlan = (plan: Plan): boolean => !plan.closedAt && (plan.status !== 'done' || (Boolean(plan.branch) && !plan.shipped && plan.pr?.state !== 'MERGED'));
+export const isLivePlan = (plan: Plan): boolean => !plan.closedAt && (plan.status !== 'done' || (Boolean(plan.branch) && !plan.shipped));
+
+/** The project whose rows a plan is one of, by id: the one its chat is in (your chats, when that's in none). */
+export const planShelf = (plan: Pick<Plan, 'defaultProject'>): string => plan.defaultProject ?? NO_PROJECT;
 
 /** Live plans the lists show (the sidebar, the Inbox, search): an archived one is left out, its conversations still folded into it (BLG-75). */
 export const isListedPlan = (plan: Plan): boolean => isLivePlan(plan) && !plan.archivedAt;
 
 /** A plan that never asks for you: paused, or archived (BLG-75). Its questions wait, quietly, until you resume or restore it. */
 export const isQuietPlan = (plan: Pick<Plan, 'paused' | 'archivedAt'>): boolean => plan.paused || plan.archivedAt !== undefined;
-
-/** The project whose rows a plan is one of, by id: the one it is filed under (a plan with none is filed under none of them). */
-export const planShelf = (plan: Pick<Plan, 'projectId'>): string => plan.projectId;
 
 /** Every worktree that belongs to a running plan (workspace id → its plan's id). */
 export function planWorktrees(plans: PlansState, board: BoardState): ReadonlyMap<string, string> {

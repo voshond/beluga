@@ -8,31 +8,29 @@ const pr = (over: Partial<PlanPr> = {}): PlanPr => ({ number: 7, url: 'u', state
 const now = 1_000_000;
 
 describe('how often a plan’s pull request is looked at', () => {
-  it('never once it’s merged, shipped, or there’s no branch', () => {
-    expect(planPrCadence({ branch: 'plan/p', pr: pr({ state: 'MERGED' }) }, undefined, now)).toBeUndefined();
+  it('never once it’s shipped, or there’s no branch', () => {
     expect(planPrCadence({ branch: 'plan/p', shipped: { at: 1, how: 'local' } }, undefined, now)).toBeUndefined();
     expect(planPrCadence({}, undefined, now)).toBeUndefined();
   });
 });
 
 describe('a plan across repos ships one PR per repo (BLG-16)', () => {
-  const ms = (id: string, repos: readonly string[], dependsOn?: readonly string[]): PlanMilestone => ({ id, title: id, criteria: [], tasks: [], repos, ...(dependsOn ? { dependsOn } : {}) });
+  const ms = (id: string, repos: readonly string[], dependsOn?: readonly string[]): PlanMilestone => ({ id, title: id, criteria: [], tasks: [], also: repos, ...(dependsOn ? { dependsOn } : {}) });
   const body = (milestones: readonly PlanMilestone[]): PlanBody => ({ title: 'T', goal: 'g', milestones });
 
   it('merges upstream repos first, by milestone dependencies across repos', () => {
-    const plan = { projectId: 'api', repos: ['api', 'cal', 'desk'], body: body([ms('contract', ['cal']), ms('desktop', ['desk'], ['contract']), ms('hooks', ['api'], ['desktop'])]) };
+    const plan = { defaultProject: 'api', body: body([ms('contract', ['cal']), ms('desktop', ['desk'], ['contract']), ms('hooks', ['api'], ['desktop'])]) };
     expect(shipOrder(plan)).toEqual(['cal', 'desk', 'api']);
   });
 
   it('keeps the plan’s order without dependencies or around a loop, and leaves out repos no milestone touches', () => {
-    expect(shipOrder({ projectId: 'api', repos: ['api', 'cal'], body: body([ms('a', ['api']), ms('b', ['cal'])]) })).toEqual(['api', 'cal']);
-    expect(shipOrder({ projectId: 'api', repos: ['api', 'cal'], body: body([ms('a', ['api']), ms('b', ['cal'], ['a']), ms('c', ['api'], ['b'])]) })).toEqual(['api', 'cal']);
-    expect(shipOrder({ projectId: 'api', repos: ['api', 'cal', 'desk'], body: body([ms('a', ['cal'])]) })).toEqual(['cal']);
-    expect(shipOrder({ projectId: 'api' })).toEqual(['api']);
+    expect(shipOrder({ defaultProject: 'api', body: body([ms('a', ['api']), ms('b', ['cal'])]) })).toEqual(['api', 'cal']);
+    expect(shipOrder({ defaultProject: 'api', body: body([ms('a', ['api']), ms('b', ['cal'], ['a']), ms('c', ['api'], ['b'])]) })).toEqual(['api', 'cal']);
+    expect(shipOrder({ defaultProject: 'api', body: body([ms('a', ['cal'])]) })).toEqual(['cal']);
   });
 
   it('a spanning milestone puts no order between its own repos', () => {
-    expect(shipOrder({ projectId: 'api', repos: ['api', 'cal', 'desk'], body: body([ms('base', ['desk']), ms('both', ['cal', 'api'], ['base'])]) })).toEqual(['desk', 'api', 'cal']);
+    expect(shipOrder({ defaultProject: 'api', body: body([ms('base', ['desk']), ms('both', ['cal', 'api'], ['base'])]) })).toEqual(['desk', 'cal', 'api']);
   });
 
   it('names a PR as owner/repo#N', () => {
@@ -41,9 +39,9 @@ describe('a plan across repos ships one PR per repo (BLG-16)', () => {
   });
 
   it('each repo’s PR is looked at on its own: merged in one, still due in another', () => {
-    const plan: Pick<Plan, 'projectId' | 'repos' | 'branch' | 'branches' | 'pr' | 'prs' | 'shippedIn' | 'mainMerge'> = { projectId: 'api', repos: ['api', 'cal'], branch: 'plan/p', branches: { api: 'plan/p', cal: 'plan/p' }, pr: pr({ state: 'MERGED' }), prs: { api: pr({ state: 'MERGED' }), cal: pr({ number: 8 }) }, shippedIn: { api: { at: 1, how: 'pr', number: 7 } }, mainMerge: { at: 1, main: 'origin/main', projectId: 'cal' } };
+    const plan: Pick<Plan, 'branch' | 'branches' | 'along'> = { branch: 'plan/p', branches: { api: 'plan/p', cal: 'plan/p' }, along: { api: { pr: pr({ state: 'MERGED' }), shipped: { at: 1, how: 'pr', number: 7 } }, cal: { pr: pr({ number: 8 }), mainMerge: { at: 1, main: 'origin/main' } } } };
     expect(planPrCadence(repoPrState(plan, 'api'), undefined, now)).toBeUndefined();
-    expect(repoPrState(plan, 'cal')).toMatchObject({ branch: 'plan/p', pr: { number: 8 }, mainMerge: { projectId: 'cal' } });
+    expect(repoPrState(plan, 'cal')).toEqual({ branch: 'plan/p', along: { cal: plan.along!.cal } });
     expect(planPrCadence(repoPrState(plan, 'cal'), undefined, now)).toBe(PLAN_PR_FAST_MS);
   });
 });

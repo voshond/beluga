@@ -1,8 +1,8 @@
-import { type Plan, isMultiRepo, planPrFor } from '@beluga/core/plans/model.js';
+import { type Plan, planProjects } from '@beluga/core/plans/model.js';
 import type { IconName } from '../components/Icon.js';
 import { openSheet } from '../lib/sheets.js';
 import { whileBusy } from '../lib/ws-busy.js';
-import { shipAction } from './plans-model.js';
+import { shipStep } from './plans-model.js';
 import { usePlanActions, usePlanDone } from './use-plans.js';
 
 /** The plan's next step to main, as the toolbar's main button of its home worktree. */
@@ -15,21 +15,21 @@ export interface PlanShipButton {
 
 /**
  * A done plan's way to main from its home worktree's toolbar (the same step its page offers, see
- * plans-model.ts shipAction). Open PR, Merge and Merge into Main run here; what needs a look first
+ * core/plans/ship.ts). Open PR, Merge and Merge into Main run here; what needs a look first
  * (conflicts, checks still running, the project's own last step) opens the plan's page.
  */
 export function usePlanShip(plan: Plan | undefined, wsId: string): PlanShipButton | undefined {
   const { api, act, open } = usePlanActions();
-  const doneIn = usePlanDone(plan?.projectId);
+  const doneIn = usePlanDone(plan);
   if (!plan?.branch) return undefined;
   const branch = plan.branch;
-  const several = isMultiRepo(plan);
+  const [sole, ...more] = planProjects(plan);
   const all = `${branch}: every milestone’s work`;
   const busy = (run: () => Promise<unknown>, done: string): void => void whileBusy(wsId, () => act(run, done));
   const openPlan: PlanShipButton = { label: 'Open Plan', hint: `The plan’s next step to main is on its page (${branch})`, icon: 'flag', run: () => open(plan.id) };
   // A plan across repos has a pull request per repo: its page says which is next.
-  if (several) return openPlan;
-  switch (shipAction(plan, planPrFor(plan, plan.projectId), doneIn).kind) {
+  if (more.length) return openPlan;
+  switch (shipStep(plan, sole, doneIn).kind) {
     case 'open':
       return { label: 'Open Plan PR', hint: `One pull request of ${all}`, icon: 'pr', run: () => busy(() => api.openPr(plan.id), 'Opened the plan’s pull request') };
     case 'merge':

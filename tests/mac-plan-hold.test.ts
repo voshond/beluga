@@ -6,7 +6,7 @@ import { planToShipOf, shipsBranch, unfinishedPlanOf } from '../packages/mac/src
 /** A worktree that is a plan's home: Merge waits until the plan is done (BLG-1371). */
 
 const body = normalizeBody({ title: 'Checkout', goal: 'g', milestones: [{ id: 'm', title: 'M', tasks: [{ id: 'a', title: 'A' }] }] });
-const plan = (over: Partial<Plan> = {}): Plan => ({ id: 'pl', projectId: 'api', home: 'ws:home', status: 'active', body, draftRev: 1, autonomy: 'gated', maxParallel: 3, paused: false, testsAt: 'end', runs: {}, activity: [], createdAt: 0, updatedAt: 0, ...over });
+const plan = (over: Partial<Plan> = {}): Plan => ({ id: 'pl', defaultProject: 'api', perRepo: true, home: 'ws:home', status: 'active', body, draftRev: 1, autonomy: 'gated', maxParallel: 3, paused: false, testsAt: 'end', runs: {}, activity: [], createdAt: 0, updatedAt: 0, ...over });
 const plans = (...list: Plan[]): PlansState => ({ enabled: true, plans: list, style: '' });
 
 describe('Merge waits for the worktree’s plan', () => {

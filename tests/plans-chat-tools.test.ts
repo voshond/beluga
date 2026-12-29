@@ -77,14 +77,13 @@ describe('chatPlans on: a chat that is no plan home', () => {
     expect(fresh.status).toBe('draft');
   });
 
-  it('any of your own chats in a project opens one, on another agent too; a chat in no project gets none', async () => {
+  it('any of your own chats opens one, on another agent and in no project too', async () => {
     const t = setup();
     expect(names(t.work.forRun('ws:codex', 'p-me'))).toEqual(['plan_get', 'plan_open']);
-    // A plan belongs to a project (its primary repo): a chat in none has nowhere to run one.
-    expect(t.work.forRun('ws:free', 'p-me')).toBeUndefined();
+    expect(names(t.work.forRun('ws:free', 'p-me'))).toEqual(['plan_get', 'plan_open']);
     await t.work.forRun('ws:codex', 'p-me')!.tools!.open!();
     const plan = planForHome(t.store.getState().plans, 'ws:codex')!;
-    expect(plan.projectId).toBe('api');
+    expect(plan.defaultProject).toBe('api');
     expect(t.asked).toMatchObject([{ channel: 'ws:codex' }]);
   });
 

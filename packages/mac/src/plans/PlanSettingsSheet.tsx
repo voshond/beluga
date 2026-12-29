@@ -1,12 +1,12 @@
 import { useState } from 'react';
-import { AUTONOMY_INFO, type Autonomy, TESTS_AT, TESTS_AT_INFO, type TestsAt } from '@beluga/core/plans/model.js';
+import { AUTONOMY_INFO, type Autonomy, TESTS_AT, TESTS_AT_INFO, type TestsAt, planSubscriptionProject } from '@beluga/core/plans/model.js';
 import { FormSheet, Popup } from '../components/FormSheet.js';
 import { toast, useApp, useBeluga } from '../lib/beluga.js';
 import { useMyAgent } from '../lib/agent-words.js';
 import { RunsOnLabel } from '../chat/RunsOn.js';
 import { AgentRoles, type RoleChoice, rolesInput } from './AgentRoles.js';
 import { AutonomyCards, FullAutoBox, fullAutoChange } from './PlanSheets.js';
-import { modeChange, planSubscriptionProject, projectsOf } from './plans-model.js';
+import { modeChange, projectsOf } from './plans-model.js';
 import { usePlanActions, usePlanView, usePlans, useProjectName } from './use-plans.js';
 import p from './plans.module.css';
 import { agentsAtWork } from '@beluga/core/plans/progress.js';

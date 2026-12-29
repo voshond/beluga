@@ -32,6 +32,8 @@ export interface TaskInput {
   readonly labels?: readonly string[];
   readonly touches?: readonly string[];
   readonly assignee?: 'claude' | 'me';
+  /** The project it runs in (an id; the tools resolve names). Left out, it keeps the one it has, else takes the plan's default one; null: the default one. */
+  readonly project?: string | null;
   /** A task for you: what you're asked when it's ready (see PlanDecision). */
   readonly decision?: PlanDecision;
   /** A task already on the board that this plan task is (adopted into the plan). */
@@ -61,7 +63,7 @@ export interface MilestoneInput {
   readonly autonomy?: Autonomy;
   /** Earlier milestones it builds on (ids); left out, inferred from its tasks' blockers. */
   readonly dependsOn?: readonly string[];
-  /** The repos it works in (project ids of the plan's); left out, the plan's primary. */
+  /** The repos it works in (project ids): its tasks that name none of them run in the first. Left out, those of its tasks. */
   readonly repos?: readonly string[];
   /** Its own builder (BLG-1558): the agent and model its worktree starts on; left out, the plan's. */
   readonly agent?: AgentRef;
@@ -191,7 +193,8 @@ const decisionHolder = (list: readonly PlanDecisionEntry[]) => (id: string): str
   return d ? `“${oneLine(decisionText(d), 120)}”` : undefined;
 };
 
-function task(input: TaskInput, id: string, keep?: PlanTask): PlanTask {
+/** `keep`: the task as it was; `project`: the plan's default one, for a task that names none. */
+function task(input: TaskInput, id: string, keep?: PlanTask, project?: string): PlanTask {
   const title = oneLine(input.title ?? '', MAX_TITLE);
   if (!title) throw new PlanError('Every task needs a title');
   const priority = input.priority && PRIORITIES.includes(input.priority) ? input.priority : undefined;
@@ -201,6 +204,7 @@ function task(input: TaskInput, id: string, keep?: PlanTask): PlanTask {
   const goal = block(input.goal, MAX_GOAL);
   const context = block(input.context, MAX_CONTEXT);
   const decision = input.assignee === 'me' ? decisionOf(input.decision) : undefined;
+  const runsIn = (input.project === undefined ? keep?.project : input.project) || project;
   return {
     id,
     title,
@@ -214,6 +218,7 @@ function task(input: TaskInput, id: string, keep?: PlanTask): PlanTask {
     ...(labels.length ? { labels } : {}),
     ...(touches.length ? { touches } : {}),
     ...(input.assignee === 'me' ? { assignee: 'me' as const } : {}),
+    ...(runsIn ? { project: oneLine(runsIn, 200) } : {}),
     ...(decision ? { decision } : {}),
     ...((input.issueId ?? keep?.issueId) ? { issueId: (input.issueId ?? keep?.issueId)! } : {}),
   };
@@ -223,7 +228,7 @@ function milestone(input: MilestoneInput, id: string, tasks: readonly PlanTask[]
   const title = oneLine(input.title ?? '', MAX_TITLE);
   if (!title) throw new PlanError('Every milestone needs a title');
   const goal = block(input.goal, MAX_GOAL);
-  const repos = [...new Set((input.repos ?? []).map((r) => r.trim()).filter(Boolean))];
+  const also = [...new Set((input.repos ?? []).map((r) => r.trim()).filter(Boolean))];
   return {
     id,
     title,
@@ -232,7 +237,7 @@ function milestone(input: MilestoneInput, id: string, tasks: readonly PlanTask[]
     tasks,
     ...(input.autonomy && AUTONOMIES.includes(input.autonomy) ? { autonomy: input.autonomy } : {}),
     ...(input.dependsOn ? { dependsOn: [...new Set(input.dependsOn.map((d) => d.trim()).filter(Boolean))] } : {}),
-    ...(repos.length ? { repos } : {}),
+    ...(also.length ? { also } : {}),
     ...(input.agent?.runtime ? { agent: builderOf(input.agent) } : {}),
     ...(runsOnOf(input.runsOn) ? { runsOn: runsOnOf(input.runsOn)! } : {}),
   };
@@ -249,9 +254,11 @@ export const builderOf = (a: AgentRef): AgentRef => ({ runtime: a.runtime, label
 
 /**
  * A whole plan from Claude: ids made where missing (from titles), and tasks Claude named before
- * keep the board task they have (`previous`: the plan as it was, approved or drafted).
+ * keep the board task and the project they have (`previous`: the plan as it was, approved or drafted).
+ * `places.project`: the one a new task that names none runs in (none: it has none yet).
  */
-export function normalizeBody(input: BodyInput, previous?: readonly (PlanBody | undefined)[], repos?: readonly string[]): PlanBody {
+export function normalizeBody(input: BodyInput, previous?: readonly (PlanBody | undefined)[], places: EditPlaces = {}): PlanBody {
+  const { project } = places;
   const title = oneLine(input.title ?? '', MAX_TITLE);
   if (!title) throw new PlanError('The plan needs a title');
   const known = new Map<string, PlanTask>();
@@ -267,7 +274,7 @@ export function normalizeBody(input: BodyInput, previous?: readonly (PlanBody | 
     const tasks = (m.tasks ?? []).map((t) => {
       const tid = newId(t.id, t.title, taskIds, 'task', (x) => held.get(`t:${x}`));
       held.set(`t:${tid}`, `“${oneLine(t.title ?? '', 120)}”, in milestone “${oneLine(m.title ?? '', 120)}”`);
-      return task(t, tid, known.get(tid));
+      return task(inMilestone(t, m.repos, known.get(tid)), tid, known.get(tid), project);
     });
     // Its builder and where it runs, picked before and not named now, stay (BLG-1558, BLG-1559).
     const before = previous?.flatMap((b) => b?.milestones ?? []).find((x) => x.id === id);
@@ -280,8 +287,8 @@ export function normalizeBody(input: BodyInput, previous?: readonly (PlanBody | 
   const openQuestions = questionList(input.openQuestions ?? []).filter((q) => !decisions.some((d) => !d.supersededBy && sameText(d.question, q)));
   // The repo changes drafted before stay (a whole plan rewrites the milestones, not which repos it covers).
   const kept = withRepoChanges({ title, goal, milestones, ...(decisions.length ? { decisions } : {}), ...(openQuestions.length ? { openQuestions } : {}) }, previous?.[0]?.repoChanges ?? []);
-  const body = (input.repoEdits ?? []).reduce((b, c) => withRepo(b, c, repos), kept);
-  return checkBody(body, repos && reposWith(repos, body.repoChanges));
+  const body = (input.repoEdits ?? []).reduce((b, c) => withRepo(b, c, places), kept);
+  return checkBody(tidyRepos(body));
 }
 
 /** The body with these repo changes (none: the field goes). */
@@ -290,26 +297,65 @@ function withRepoChanges(body: PlanBody, changes: readonly PlanRepoChange[]): Pl
   return changes.length ? { ...rest, repoChanges: changes } : rest;
 }
 
+/** Which projects an edit counts on: the plan's default one (`project`, see task) and those it covers now (`repos`). */
+export interface EditPlaces {
+  readonly project?: string | undefined;
+  readonly repos?: readonly string[];
+}
+
+/** Whether a milestone works in a repo: a task of it runs there, or it names it. */
+const worksIn = (m: PlanMilestone, repo: string): boolean => Boolean(m.also?.includes(repo)) || m.tasks.some((t) => t.project === repo);
+
 /**
- * A repo in or out of the plan (`base`: its repos now, primary first). In one it already covers, or
- * out of one it doesn't, takes back a change drafted before. The primary always stays.
+ * A repo in or out of the plan. In one it already covers, or out of one it doesn't, takes back a
+ * change drafted before. One a milestone works in stays, and so does its conversation's own.
  */
-function withRepo(body: PlanBody, input: RepoChangeInput, base: readonly string[] | undefined): PlanBody {
-  if (!base?.length) throw new PlanError('This plan’s repos aren’t known here');
+function withRepo(body: PlanBody, input: RepoChangeInput, places: EditPlaces): PlanBody {
+  const base = places.repos ?? [];
   const repo = input.repo.trim();
   if (!repo) throw new PlanError('Say which repo');
-  if (!input.on && repo === base[0]) throw new PlanError('The plan’s primary repo stays in it: its conversation runs there');
+  if (!input.on && repo === places.project) throw new PlanError('This plan’s conversation is in that repo: it stays in the plan');
   if (!input.on) {
-    const using = body.milestones.find((m) => m.repos?.includes(repo));
-    if (using) throw new PlanError(`Milestone "${using.id}" works in "${repo}": move it to another repo (update_milestone repos) before dropping it`);
+    const using = body.milestones.find((m) => worksIn(m, repo));
+    if (using) throw new PlanError(`Milestone "${using.id}" works in "${repo}": move it to another repo (update_milestone repos, or its tasks' project) before dropping it`);
   }
   const inPlan = base.includes(repo);
   const change: PlanRepoChange['change'] | undefined = input.on ? (inPlan ? undefined : 'add') : inPlan ? 'drop' : undefined;
   const why = input.why ? oneLine(input.why, MAX_LINE) : '';
   const rest = (body.repoChanges ?? []).filter((c) => c.repo !== repo);
   const next: PlanRepoChange[] = change ? [...rest, { repo, change, ...(why ? { why } : {}), by: input.by === 'user' ? 'user' : 'claude' }] : rest;
-  if (reposWith(base, next).length > MAX_PLAN_REPOS) throw new PlanError(`A plan covers at most ${MAX_PLAN_REPOS} repos`);
+  if (change === 'add' && reposWith(base, next).length > MAX_PLAN_REPOS) throw new PlanError(`A plan covers at most ${MAX_PLAN_REPOS} repos`);
   return withRepoChanges(body, next);
+}
+
+/**
+ * A milestone given its repos: its tasks that run in none of them move to the first, and any repo no
+ * task runs in is one its agent works in too (`PlanMilestone.also`).
+ */
+function inRepos(m: PlanMilestone, repos: readonly string[]): PlanMilestone {
+  const { also: _a, ...rest } = m;
+  const named = [...new Set(repos.map((r) => r.trim()).filter(Boolean))];
+  if (!named.length) return rest;
+  return { ...rest, tasks: m.tasks.map((t) => (t.project && named.includes(t.project) ? t : { ...t, project: named[0]! })), also: named };
+}
+
+/** A task written in a milestone that names its repos: with no project of its own, it runs in the first of them (or stays in the one it has). */
+function inMilestone(t: TaskInput, repos: readonly string[] | undefined, keep?: PlanTask): TaskInput {
+  if (t.project || !repos?.length) return t;
+  return { ...t, project: keep?.project && repos.includes(keep.project) ? keep.project : repos[0]! };
+}
+
+/** Milestones name only the repos no task of theirs runs in: the others are said by the tasks. */
+function tidyRepos(body: PlanBody): PlanBody {
+  if (!body.milestones.some((m) => m.also)) return body;
+  return {
+    ...body,
+    milestones: body.milestones.map((m) => {
+      const { also, ...rest } = m;
+      const more = (also ?? []).filter((r) => !m.tasks.some((t) => t.project === r));
+      return more.length ? { ...rest, also: more } : rest;
+    }),
+  };
 }
 
 const MAX_DECISIONS = 60;
@@ -389,11 +435,11 @@ function withNotes(body: PlanBody, decisions: readonly PlanDecisionEntry[], open
   return { ...rest, ...(decisions.length ? { decisions } : {}), ...(open.length ? { openQuestions: open } : {}) };
 }
 
-/** Changes, one after another; the result is checked as a whole. `repos`: the plan's now (its draft's repo changes go on top). */
-export function applyOps(body: PlanBody, ops: readonly PlanOp[], repos?: readonly string[]): PlanBody {
+/** Changes, one after another; the result is checked as a whole. `places`: as in normalizeBody. */
+export function applyOps(body: PlanBody, ops: readonly PlanOp[], places: EditPlaces = {}): PlanBody {
   let next = body;
-  for (const op of ops) next = applyOp(next, op, repos);
-  return checkBody(prunedDecisions(next), repos && reposWith(repos, next.repoChanges));
+  for (const op of ops) next = applyOp(next, op, places);
+  return checkBody(prunedDecisions(tidyRepos(next)));
 }
 
 /** Decisions only name tasks still in the plan (a task taken out leaves them). */
@@ -409,7 +455,8 @@ function prunedDecisions(body: PlanBody): PlanBody {
   return { ...body, decisions };
 }
 
-function applyOp(body: PlanBody, op: PlanOp, repos: readonly string[] | undefined): PlanBody {
+function applyOp(body: PlanBody, op: PlanOp, places: EditPlaces): PlanBody {
+  const { project } = places;
   const milestoneIds = new Set(body.milestones.map((m) => m.id));
   const taskIds = new Set(allTasks(body).map((t) => t.task.id));
   const needMilestone = (id: string): PlanMilestone => {
@@ -428,7 +475,7 @@ function applyOp(body: PlanBody, op: PlanOp, repos: readonly string[] | undefine
   });
   switch (op.op) {
     case 'repo':
-      return withRepo(body, op, repos);
+      return withRepo(body, op, places);
     case 'decide': {
       const list = body.decisions ?? [];
       const made = decisionEntry(op.decision, decisionId(op.decision, list));
@@ -447,7 +494,7 @@ function applyOp(body: PlanBody, op: PlanOp, repos: readonly string[] | undefine
     }
     case 'add_milestone': {
       const id = newId(op.milestone.id, op.milestone.title, milestoneIds, 'milestone', milestoneHolder(body));
-      const tasks = (op.milestone.tasks ?? []).map((t) => task(t, newId(t.id, t.title, taskIds, 'task', taskHolder(body))));
+      const tasks = (op.milestone.tasks ?? []).map((t) => task(inMilestone(t, op.milestone.repos), newId(t.id, t.title, taskIds, 'task', taskHolder(body)), undefined, project));
       const made = milestone(op.milestone, id, tasks);
       const at = op.after ? body.milestones.findIndex((m) => m.id === op.after) : -2;
       if (op.after && at < 0) needMilestone(op.after);
@@ -464,14 +511,14 @@ function applyOp(body: PlanBody, op: PlanOp, repos: readonly string[] | undefine
           criteria: op.criteria ?? m.criteria,
           ...(op.autonomy === null ? {} : (op.autonomy ?? m.autonomy) ? { autonomy: (op.autonomy ?? m.autonomy)! } : {}),
           ...(op.dependsOn === null ? {} : (op.dependsOn ?? m.dependsOn) ? { dependsOn: (op.dependsOn ?? m.dependsOn)! } : {}),
-          ...(op.repos === null ? {} : (op.repos ?? m.repos) ? { repos: (op.repos ?? m.repos)! } : {}),
+          ...(op.repos === undefined && m.also ? { repos: m.also } : {}),
           ...(op.agent === null ? {} : (op.agent ?? m.agent) ? { agent: (op.agent ?? m.agent)! } : {}),
           ...(op.runsOn === null ? {} : (op.runsOn ?? m.runsOn) ? { runsOn: (op.runsOn ?? m.runsOn)! } : {}),
         },
         m.id,
         m.tasks,
       );
-      return { ...body, milestones: body.milestones.map((x) => (x.id === m.id ? next : x)) };
+      return { ...body, milestones: body.milestones.map((x) => (x.id === m.id ? (op.repos ? inRepos(next, op.repos) : next) : x)) };
     }
     case 'remove_milestone': {
       const m = needMilestone(op.id);
@@ -481,7 +528,7 @@ function applyOp(body: PlanBody, op: PlanOp, repos: readonly string[] | undefine
     }
     case 'add_task': {
       const m = needMilestone(op.milestone);
-      const made = task(op.task, newId(op.task.id, op.task.title, taskIds, 'task', taskHolder(body)));
+      const made = task(op.task, newId(op.task.id, op.task.title, taskIds, 'task', taskHolder(body)), undefined, project);
       const at = op.after ? m.tasks.findIndex((t) => t.id === op.after) : -1;
       const tasks = [...m.tasks];
       tasks.splice(at >= 0 ? at + 1 : tasks.length, 0, made);
@@ -502,10 +549,11 @@ function applyOp(body: PlanBody, op: PlanOp, repos: readonly string[] | undefine
         ...((p.labels ?? t.labels) ? { labels: (p.labels ?? t.labels)! } : {}),
         ...((p.touches ?? t.touches) ? { touches: (p.touches ?? t.touches)! } : {}),
         ...((p.assignee ?? t.assignee) ? { assignee: (p.assignee ?? t.assignee)! } : {}),
+        ...(p.project !== undefined ? { project: p.project } : {}),
         ...((p.decision ?? t.decision) ? { decision: (p.decision ?? t.decision)! } : {}),
         ...(p.issueId ? { issueId: p.issueId } : {}),
       };
-      return mapTasks((x) => (x.id === t.id ? task(merged, t.id, t) : x));
+      return mapTasks((x) => (x.id === t.id ? task(merged, t.id, t, p.project === null ? project : undefined) : x));
     }
     case 'remove_task': {
       needTask(op.id);
@@ -604,9 +652,8 @@ function descendants(body: PlanBody, id: string): string[] {
   return out;
 }
 
-/** The rules a plan keeps (a clear message for Claude when one is broken). `repos`: the plan's, its milestones must stay within them. */
-export function checkBody(body: PlanBody, repos?: readonly string[]): PlanBody {
-  if (repos) checkMilestoneRepos(body, repos);
+/** The rules a plan keeps (a clear message for Claude when one is broken). */
+export function checkBody(body: PlanBody): PlanBody {
   const tasks = allTasks(body);
   const mids = new Set<string>();
   for (const m of body.milestones) {
@@ -656,13 +703,4 @@ export function checkBody(body: PlanBody, repos?: readonly string[]): PlanBody {
     }
   }
   return body;
-}
-
-export function checkMilestoneRepos(body: PlanBody, repos: readonly string[]): void {
-  for (const m of body.milestones) {
-    const outside = (m.repos ?? []).filter((r) => !repos.includes(r));
-    if (!outside.length) continue;
-    const named = outside.map((r) => `"${r}"`).join(', ');
-    throw new PlanError(`Milestone "${m.id}" works in ${named}, which ${outside.length > 1 ? "aren't" : "isn't"} one of this plan's repos (repos: ${repos.join(', ')}): pick from those, or leave repos out for the primary`);
-  }
 }

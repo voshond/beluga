@@ -1,4 +1,4 @@
-import { MAX_PLAN_REPOS, type Plan, type PlanRepoChange, planRepos, proposedRepos } from '@beluga/core/plans/model.js';
+import { MAX_PLAN_REPOS, type PlanRepoChange, planRepos, proposedRepos } from '@beluga/core/plans/model.js';
 import type { PlanView } from '@beluga/core/plans/progress.js';
 import { Icon } from '../components/Icon.js';
 import { ProjectIcon } from '../components/ProjectIcon.js';
@@ -18,7 +18,8 @@ const changeTitle = (c: PlanRepoChange, name: string): string => {
 };
 
 /**
- * Where a plan's work happens (BLG-31): its repos as chips with their sidebar icons, primary first.
+ * Where a plan's work happens (BLG-31): its repos as chips with their sidebar icons, its chat's first.
+ * They follow its tasks: one that a draft's task brings in shows as +, for as long as a task runs there.
  * A draft's repo changes show as + (added) and − (dropped) with why on hover, each turned down with ✕
  * (your agent hears it and won't suggest it again); Repos… puts one in or takes one out yourself.
  * Approving applies them: the plan then has a branch, a pull request and a merge step in each repo.
@@ -31,25 +32,26 @@ export function PlanRepos({ view }: { view: PlanView }) {
   const { api, act } = usePlanActions();
   const changes = plan.draft?.repoChanges ?? [];
   const covered = proposedRepos(plan);
+  const had = new Set(planRepos(plan));
   const local: readonly Project[] = projects.filter((x) => x.root);
   const nameOf = (id: string): string => local.find((x) => x.id === id)?.name ?? id;
   const changeOf = (id: string): PlanRepoChange | undefined => changes.find((c) => c.repo === id);
   const dropped = changes.filter((c) => c.change === 'drop');
-  const usedBy = new Set((plan.draft ?? plan.body)?.milestones.flatMap((m) => m.repos ?? []) ?? []);
+  const usedBy = new Set((plan.draft ?? plan.body)?.milestones.flatMap((m) => [...m.tasks.flatMap((t) => t.project ?? []), ...(m.also ?? [])]) ?? []);
   if (plan.status === 'done' && !changes.length && planRepos(plan).length < 2) return null;
 
   const setRepo = (repo: string, on: boolean): void => void act(() => api.edit(plan.id, [{ op: 'repo', repo, on }]));
 
   const menu: ActionItem[] = local.map((x) => {
     const inPlan = covered.includes(x.id);
-    const primary = x.id === plan.projectId;
+    const home = x.id === plan.defaultProject;
     const busy = inPlan && usedBy.has(x.id);
     const full = !inPlan && covered.length >= MAX_PLAN_REPOS;
     return {
       label: x.name,
       checked: inPlan,
-      disabled: primary || busy || full,
-      ...(primary ? { hint: 'The plan’s own repo' } : busy ? { hint: 'A milestone works in it' } : full ? { hint: `A plan covers at most ${MAX_PLAN_REPOS} repos` } : {}),
+      disabled: (home && inPlan) || busy || full,
+      ...(home && inPlan ? { hint: 'The plan’s chat is in it' } : busy ? { hint: 'A milestone works in it' } : full ? { hint: `A plan covers at most ${MAX_PLAN_REPOS} repos` } : {}),
       onSelect: () => setRepo(x.id, !inPlan),
     };
   });
@@ -59,9 +61,10 @@ export function PlanRepos({ view }: { view: PlanView }) {
       {covered.map((id) => {
         const change = changeOf(id);
         const name = nameOf(id);
+        const added = Boolean(change) || (Boolean(plan.draft) && !had.has(id));
         return (
-          <span key={id} role="listitem" className={cx(p.repoPill, change && p.repoAdded)} title={change ? changeTitle(change, name) : id === plan.projectId ? `${name}: the plan’s own repo` : name}>
-            {change ? <span className={p.repoMark}>+</span> : null}
+          <span key={id} role="listitem" className={cx(p.repoPill, added && p.repoAdded)} title={change ? changeTitle(change, name) : added ? `${name}: tasks of this draft run there. Approving applies it` : id === plan.defaultProject ? `${name}: the plan’s chat is in it` : name}>
+            {added ? <span className={p.repoMark}>+</span> : null}
             <ProjectIcon id={id} name={name} size={13} />
             <span className={p.repoName}>{name}</span>
             {plan.body && covered.length > 1 && progress.get(id)?.total ? (
@@ -69,7 +72,7 @@ export function PlanRepos({ view }: { view: PlanView }) {
                 {progress.get(id)!.done}/{progress.get(id)!.total}
               </span>
             ) : null}
-            {change ? (
+            {change && !usedBy.has(id) ? (
               <button type="button" className={p.repoUndo} aria-label={`Leave ${name} out`} title={`Leave ${name} out`} onClick={() => setRepo(id, false)}>
                 <Icon name="x" size={10} />
               </button>
@@ -97,7 +100,7 @@ export function PlanRepos({ view }: { view: PlanView }) {
           </Button>
         </ActionsDropdown>
       )}
-      {changes.length ? <span className={p.repoHint}>{plan.body ? 'Applying the changes applies these' : 'Approving applies these'}</span> : null}
+      {changes.length || covered.some((id) => plan.draft && !had.has(id)) ? <span className={p.repoHint}>{plan.body ? 'Applying the changes applies these' : 'Approving applies these'}</span> : null}
     </div>
   );
 }

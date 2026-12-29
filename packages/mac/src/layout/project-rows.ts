@@ -1,4 +1,5 @@
 import { type Plan, planRepos } from '../../../../src/core/plans/model.js';
+import { planShelf } from '../../../../src/core/plans/owner.js';
 import { isPlanOwned } from '../../../../src/core/plans/owner.js';
 import { rowHolders } from '../../../../src/core/threads/holder.js';
 import { laterUntil } from '../../../../src/core/triage/facts.js';
@@ -59,10 +60,10 @@ export const hasRows = (rows: ProjectRows): boolean => rows.own.length + rows.ou
 
 /**
  * Where a plan's row goes: under the group holding every one of its repos (a plan across repos),
- * else under its primary project (BLG-20).
+ * else where its chat is (BLG-20).
  */
-export function planPlace(plan: Pick<Plan, 'projectId' | 'repos'>, groups: ReadonlyArray<{ readonly name: string; readonly projects: readonly Pick<Project, 'id'>[] }>): { readonly group: string } | { readonly project: string } {
+export function planPlace(plan: Plan, groups: ReadonlyArray<{ readonly name: string; readonly projects: readonly Pick<Project, 'id'>[] }>): { readonly group: string } | { readonly project: string } {
   const repos = planRepos(plan);
   const home = repos.length > 1 ? groups.find((g) => repos.every((r) => g.projects.some((p) => p.id === r))) : undefined;
-  return home ? { group: home.name } : { project: plan.projectId };
+  return home ? { group: home.name } : { project: planShelf(plan) };
 }

@@ -65,7 +65,11 @@ describe('an id that is taken is refused, never renamed (BLG-772)', () => {
 
 describe('warnings next to "Saved" (BLG-772)', () => {
   it('a clean plan has none', () => {
-    expect(coherenceWarnings(normalizeBody(machines))).toEqual([]);
+    expect(coherenceWarnings(normalizeBody(machines, undefined, { project: 'app' }))).toEqual([]);
+  });
+
+  it('tasks with no project are named, as the plan can’t be approved with them', () => {
+    expect(coherenceWarnings(normalizeBody(machines)).join()).toMatch(/pair-machine.*open-window.*phone-machines/);
   });
 
   it('tasks in milestones running side by side that share touches, not once one waits on the other', () => {

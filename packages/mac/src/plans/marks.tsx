@@ -1,5 +1,5 @@
 import type { Actor } from '@beluga/core/board/model.js';
-import { type Plan, type PlanMilestone, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planPrFor, planRepos } from '@beluga/core/plans/model.js';
+import { type Plan, type PlanMilestone, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planProjects, planPrs } from '@beluga/core/plans/model.js';
 import type { TaskState } from '@beluga/core/plans/progress.js';
 import { useRef } from 'react';
 import { Icon } from '../components/Icon.js';
@@ -164,7 +164,7 @@ export function Said({ line, className }: { line: Headline; className?: string }
  * The repos a milestone runs in (several when its work must land together), each with its icon as the
  * sidebar draws it; on a draft, as its repo changes would make them (BLG-33). Nothing on a one-repo plan.
  */
-export function RepoChip({ plan, milestone }: { plan: Pick<Plan, 'projectId' | 'repos' | 'draft'>; milestone: Pick<PlanMilestone, 'repos'> }) {
+export function RepoChip({ plan, milestone }: { plan: Plan; milestone: Pick<PlanMilestone, 'also' | 'tasks'> }) {
   const projects = useApp((st) => st.projects);
   const covering = draftRepoPlan(plan);
   const names = milestoneRepoNames(covering, milestone, projects);
@@ -183,7 +183,7 @@ export function RepoChip({ plan, milestone }: { plan: Pick<Plan, 'projectId' | '
 }
 
 /**
- * A plan across repos as one mark (BLG-33): its repos' icons stacked, the primary on top, as the
+ * A plan across repos as one mark (BLG-33): its repos' icons stacked, its chat's on top, as the
  * sidebar draws each project; three at most, the rest as +N. Names are in the title.
  */
 export function RepoStack({ repos, size = 14 }: { repos: readonly string[]; size?: number }) {
@@ -234,13 +234,11 @@ export function TaskChatMark({ worktree }: { worktree?: string }) {
   );
 }
 
-/** A plan's pull requests, one per repo that has one (a plan across repos names each repo). */
+/** A plan's pull requests, one per repo that has one. */
 export function PlanPrChips({ plan }: { plan: Plan }) {
   const name = useProjectName();
-  const several = isMultiRepo(plan);
-  return planRepos(plan).map((project) => {
-    const pr = planPrFor(plan, project);
-    if (!pr) return null;
+  const several = planProjects(plan).length > 1;
+  return planPrs(plan).map(({ project, pr }) => {
     const where = several ? name(project) : undefined;
     return <PlanPrChip key={project} pr={pr} {...(where ? { where } : {})} />;
   });

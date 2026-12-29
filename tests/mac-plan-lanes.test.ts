@@ -56,9 +56,9 @@ describe('how far each repo got (BLG-33)', () => {
       ],
     },
     [],
-    ['desk', 'cal'],
+    { project: 'desk', repos: ['desk', 'cal'] },
   );
-  const plan: Plan = { id: 'p', projectId: 'desk', repos: ['desk', 'cal'], home: 'ws:h', status: 'draft', draft: body, draftRev: 1, autonomy: 'gated', maxParallel: 3, testsAt: 'milestone', paused: false, runs: {}, activity: [], createdAt: 0, updatedAt: 0 };
+  const plan: Plan = { id: 'p', defaultProject: 'desk', perRepo: true, picked: ['cal'], home: 'ws:h', status: 'draft', draft: body, draftRev: 1, autonomy: 'gated', maxParallel: 3, testsAt: 'milestone', paused: false, runs: {}, activity: [], createdAt: 0, updatedAt: 0 };
 
   it('sums its milestones’ tasks by repo', () => {
     const progress = repoProgress(planView(plan, NO_BOARD));
@@ -67,7 +67,7 @@ describe('how far each repo got (BLG-33)', () => {
   });
 
   it('a draft’s added repo counts as its own', () => {
-    const drafted: Plan = { ...plan, repos: undefined, draft: { ...body, repoChanges: [{ repo: 'cal', change: 'add', by: 'claude' }] } };
+    const drafted: Plan = { ...plan, picked: undefined, draft: { ...body, repoChanges: [{ repo: 'cal', change: 'add', by: 'claude' }] } };
     expect([...repoProgress(planView(drafted, NO_BOARD)).keys()].sort()).toEqual(['cal', 'desk']);
   });
 });

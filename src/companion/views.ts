@@ -27,7 +27,7 @@ import { isSentinelWork } from '../core/sentinel/whose.js';
 import { chatsWithThreadsWorking } from '../core/threads/model.js';
 import { type TaskView as GwTask, isFinal, requestGist, stateLabel, stateTone, targetLabel } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
-import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planForHome, planRepos, planTitle, plansOfHome, prRef, reviewState } from '../core/plans/model.js';
+import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, planForHome, planPlaces, planRepos, planSubscriptionProject, planTitle, plansOfHome, prRef, reviewState } from '../core/plans/model.js';
 import { autopilotIn } from '../core/autopilot/model.js';
 import { verifyProgress } from '../core/plans/verify-progress.js';
 import { planOwnerOf } from '../core/plans/owner.js';
@@ -1289,6 +1289,7 @@ export function planPageView(state: DomainState, id: string): PlanView | undefin
           ...(t.why ? { why: clip(plainLine(t.why, 300), 300) } : {}),
           ...timesOf(t),
           ...(quietAgents ? {} : taskAgentOf(plan, t, state)),
+          ...projectOfTask(state, plan, t),
         };
       }),
       ...(m.dependsOn.length ? { dependsOn: m.dependsOn.slice(0, 20).map((d) => clip(d, 200)) } : {}),
@@ -1310,7 +1311,7 @@ export function planPageView(state: DomainState, id: string): PlanView | undefin
 
     // 1.35 (BLG-498): who works its milestones and tasks (none: your default), and the list to change it from.
     ...(plan.agent ? { agent: agentRefView(plan.agent) } : {}),
-    ...(plan.status !== 'done' && !plan.closedAt ? { agents: workPicker(state, plan.agent, isMultiRepo(plan) ? undefined : plan.projectId) } : {}),
+    ...(plan.status !== 'done' && !plan.closedAt ? { agents: workPicker(state, plan.agent, planSubscriptionProject(plan)) } : {}),
     // 1.61 (BLG-982, BLG-981): who plans and checks it when not its builder, and Full Autopilot.
     ...(plan.planner ? { planner: agentRefView(plan.planner) } : {}),
     ...(plan.checker ? { checker: agentRefView(plan.checker) } : {}),
@@ -1318,6 +1319,17 @@ export function planPageView(state: DomainState, id: string): PlanView | undefin
     // 1.49 (BLG-772): its draft's review.
     ...reviewOf(state, plan),
   };
+}
+
+/**
+ * 1.94: the project a plan's task runs in, by name (never its folder), in a plan that spans a few or
+ * whose chat is in none; a draft's task with none yet says so (the plan can't be approved until each has one).
+ */
+function projectOfTask(state: DomainState, plan: Plan, t: TaskView): Pick<PlanTaskView, 'project' | 'noProject'> {
+  if (!t.task.project) return { noProject: true };
+  if (planPlaces(plan).length < 2 && plan.defaultProject) return {};
+  const name = state.projects.find((p) => p.id === t.task.project)?.name;
+  return name ? { project: clip(name, 80) } : {};
 }
 
 /** 1.65: a plan task's times (on the board only): since it reached its state, and its last change. */

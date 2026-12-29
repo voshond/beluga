@@ -45,6 +45,7 @@ const TASK = z.object({
   labels: z.array(z.string().max(32)).max(6).optional().describe(`From the board's set only: ${DEFAULT_LABELS.map((l) => l.name).join(', ')}, and any the project added`),
   touches: z.array(z.string().max(200)).max(20).optional().describe('Files or folders it changes (parallel tasks shouldn’t share them)'),
   assignee: z.enum(['claude', 'me']).optional().describe('claude (default), or me: only the user can do it'),
+  project: z.string().min(1).max(80).optional().describe('The project it runs in, by name: its worktree is made there. A plan’s tasks can run in several of the user’s projects. Left out, the task runs in the project this chat is in; in a chat in no project, name one for every task (the plan can’t be approved until each has one)'),
   decision: z
     .object({
       question: z.string().min(1).max(1000).describe('What the user decides, as a question'),
@@ -64,7 +65,7 @@ const DEPENDS_ON = z
 const REPOS = z
   .array(z.string().min(1).max(200))
   .max(8)
-  .describe('The repos this milestone works in (names or ids: the plan\'s, or one the draft adds with op repo). Normally one; several only when the work must land together. Leave out for the primary');
+  .describe('The repos this milestone works in (the user\'s projects, by name or id). Normally one; several only when the work must land together. Its tasks that name no project run in the first; one no task runs in gets a worktree too. Leave out when its tasks say it');
 
 const BUILDER = z
   .object({
@@ -113,7 +114,7 @@ const DECISION = z.object({
 /** A repo in or out of the plan (BLG-29): applied when the user approves it. */
 const REPO_CHANGE = z.object({
   repo: z.string().min(1).max(200).describe('The project’s name (or id): one of the plan’s, or one listed as near it'),
-  on: z.boolean().describe('true: the plan covers it; false: drop it (not the primary)'),
+  on: z.boolean().describe('true: the plan covers it; false: drop it (not the one this chat is in, nor one a task runs in)'),
   why: z.string().min(1).max(400).describe('One line on what links it to the work (or why it isn’t needed), naming a file when you can'),
 });
 
@@ -207,6 +208,7 @@ export function taskInput(t: Partial<Task>): Partial<TaskInput> & { readonly iss
     ...(t.priority ? { priority: t.priority } : {}),
     ...(t.labels ? { labels: t.labels } : {}),
     ...(t.touches ? { touches: t.touches } : {}),
+    ...(t.project ? { project: t.project } : {}),
     ...(t.assignee ? { assignee: t.assignee } : {}),
     ...(t.decision ? { decision: { question: t.decision.question, options: t.decision.options, ...(t.decision.multi ? { multi: true } : {}), ...(t.decision.run ? { run: t.decision.run } : {}) } } : {}),
     ...(t.issue ? { issue: t.issue } : {}),
@@ -352,6 +354,17 @@ export function createPlanToolDefs(plan: PlanTools) {
       { what: z.string().min(1).max(2000).describe('The work, in a few sentences: what and where'), why: z.string().min(1).max(500).describe('Why it isn’t yours: which task it would be outside of') },
       (a) => guarded(() => (plan.handback ? plan.handback(a.what, a.why) : 'Handing work back isn’t available here: note it with task_note')),
     ),
+    // For work that is a new project. The user is asked (it isn't among the calls that run by themselves).
+    ...(plan.newProject
+      ? [
+          tool(
+            'plan_new_project',
+            'Make a new, empty project for the plan’s work: a git project in the user’s code folder, added to their projects. Use this tool only when the goal is a brand new project that none of the user’s projects is for. Then name the project in the tasks that run there. Never use it for work on code that exists.',
+            { name: z.string().min(1).max(80).describe('What the project is called, in a few words: its folder is named from it') },
+            (a) => guarded(() => plan.newProject!(a.name)),
+          ),
+        ]
+      : []),
     // A chat's own plans (the chatPlans pref): only when the run has them.
     ...(plan.open
       ? [
