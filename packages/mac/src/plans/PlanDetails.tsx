@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { type Criterion, criteria } from '@beluga/core/board/criteria.js';
-import { type Plan, planProjects, shownBody, taskById } from '@beluga/core/plans/model.js';
+import { type Plan, planProjects } from '@beluga/core/plans/model.js';
 import { taskProof } from '@beluga/core/board/model.js';
 import { FINISHED, type MilestoneView, type PlanView, type TaskView, taskOrder } from '@beluga/core/plans/progress.js';
 import { Markdown } from '../chat/Markdown.js';
@@ -9,7 +9,6 @@ import { Button, IconButton, cx } from '../components/ui.js';
 import { openSheet } from '../lib/sheets.js';
 import { PickProjectChip, TaskProjectChip, useRunsIn } from './TaskProjectChip.js';
 import { useReadOnly } from './read-only.js';
-import { useApp } from '../lib/beluga.js';
 import { ProofItems } from '../tasks/TaskSections.js';
 import { type FlowStep, MILESTONE_STATE, branchFlow, milestoneNowWords, taskWords, tasksSayProject } from './plans-model.js';
 import { LiveDot, TaskChatMark, TaskStateIcon, TonePill } from './marks.js';

@@ -1,4 +1,4 @@
-import { MAX_PLAN_REPOS, type Plan, type PlanRepoChange, planRepos, proposedRepos } from '@beluga/core/plans/model.js';
+import { MAX_PLAN_REPOS, type PlanRepoChange, planRepos, proposedRepos } from '@beluga/core/plans/model.js';
 import type { PlanView } from '@beluga/core/plans/progress.js';
 import { Icon } from '../components/Icon.js';
 import { ProjectIcon } from '../components/ProjectIcon.js';
