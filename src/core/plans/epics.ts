@@ -1,6 +1,7 @@
 import type { Board } from '../board/board.js';
 import { type Actor, type Issue, type IssueStatus, boardOf, isOpen } from '../board/model.js';
-import { type Plan, type PlanEpics, type PlanMilestone, allTasks, milestoneDeps, milestoneRepos, planRepos, planTitle } from './model.js';
+import { planBoard } from './apply.js';
+import { type Plan, type PlanEpics, type PlanMilestone, allTasks, filedUnder, milestoneDeps, milestoneRepos, planRepos, planTitle } from './model.js';
 
 /**
  * A plan's shape on the board: one epic for the plan, one epic under it for each milestone, and the
@@ -37,25 +38,29 @@ const epicIds = (epics: PlanEpics | undefined): string[] => (epics ? [epics.plan
  * Make or bring up to date the plan's epics, and hang its tasks under them. → the epics (what to
  * keep on the plan); undefined when the plan has nothing on the board yet.
  *
- * On its repos' own boards (BLG-34) the plan's epic is made in each repo its milestones run in (a
- * sub-task is on its parent's board), each milestone's under its repo's. A plan that kept a board of its
- * own (BLG-12) has one plan epic there, as before. A task never moves to another board to follow an epic.
+ * A plan has one epic on its board (planBoard). One from before, whose tasks are on its repos' own
+ * boards (BLG-34), has it in each repo its milestones run in (a sub-task is on its parent's board), each
+ * milestone's under its repo's. A task never moves to another board to follow an epic.
  */
 export function syncEpics(plan: Plan, board: Board, by: Actor): PlanEpics | undefined {
   const body = plan.body;
   if (!body || !allTasks(body).some((t) => t.task.issueId)) return undefined;
   const title = planTitle(plan).slice(0, MAX_TITLE);
-  const boardFor = (repo: string): string => plan.board ?? repo;
-  const homeOf = (m: PlanMilestone): string => (plan.board ? plan.projectId : milestoneRepos(plan, m)[0]!);
+  // An epic runs nowhere, but a board files every task under a repo: one of the plan's (a milestone's: of its own tasks).
+  const boardId = planBoard(plan, board);
+  const filed = filedUnder(plan)!;
+  const boardFor = (repo: string): string => boardId ?? repo;
+  const placed = (repo: string): { projectId: string; board?: string } => ({ projectId: repo, ...(boardId && boardId !== repo ? { board: boardId } : {}) });
+  const homeOf = (m: PlanMilestone): string => (boardId ? filed : milestoneRepos(plan, m)[0]!);
   const used = new Set(body.milestones.map(homeOf));
   const homes = planRepos(plan).filter((r) => used.has(r));
   const before = epicIds(plan.epics);
 
-  // The plan's own epic, in each repo its milestones run in (the primary first).
+  // The plan's own epic, in each repo its milestones run in (its chat's first).
   const tops = new Map<string, Issue>();
-  for (const repo of homes.length ? homes : [plan.projectId]) {
-    const had = [plan.epics?.plan, ...Object.values(plan.epics?.repos ?? {})].map((id) => usable(board, id, repo, boardFor(repo))).find(Boolean);
-    const top = had ?? board.create({ projectId: repo, ...(plan.board ? { board: plan.board } : {}), title, status: 'todo', brief: body.goal ? { goal: body.goal } : {} }, by, 'plan');
+  for (const repo of homes.length ? homes : [filed]) {
+    const had = [plan.epics?.plan, ...Object.values(plan.epics?.repos ?? {})].map((id) => usable(board, id, boardId ? undefined : repo, boardFor(repo))).find(Boolean);
+    const top = had ?? board.create({ ...placed(repo), title, status: 'todo', brief: body.goal ? { goal: body.goal } : {} }, by, 'plan');
     tops.set(repo, top.title === title ? top : board.update(top.id, { title }, by));
   }
   const [first, ...rest] = [...tops.entries()];
@@ -67,10 +72,10 @@ export function syncEpics(plan: Plan, board: Board, by: Actor): PlanEpics | unde
     const brief = milestoneBrief(m);
     const repo = milestoneRepos(plan, m)[0]!;
     const top = tops.get(homeOf(m))!;
-    let epic = usable(board, plan.epics?.milestones[m.id], plan.board ? undefined : repo, boardFor(repo));
+    let epic = usable(board, plan.epics?.milestones[m.id], boardId ? undefined : repo, boardFor(repo));
     if (epic && epic.projectId !== repo) epic = board.update(epic.id, { projectId: repo }, by);
     if (!epic) {
-      epic = board.create({ projectId: repo, ...(plan.board ? { board: plan.board } : {}), title: m.title.slice(0, MAX_TITLE), status: startsAt(plan, m), parent: top.id, brief }, by, 'plan');
+      epic = board.create({ ...placed(repo), title: m.title.slice(0, MAX_TITLE), status: startsAt(plan, m), parent: top.id, brief }, by, 'plan');
     } else {
       if (epic.title !== m.title || epic.parent !== top.id) epic = board.update(epic.id, { ...(epic.title !== m.title ? { title: m.title.slice(0, MAX_TITLE) } : {}), ...(epic.parent !== top.id ? { parent: top.id } : {}) }, by);
       for (const section of ['goal', 'context'] as const) {

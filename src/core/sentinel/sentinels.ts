@@ -10,7 +10,7 @@ import type { Action, Store } from '../store.js';
 import { filterIssues, isOpen } from '../board/model.js';
 import { describeList } from '../board/prompt.js';
 import { headOf } from '../text-cut.js';
-import { planRepos, planTitle } from '../plans/model.js';
+import { planPlaces, planTitle } from '../plans/model.js';
 import { dayStart, dueNow, nextRunAt, timeText } from './clock.js';
 import { delayWords, failedOnNetwork, MODEL_RETRY_DELAYS_MS, retryDelay, WAKE_SETTLE_MS } from './retry.js';
 import type { AgentRef } from '../../protocol.js';
@@ -2907,7 +2907,7 @@ export class Sentinels {
     const tasks = st.board.enabled ? describeList(filterIssues(st.board, { scope: 'all', selfId: this.deps.selfId(), ...(projectId ? { repos: [projectId] } : {}) }).filter((i) => isOpen(i.status))) : '';
     const projects = st.projects.filter((p) => !projectId || p.id === projectId);
     const worktrees = projects.flatMap((p) => p.workspaces.filter((w) => w.kind === 'worktree' && !w.archived && seen(w.id)).map((w) => `${p.name}/${w.name}${w.branch ? ` (${w.branch})` : ''}`)).join('\n');
-    const plans = st.plans.plans.filter((p) => (!projectId || planRepos(p).includes(projectId)) && p.status !== 'done' && !p.movedTo && !p.closedAt && seen(p.id)).map((p) => `${planTitle(p)} · ${p.status}`).join('\n');
+    const plans = st.plans.plans.filter((p) => (!projectId || planPlaces(p).includes(projectId)) && p.status !== 'done' && !p.movedTo && !p.closedAt && seen(p.id)).map((p) => `${planTitle(p)} · ${p.status}`).join('\n');
     return { tasks, worktrees, plans };
   }
 

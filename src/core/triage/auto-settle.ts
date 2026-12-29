@@ -1,4 +1,4 @@
-import { planById } from '../plans/model.js';
+import { planById, planPrs } from '../plans/model.js';
 import type { Sorting } from '../../shared/sorting.js';
 import type { DomainState } from '../store.js';
 import { channelsOf, handSourceOf, triageFacts } from './facts.js';
@@ -87,7 +87,8 @@ function mergedPlanPrs(state: DomainState): readonly AutoSettled[] {
   const out: AutoSettled[] = [];
   for (const plan of state.plans.plans) {
     const key = `plan:${plan.id}`;
-    if (plan.pr?.state === 'MERGED' && mergeSettles(state, key, plan.pr.number)) out.push({ key, why: 'pr_merged', pr: plan.pr.number });
+    const pr = plan.shipped?.number;
+    if (pr !== undefined && mergeSettles(state, key, pr)) out.push({ key, why: 'pr_merged', pr });
   }
   return out;
 }
@@ -109,6 +110,7 @@ function idleChats(state: DomainState, now: number, sortingOf: (key: string) => 
 const hasUnread = (state: DomainState, key: string): boolean => channelsOf(state, key).some((c) => (state.unread[c] ?? 0) > 0);
 
 function hasOpenPr(state: DomainState, key: string): boolean {
-  if (key.startsWith('plan:') && planById(state.plans, key.slice(5))?.pr?.state === 'OPEN') return true;
+  const plan = key.startsWith('plan:') ? planById(state.plans, key.slice(5)) : undefined;
+  if (plan && planPrs(plan).some(({ pr }) => pr.state === 'OPEN')) return true;
   return channelsOf(state, key).some((c) => state.prs[c.slice(3)]?.state === 'OPEN');
 }

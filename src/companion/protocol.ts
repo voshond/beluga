@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 93 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 94 } as const;
 
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
@@ -237,6 +237,9 @@ export const COMPANION_PROTO = { major: 1, minor: 93 } as const;
  * Mac sends none; an older phone drops them.
  * 1.86: `DataListView.files`: what a whale made for you in its own folder, as refs, and `sentinel.fileOpen`. Its scripts and
  * notes are never listed. An older Mac sends none; an older phone drops them.
+ * 1.94 (upstream's 1.62 and 1.66): a plan has no project of its own: in one across projects every task says where it
+ * runs (`PlanTaskView.project`), and a draft's task with no project yet says that (`PlanTaskView.noProject`). An older
+ * Mac leaves both out; an older phone drops them, and the Mac still says no when you approve such a draft.
  */
 export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91, docker: 92 } as const;
 
@@ -1068,6 +1071,10 @@ export const PlanTaskView = z.object({
   agent: AgentRefView.optional(),
   /** 1.68: `agent` is at work on it now (its worktree's), not only the one it will start on. */
   agentAtWork: z.boolean().optional(),
+  /** 1.94 (upstream's 1.62): the project it runs in, by name, in a plan across projects (or one whose chat is in none). */
+  project: z.string().max(80).optional(),
+  /** 1.94 (upstream's 1.66): a draft's task with no project to run in yet: the plan can't be approved until each has one. */
+  noProject: z.boolean().optional(),
 });
 export type PlanTaskView = z.infer<typeof PlanTaskView>;
 /** How a plan runs (1.5): Step by Step (you start each task), Check-ins (waits at each milestone), Autopilot. */

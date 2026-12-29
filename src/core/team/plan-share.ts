@@ -3,7 +3,7 @@ import path from 'node:path';
 import { readJson, writeJson } from '../../net/mesh/files.js';
 import { PlanOpSchema } from '../../ipc/plans-api.js';
 import type { PlanOp } from '../plans/edit.js';
-import { type Plan, type PlanBody, planRepos, planTitle, shownBody } from '../plans/model.js';
+import { type Plan, type PlanBody, planPlaces, planTitle, shownBody } from '../plans/model.js';
 import { clean } from '../store.js';
 import type { Action } from '../store.js';
 import type { MyPlanShare, PlanReview, PlanReviewKind, SharedPlan, TeamState } from './model.js';
@@ -50,7 +50,7 @@ export class TeamPlans implements TeamPart {
 
   /** The teammates on any of a plan's repositories, each once (through the first one you share with them). */
   private linksOf(plan: Plan): TeamLink[] {
-    const links = planRepos(plan).flatMap((p) => this.team.linksOf(p));
+    const links = planPlaces(plan).flatMap((p) => this.team.linksOf(p));
     return links.filter((l, i) => links.findIndex((x) => x.peerId === l.peerId) === i);
   }
 
@@ -126,7 +126,7 @@ export class TeamPlans implements TeamPart {
     const head = { id: plan.id, title: planTitle(plan).slice(0, 200), rev: plan.draftRev, status: plan.status, reviews: share.reviews.slice(-MAX_REVIEWS) as PlanReview[] };
     for (const link of this.linksOf(plan)) {
       if (!share.peers.includes(link.peerId)) continue;
-      const msg = { ...head, body: wire(body) };
+      const msg = { ...head, body: wire(body, link.projectId) };
       const sig = JSON.stringify(msg);
       const k = `${link.peerId}:${plan.id}`;
       if (!force && this.sent.get(k) === sig) continue;
@@ -212,7 +212,7 @@ export class TeamPlans implements TeamPart {
   private onReview(link: TeamLink, planId: string, r: Extract<TeamMsg, { k: 'review' }>['review']): void {
     const share = this.shares[planId];
     const plan = this.plan(planId);
-    if (!share || !plan || !planRepos(plan).includes(link.projectId) || !share.peers.includes(link.peerId)) return;
+    if (!share || !plan || !planPlaces(plan).includes(link.projectId) || !share.peers.includes(link.peerId)) return;
     if (share.reviews.some((x) => x.id === r.id)) return;
     const name = this.team.nameOf(link.peerId);
     const review: PlanReview = { ...r, ...(r.text ? { text: clean(r.text) } : {}), by: link.peerId, name, at: this.team.now() };
@@ -230,7 +230,7 @@ export class TeamPlans implements TeamPart {
     // A new teammate gets the plans already shared with the team.
     for (const share of Object.values(this.shares)) {
       const plan = this.plan(share.planId);
-      if (!plan || !planRepos(plan).includes(link.projectId) || share.peers.includes(link.peerId) || this.team.cannot(link.peerId, 'team.plans')) continue;
+      if (!plan || !planPlaces(plan).includes(link.projectId) || share.peers.includes(link.peerId) || this.team.cannot(link.peerId, 'team.plans')) continue;
       this.shares[share.planId] = { ...share, peers: [...share.peers, link.peerId] };
       this.push(plan, true);
     }
@@ -277,7 +277,11 @@ export class TeamPlans implements TeamPart {
   }
 }
 
-/** A plan body as it travels: the same, without anything undefined. */
-function wire(body: PlanBody): PlanBody {
-  return JSON.parse(JSON.stringify(body)) as PlanBody;
+/**
+ * A plan body as it travels: the same, without anything undefined. A task that runs in the project it's
+ * shared through names none, as before every task had one: a project's id means nothing on another Mac.
+ */
+function wire(body: PlanBody, project: string): PlanBody {
+  const milestones = body.milestones.map((m) => ({ ...m, tasks: m.tasks.map((t) => (t.project === project ? { ...t, project: undefined } : t)) }));
+  return JSON.parse(JSON.stringify({ ...body, milestones })) as PlanBody;
 }

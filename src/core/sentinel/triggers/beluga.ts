@@ -1,6 +1,6 @@
 import type { Actor } from '../../board/model.js';
 import type { Action, DomainState, Store } from '../../store.js';
-import { milestoneRepos, planTitle } from '../../plans/model.js';
+import { milestoneRepos, planPlaces, planTitle } from '../../plans/model.js';
 import type { BelugaTrigger } from '../model.js';
 import { runBehind, wokenBy } from '../run-behind.js';
 import type { SentinelMark } from '../../../shared/sentinel-mark.js';
@@ -143,8 +143,9 @@ export function belugaEvent(t: BelugaTrigger, a: Action, st: DomainState, mem: M
         if (!run.passedAt || mem.passed.has(key)) continue;
         mem.passed.add(key);
         const milestone = plan.body?.milestones.find((m) => m.id === mid);
-        // The repos it was worked in.
-        const where = milestone ? milestoneRepos(plan, milestone) : [plan.projectId];
+        // The repos it was worked in (none known: those the plan has to do with).
+        const worked = milestone ? milestoneRepos(plan, milestone) : [];
+        const where = worked.length ? worked : planPlaces(plan);
         if (t.what !== 'milestone-passed' || out || (t.projectId && !where.includes(t.projectId))) continue;
         const title = milestone?.title ?? 'A milestone';
         const planName = planTitle(plan);
