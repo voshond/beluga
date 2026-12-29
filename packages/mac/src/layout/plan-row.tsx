@@ -1,5 +1,5 @@
 import type { Project } from '@beluga/workspaces/types.js';
-import { type Plan, isMultiRepo, planRepos } from '@beluga/core/plans/model.js';
+import { type Plan, filedUnder, isMultiRepo, planRepos } from '@beluga/core/plans/model.js';
 import { isLivePlan, planOfPlace } from '@beluga/core/plans/owner.js';
 import { Icon } from '../components/Icon.js';
 import { ActionsContext, type ActionItem } from '../components/SpecMenu.js';
@@ -43,8 +43,8 @@ export function PlanRow({ plan, indent, extras, tall }: { plan: Plan; indent: nu
   // The way you last saw it in the chats: its page, or its whole conversation (its right panel as it was).
   const reopen = (): void => reopenPlan(plan, { open, openWorktree });
   const uiPrefs = usePrefs();
-  // Its project's colour, so the project's rows line up as one rail.
-  const color = useProjectColor(plan.projectId);
+  // The colour of the project it's listed in, so that project's rows line up as one rail.
+  const color = useProjectColor(plan.defaultProject);
   // Only what the row shows (not the whole state): drawn again when that changes (KLD-48).
   const selected = useApp((st) => planOfPlace(st.plans, st.board, st.view) === plan.id);
   // What's new at the plan's level (its own conversation); its tasks' worktrees only add a quiet dot (BLG-12).
@@ -55,7 +55,7 @@ export function PlanRow({ plan, indent, extras, tall }: { plan: Plan; indent: nu
   const planNeeds = status.tone === 'accent' || status.tone === 'error';
   const needs = planNeeds || inside.level === 'needs';
   const working = view.active.some((t) => t.state === 'running') || inside.working;
-  const next = nextWords(view.next);
+  const next = nextWords(view.next, plan);
   const why = planNeeds ? (next.detail ? `${next.title}: ${next.detail}` : next.title) : inside.level === 'needs' ? inside.tip : status.label;
   const tip = [`${title}: ${why}`, view.total ? `${view.done} of ${view.total} tasks done` : '', unread ? `${unread} new message${unread === 1 ? '' : 's'}` : inside.inside && !needs ? 'New in its tasks' : ''].filter(Boolean).join(' · ');
   const signal = { level: needs ? 'needs' : unread ? 'unread' : working ? 'working' : 'idle', unread, working, tip } as const;
@@ -71,7 +71,7 @@ export function PlanRow({ plan, indent, extras, tall }: { plan: Plan; indent: nu
     ...(plan.status === 'active' ? [taskChatsItem(plan.id, uiPrefs)] : []),
     // Pause, Clear Requests, Archive (BLG-75), as on its page.
     ...planWayOutItems(plan, planRequestCount(client.store.getState(), plan.id), { api, act }).map((item, i) => (i === 0 ? { ...item, separate: true } : item)),
-    { label: 'All Plans', separate: true, onSelect: () => openList(plan.projectId) },
+    { label: 'All Plans', separate: true, onSelect: () => openList(filedUnder(plan)) },
     ...(closeItem ? [closeItem] : []),
   ];
   return (

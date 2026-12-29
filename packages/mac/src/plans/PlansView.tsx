@@ -2,7 +2,7 @@ import { RemoteList } from '../machines/RemoteList.js';
 import { remotePlans } from '../machines/remote-work.js';
 import { useComputerSources, useFactoryList } from '../factory/sidebar/use-sidebar-work.js';
 import { useEffect, useMemo } from 'react';
-import { type Plan, isMultiRepo, planRepos } from '@beluga/core/plans/model.js';
+import type { Plan } from '@beluga/core/plans/model.js';
 import { Icon } from '../components/Icon.js';
 import { ProjectIcon } from '../components/ProjectIcon.js';
 import { ActionsDropdown } from '../components/SpecMenu.js';
@@ -12,7 +12,7 @@ import { currentSheet, openSheet } from '../lib/sheets.js';
 import { PickMenu } from '../tasks/PickMenu.js';
 import { ago } from '../tasks/tasks-model.js';
 import { MilestoneBar, RepoStack, TonePill } from './marks.js';
-import { bars, nextWords, planSections, planStatus, titleOf } from './plans-model.js';
+import { bars, nextWords, planSections, planStatus, projectsOf, titleOf } from './plans-model.js';
 import { usePlanActions, usePlanView, usePlans } from './use-plans.js';
 import p from './plans.module.css';
 import v from './PlansView.module.css';
@@ -55,8 +55,8 @@ export function PlansView() {
   }, [here]);
 
   if (!state.enabled) return <Empty icon="flag" title="Plans need the Beluga app" detail="Open the Beluga app to plan big work with your agent." />;
-  // No project yet: add one, or plan without one (BLG-37: Beluga makes the plan a folder of its own).
-  if (!projects.length) return <NoProjects icon="flag" detail="Add a project to plan its work here, or start a plan with no project: Beluga makes it a new folder of its own." also={{ label: 'New Plan', onClick: () => openSheet({ kind: 'new_plan' }) }} />;
+  // No project yet: add one, or plan a new one (BLG-37: Beluga makes its folder).
+  if (!projects.length && !now.length && !finished.length) return <NoProjects icon="flag" detail="Add a project to plan its work here, or plan a new one: Beluga makes its folder." also={{ label: 'New Plan', onClick: () => openSheet({ kind: 'new_plan' }) }} />;
   const name = here?.name ?? 'All Projects';
   const choices = [{ value: ALL, label: 'All Projects', mark: <Icon name="flag" size={14} /> }, ...projects.map((x) => ({ value: x.id, label: x.name, mark: <ProjectIcon id={x.id} name={x.name} size={16} /> }))];
   return (
@@ -132,16 +132,17 @@ function PlanSection({ label, plans, showProject }: { label: string; plans: read
 function PlanRow({ plan, showProject }: { plan: Plan; showProject: boolean }) {
   const view = usePlanView(plan)!;
   const { open } = usePlanActions();
-  const project = useApp((s) => s.projects.find((x) => x.id === plan.projectId));
+  const repos = projectsOf(plan);
+  const project = useApp((s) => s.projects.find((x) => x.id === repos[0]));
   const status = planStatus(view);
-  const next = nextWords(view.next);
-  const multi = isMultiRepo(plan);
+  const next = nextWords(view.next, plan);
+  const multi = repos.length > 1;
   const where = showProject && project && !multi ? `${project.name} · ` : '';
   const sub = plan.body ? (next.detail ? `${next.title} · ${next.detail}` : next.title) : `${view.milestones.length} milestones · ${view.total} tasks · draft`;
   return (
     <li>
       <button type="button" className={p.row} onClick={() => open(plan.id)} aria-label={`${titleOf(plan)}, ${status.label}`}>
-        {multi ? <RepoStack repos={planRepos(plan)} size={16} /> : showProject && project ? <ProjectIcon id={project.id} name={project.name} size={16} /> : null}
+        {multi ? <RepoStack repos={repos} size={16} /> : showProject && project ? <ProjectIcon id={project.id} name={project.name} size={16} /> : null}
         <span className={p.rowMain}>
           <span className={p.rowTitle}>{titleOf(plan)}</span>
           <span className={p.rowSub}>{`${where}${sub}`}</span>

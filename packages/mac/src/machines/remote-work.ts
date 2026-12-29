@@ -3,7 +3,7 @@ import type { AppState } from '../../../../src/core/store.js';
 import { rowHolders } from '../../../../src/core/threads/holder.js';
 import { isSentinelChat, sentinelChannels } from '../../../../src/core/sentinel/model.js';
 import { isSentinelWork } from '../../../../src/core/sentinel/whose.js';
-import { planTitle, plansHere } from '../../../../src/core/plans/model.js';
+import { filedUnder, planTitle, plansHere } from '../../../../src/core/plans/model.js';
 import { liveFrom, planView } from '../../../../src/core/plans/progress.js';
 import { planStatus } from '../plans/plans-model.js';
 import type { MachineView } from '../../../../src/machines/machines.js';
@@ -170,7 +170,7 @@ export function snapshotOf(state: AppState, now = Date.now()): RemoteSnapshot {
         .map((w) => rowOf(state, w, nesting, now)),
     })),
     // Only plans that run there (one moved away is a record there: it's listed where it went, BLG-1447), the newest kept.
-    plans: plansHere(state.plans).slice(-LIMIT).map((p) => ({ id: p.id, title: planTitle(p), projectId: p.projectId, status: planStatus(planView(p, state.board, liveFrom(state))).label, home: p.home })),
+    plans: plansHere(state.plans).slice(-LIMIT).map((p) => ({ id: p.id, title: planTitle(p), projectId: filedUnder(p) ?? 'chats', status: planStatus(planView(p, state.board, liveFrom(state))).label, home: p.home })),
     sentinels: state.sentinel.items.slice(0, LIMIT).map((x) => ({ id: x.id, name: x.name, ...(x.projectId ? { projectId: x.projectId } : {}), ...(x.paused ? { paused: true } : {}) })),
     tasks: state.board.enabled ? tasksOf(state.board.issues) : [],
     dashboards: (state.sentinel.dashboards ?? []).slice(0, 50).map((d) => ({ id: d.id, name: d.name })),

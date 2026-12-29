@@ -1,6 +1,6 @@
 import { type AppState, type LogItem, isRunning } from '../../../../src/core/store.js';
-import { type Plan, planTitle, stuckLine } from '../../../../src/core/plans/model.js';
-import { isListedPlan, isPlanOwned, isQuietPlan, planConversations, planOwnerOf } from '../../../../src/core/plans/owner.js';
+import { type Plan, planPrs, planTitle, stuckLine } from '../../../../src/core/plans/model.js';
+import { isListedPlan, isPlanOwned, isQuietPlan, planConversations, planOwnerOf, planShelf } from '../../../../src/core/plans/owner.js';
 import type { Sentinel } from '../../../../src/core/sentinel/model.js';
 import { isSentinelWork, sentinelWork } from '../../../../src/core/sentinel/whose.js';
 import { heldNews } from '../../../../src/core/threads/family.js';
@@ -192,7 +192,7 @@ const projectConversations = (state: Pick<LaterSource, 'projects' | 'plans' | 'b
   p.workspaces.filter((w) => !w.archived && w.kind !== 'main' && !isPlanOwned(state, w.id) && !rowHolders(state).has(w.id) && !rowless(state, `ws:${w.id}`));
 
 /** The live plans whose chats are in a project, or in your chats (each one item, however many tasks and projects it runs in). */
-export const projectPlans = (state: Pick<Source, 'plans'>, p: Project): readonly Plan[] => state.plans.plans.filter((x) => x.projectId === p.id && isListedPlan(x) && !x.movedTo);
+export const projectPlans = (state: Pick<Source, 'plans'>, p: Project): readonly Plan[] => state.plans.plans.filter((x) => planShelf(x) === p.id && isListedPlan(x) && !x.movedTo);
 
 /** A chat put off till later adds nothing, with the categories on or off: not to a project's tally, not to the Dock. */
 type QuietSource = Source & Pick<AppState, 'triage' | 'prefs' | 'projects' | 'shared'>;
@@ -619,7 +619,7 @@ function sortAtOf(category: ChatCategory, record: ChatTriage | undefined, e: Unr
 
 function prOf(state: Pick<AppState, 'prs'>, e: UnreadEntry): number | undefined {
   if (e.kind === 'workspace') return state.prs[e.ws.id]?.number;
-  return e.kind === 'plan' ? e.plan.pr?.number : undefined;
+  return e.kind === 'plan' ? planPrs(e.plan)[0]?.pr.number : undefined;
 }
 
 /** What the log says of one channel for its category row. */
