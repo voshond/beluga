@@ -13,7 +13,7 @@ const body = normalizeBody({
   goal: 'g',
   milestones: [{ id: 'one', title: 'One', tasks: [{ id: 'a', title: 'A', issueId: 'ia' }, { id: 'b', title: 'B', issueId: 'ib' }, { id: 'c', title: 'C', issueId: 'ic' }] }],
 });
-const plan = (over: Partial<Plan> = {}): Plan => ({ id: 'p', projectId: 'x', home: 'ws:home', status: 'active', body, draftRev: 1, autonomy: 'gated', maxParallel: 3, paused: false, testsAt: 'end', runs: {}, activity: [], createdAt: 0, updatedAt: 0, ...over });
+const plan = (over: Partial<Plan> = {}): Plan => ({ id: 'p', defaultProject: 'x', perRepo: true, home: 'ws:home', status: 'active', body, draftRev: 1, autonomy: 'gated', maxParallel: 3, paused: false, testsAt: 'end', runs: {}, activity: [], createdAt: 0, updatedAt: 0, ...over });
 const board: BoardState = { ...NO_BOARD, issues: [issue('ia', 'in_progress', ['w1']), issue('ib', 'in_review', ['w2']), issue('ic', 'canceled', ['w3']), issue('free', 'in_progress', ['w4'])] };
 const plans = (...list: Plan[]): PlansState => ({ enabled: true, plans: list, style: '' });
 
@@ -37,8 +37,7 @@ describe('which worktrees a plan owns', () => {
   it('a finished plan whose branch isn’t in main yet keeps its row, until it ships', () => {
     const pr = { number: 7, url: 'u', state: 'OPEN', title: 'P', draft: false, checks: 'none' } as const;
     expect(isLivePlan(plan({ status: 'done', branch: 'plan/p' }))).toBe(true);
-    expect(isLivePlan(plan({ status: 'done', branch: 'plan/p', pr }))).toBe(true);
-    expect(isLivePlan(plan({ status: 'done', branch: 'plan/p', pr: { ...pr, state: 'MERGED' } }))).toBe(false);
+    expect(isLivePlan(plan({ status: 'done', branch: 'plan/p', along: { x: { pr } } }))).toBe(true);
     expect(isLivePlan(plan({ status: 'done', branch: 'plan/p', shipped: { at: 1, how: 'local' } }))).toBe(false);
   });
 
@@ -84,10 +83,10 @@ describe('a plan across repos folds its worktrees from every repo (BLG-20)', () 
       ],
     },
     [],
-    ['x', 'y'],
+    { project: 'x', repos: ['x', 'y'] },
   );
   const multiBoard: BoardState = { ...NO_BOARD, issues: [issue('ia', 'in_progress', ['wx'], 'x'), issue('ib', 'in_progress', ['wy'], 'y'), issue('ic', 'in_review', ['wxy'], 'x')] };
-  const st = { plans: plans(plan({ repos: ['x', 'y'], body: across })), board: multiBoard };
+  const st = { plans: plans(plan({ body: across })), board: multiBoard };
 
   it('each repo’s task worktree is part of the one plan', () => {
     expect(planOf(st, 'wx')?.id).toBe('p');

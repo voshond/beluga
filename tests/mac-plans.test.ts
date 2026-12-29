@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { normalizeBody } from '../src/core/plans/edit.js';
 import type { Plan } from '../src/core/plans/model.js';
-import { planView } from '../src/core/plans/progress.js';
 import { NO_BOARD } from '../src/core/board/model.js';
-import { planDoneOr } from '../src/shared/plan-done.js';
-import { branchFlow, firstRepos, gateId, graphShape, groupId, headline, milestoneRepoNames, newPlanTitle, nextWords, planSections, planStatus, plansOf, shipAction, shipAllAction, waitingMilestones, withPrimary, withRepo } from '../packages/mac/src/plans/plans-model.js';
+import { type PlanDone, planDoneOr } from '../src/shared/plan-done.js';
+import { branchFlow, firstRepos, gateId, graphShape, groupId, headline, milestoneRepoNames, newPlanTitle, nextWords, planSections, planStatus, plansOf, shipAllAction, shipStep, waitingMilestones, withPrimary, withRepo } from '../packages/mac/src/plans/plans-model.js';
 import type { PlanPr } from '../src/core/plans/model.js';
-import type { PlanView, ShipRepo } from '../src/core/plans/progress.js';
+import { type PlanView, planView, shipRepos } from '../src/core/plans/progress.js';
 
 /** The Plans screens' pure parts. */
 
@@ -17,8 +16,8 @@ const body = normalizeBody({
     { id: 'one', title: 'One', criteria: ['works'], tasks: [{ id: 'a', title: 'A' }, { id: 'b', title: 'B', blockedBy: ['a'] }, { id: 'c', title: 'C' }] },
     { id: 'two', title: 'Two', tasks: [{ id: 'd', title: 'D', blockedBy: ['b'] }, { id: 'e', title: 'E', blockedBy: ['d'] }] },
   ],
-});
-const plan = (over: Partial<Plan> = {}): Plan => ({ id: 'p', projectId: 'x', home: 'ws:h', status: 'draft', draft: body, draftRev: 1, autonomy: 'gated', maxParallel: 3, testsAt: 'milestone', paused: false, runs: {}, activity: [], createdAt: 0, updatedAt: 0, ...over });
+}, [], { project: 'x' });
+const plan = (over: Partial<Plan> = {}): Plan => ({ id: 'p', defaultProject: 'x', perRepo: true, home: 'ws:h', status: 'draft', draft: body, draftRev: 1, autonomy: 'gated', maxParallel: 3, testsAt: 'milestone', paused: false, runs: {}, activity: [], createdAt: 0, updatedAt: 0, ...over });
 
 describe('the plan graph’s shape', () => {
   it('a gate leads only to the milestones that wait on it (side by side ones get no line)', () => {
@@ -45,7 +44,7 @@ describe('the plan graph’s shape', () => {
 
 describe('words for a plan', () => {
   it('a project’s plans: running, then drafts, then done', () => {
-    const list = plansOf({ enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'o', projectId: 'other' })] }, 'x');
+    const list = plansOf({ enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'o', defaultProject: 'other', draft: undefined })] }, 'x');
     expect(list.map((p) => p.id)).toEqual(['a', 'r', 'd']);
   });
 
@@ -68,13 +67,13 @@ describe('words for a plan', () => {
 
   it('a done plan with its PR open waits on GitHub, not on you; with nothing opened yet, Ship is yours', () => {
     const next = { kind: 'ship', branch: 'beluga/plan' } as const;
-    const done = (pr?: PlanPr): Plan => plan({ status: 'done', body, draft: undefined, ...(pr ? { pr } : {}) });
+    const done = plan({ status: 'done', body, draft: undefined });
     const open = { number: 7, url: 'u', state: 'OPEN', title: 't', draft: false } as PlanPr;
-    expect(planStatus({ plan: done(open), next })).toEqual({ label: 'PR open', tone: 'info' });
-    expect(planStatus({ plan: done(), next })).toEqual({ label: 'Ready to ship', tone: 'accent' });
+    expect(planStatus({ plan: done, next: { ...next, pr: open } })).toEqual({ label: 'PR open', tone: 'info' });
+    expect(planStatus({ plan: done, next })).toEqual({ label: 'Ready to ship', tone: 'accent' });
   });
   it('a project’s plans: a closed plan sits with the finished ones', () => {
-    const list = plansOf({ enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'c', status: 'active', closedAt: 4, updatedAt: 4 }), plan({ id: 'o', projectId: 'other' })] }, 'x');
+    const list = plansOf({ enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'c', status: 'active', closedAt: 4, updatedAt: 4 }), plan({ id: 'o', defaultProject: 'other', draft: undefined })] }, 'x');
     expect(list.map((p) => p.id)).toEqual(['a', 'r', 'd', 'c']);
     const sections = planSections({ enabled: true, style: '', plans: [plan({ id: 'c', status: 'active', closedAt: 4 }), plan({ id: 'a', status: 'active' })] }, 'x');
     expect(sections.now.map((p) => p.id)).toEqual(['a']);
@@ -82,7 +81,7 @@ describe('words for a plan', () => {
   });
 
   it('every plan, or one repo’s with plans across repos in each of theirs: running and drafts, then finished', () => {
-    const state = { enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'o', projectId: 'other', updatedAt: 3 }), plan({ id: 'm', projectId: 'other', repos: ['x'], status: 'done', updatedAt: 2 })] };
+    const state = { enabled: true, style: '', plans: [plan({ id: 'd', status: 'done', updatedAt: 9 }), plan({ id: 'r', status: 'draft', updatedAt: 5 }), plan({ id: 'a', status: 'active', updatedAt: 1 }), plan({ id: 'o', defaultProject: 'other', draft: undefined, updatedAt: 3 }), plan({ id: 'm', defaultProject: 'other', draft: undefined, picked: ['x'], status: 'done', updatedAt: 2 })] };
     const all = planSections(state, undefined);
     expect(all.now.map((p) => p.id)).toEqual(['a', 'r', 'o']);
     expect(all.finished.map((p) => p.id)).toEqual(['d', 'm']);
@@ -95,20 +94,21 @@ describe('words for a plan', () => {
 describe('shipping the plan: its pull request, conflicts with main, and where the work goes', () => {
   const pr = (over: Partial<PlanPr> = {}): PlanPr => ({ number: 7, url: 'https://github.com/x/y/pull/7', state: 'OPEN', title: 'P', draft: false, checks: 'passing', ...over });
   const active = (over: Partial<Plan> = {}): Plan => plan({ status: 'active', body, draft: undefined, branch: 'plan/p', ...over });
+  const stepOf = (p: Plan, done: PlanDone = { do: 'pr' }) => shipStep(p, 'x', () => done);
 
   it('the last step follows the PR: open it, bring main in when it conflicts, wait on Claude, merge now or once checks pass', () => {
-    expect(shipAction(active(), undefined)).toEqual({ kind: 'open', again: false });
-    expect(shipAction(active(), pr({ state: 'CLOSED' }))).toEqual({ kind: 'open', again: true });
-    expect(shipAction(active(), pr({ conflicts: true }))).toEqual({ kind: 'resolve' });
-    expect(shipAction(active({ mainMerge: { at: 1, main: 'origin/main' } }), pr({ conflicts: true }))).toEqual({ kind: 'catching_up', main: 'origin/main' });
-    expect(shipAction(active({ mainMerge: { at: 1, main: 'origin/main', conflict: { at: 1, dir: '/d', files: ['a.ts'] } } }), pr())).toEqual({ kind: 'fixing', files: ['a.ts'] });
-    expect(shipAction(active({ mainMerge: { at: 1, main: 'origin/main', conflict: { at: 1, dir: '/d', files: ['a.ts'], stuck: true } } }), pr()).kind).toBe('stuck');
-    expect(shipAction(active(), pr({ draft: true })).kind).toBe('draft');
-    expect(shipAction(active(), pr({ checks: 'pending' })).kind).toBe('wait');
-    expect(shipAction(active(), pr({ review: 'REVIEW_REQUIRED' })).kind).toBe('wait');
-    expect(shipAction(active(), pr({ checks: 'pending', autoMerge: true })).kind).toBe('queued');
-    expect(shipAction(active(), pr()).kind).toBe('merge');
-    expect(shipAction(active(), pr({ state: 'MERGED' })).kind).toBe('merged');
+    expect(stepOf(active())).toEqual({ kind: 'open', again: false });
+    expect(stepOf(active({ along: { x: { pr: pr({ state: 'CLOSED' }) } } }))).toEqual({ kind: 'open', again: true });
+    expect(stepOf(active({ along: { x: { pr: pr({ conflicts: true }) } } }))).toEqual({ kind: 'resolve' });
+    expect(stepOf(active({ along: { x: { mainMerge: { at: 1, main: 'origin/main' }, pr: pr({ conflicts: true }) } } }))).toEqual({ kind: 'catching_up', main: 'origin/main' });
+    expect(stepOf(active({ along: { x: { mainMerge: { at: 1, main: 'origin/main', conflict: { at: 1, dir: '/d', files: ['a.ts'] } }, pr: pr() } } }))).toEqual({ kind: 'fixing', files: ['a.ts'] });
+    expect(stepOf(active({ along: { x: { mainMerge: { at: 1, main: 'origin/main', conflict: { at: 1, dir: '/d', files: ['a.ts'], stuck: true } }, pr: pr() } } })).kind).toBe('stuck');
+    expect(stepOf(active({ along: { x: { pr: pr({ draft: true }) } } })).kind).toBe('draft');
+    expect(stepOf(active({ along: { x: { pr: pr({ checks: 'pending' }) } } })).kind).toBe('wait');
+    expect(stepOf(active({ along: { x: { pr: pr({ review: 'REVIEW_REQUIRED' }) } } })).kind).toBe('wait');
+    expect(stepOf(active({ along: { x: { pr: pr({ checks: 'pending', autoMerge: true }) } } })).kind).toBe('queued');
+    expect(stepOf(active({ along: { x: { pr: pr() } } })).kind).toBe('merge');
+    expect(stepOf(active({ along: { x: { pr: pr({ state: 'MERGED' }) } } })).kind).toBe('merged');
   });
 
   it('the last step is the project’s own (beluga.json planDone): a PR on GitHub, else merge here, or tasks to a status, or the agent', () => {
@@ -116,19 +116,19 @@ describe('shipping the plan: its pull request, conflicts with main, and where th
     expect(planDoneOr(undefined, false)).toEqual({ do: 'merge' });
     expect(planDoneOr({ do: 'pr' }, false)).toEqual({ do: 'pr' });
     const merge = planDoneOr(undefined, false);
-    expect(shipAction(active(), undefined, merge)).toEqual({ kind: 'local' });
-    expect(shipAction(active(), pr({ state: 'CLOSED' }), merge)).toEqual({ kind: 'local' });
-    expect(shipAction(active(), undefined, { do: 'status', status: 'in_review' })).toEqual({ kind: 'status', status: 'in_review' });
-    expect(shipAction(active(), undefined, { do: 'agent', prompt: 'Move the Jira epic to QA' })).toEqual({ kind: 'agent' });
+    expect(stepOf(active(), merge)).toEqual({ kind: 'local' });
+    expect(stepOf(active({ along: { x: { pr: pr({ state: 'CLOSED' }) } } }), merge)).toEqual({ kind: 'local' });
+    expect(stepOf(active(), { do: 'status', status: 'in_review' })).toEqual({ kind: 'status', status: 'in_review' });
+    expect(stepOf(active(), { do: 'agent', prompt: 'Move the Jira epic to QA' })).toEqual({ kind: 'agent' });
     // Once it ran, it isn't offered again until something else happens on the plan.
     const ran = (kind: 'ran' | 'note'): Plan => ({ ...active(), activity: [...active().activity, { id: 'r', at: 1, by: { kind: 'beluga' }, kind, text: 'the project’s last step ran: its tasks moved to In Review' }] });
     const step = { do: 'status', status: 'in_review' } as const;
-    expect(shipAction(ran('ran'), undefined, step)).toEqual({ kind: 'ran' });
-    expect(shipAction(ran('note'), undefined, step).kind).toBe('status');
+    expect(stepOf(ran('ran'), step)).toEqual({ kind: 'ran' });
+    expect(stepOf(ran('note'), step).kind).toBe('status');
     // A PR it has already is still followed.
-    expect(shipAction(active(), pr(), merge).kind).toBe('merge');
+    expect(stepOf(active({ along: { x: { pr: pr() } } }), merge).kind).toBe('merge');
     const v = planView(active(), NO_BOARD);
-    expect(branchFlow(v, undefined, merge).map((s) => s.kind)).not.toContain('pr');
+    expect(branchFlow(v, undefined, () => merge).map((s) => s.kind)).not.toContain('pr');
     expect(branchFlow(v).map((s) => s.kind)).toContain('pr');
   });
 
@@ -141,28 +141,29 @@ describe('shipping the plan: its pull request, conflicts with main, and where th
 
 describe('shipping a plan across repos: one PR each, Merge All in order (BLG-17)', () => {
   const pr = (repo: string, number: number, over: Partial<PlanPr> = {}): PlanPr => ({ number, url: `https://github.com/bob/${repo}/pull/${number}`, state: 'OPEN', title: 'P', draft: false, checks: 'passing', ...over });
-  const across = (over: Partial<Plan> = {}): Plan => plan({ status: 'done', body, draft: undefined, branch: 'plan/p', repos: ['api', 'cal'], branches: { api: 'plan/p', cal: 'plan/p' }, ...over });
-  const repos = (cal?: PlanPr, api?: PlanPr, merged: readonly string[] = []): ShipRepo[] => [
-    { projectId: 'cal', branch: 'plan/p', ...(cal ? { pr: cal } : {}), ...(merged.includes('cal') ? { shipped: { at: 1, how: 'pr' as const, number: cal?.number ?? 0 } } : {}) },
-    { projectId: 'api', branch: 'plan/p', ...(api ? { pr: api } : {}), ...(merged.includes('api') ? { shipped: { at: 1, how: 'pr' as const, number: api?.number ?? 0 } } : {}) },
-  ];
+  const both = normalizeBody({ title: 'P', goal: 'g', milestones: [{ id: 'one', title: 'One', tasks: [{ id: 'a', title: 'A', project: 'cal' }] }, { id: 'two', title: 'Two', tasks: [{ id: 'b', title: 'B', project: 'api', blockedBy: ['a'] }] }] });
+  /** Done, with a pull request in each repo given one, and main there for those in `merged`. */
+  const across = (cal?: PlanPr, api?: PlanPr, merged: readonly string[] = [], over: Partial<Plan> = {}): Plan =>
+    plan({ status: 'done', body: both, draft: undefined, branch: 'plan/p', branches: { api: 'plan/p', cal: 'plan/p' }, along: Object.fromEntries(Object.entries({ cal, api }).flatMap(([id, x]) => (x ? [[id, { pr: x, ...(merged.includes(id) ? { shipped: { at: 1, how: 'pr' as const, number: x.number } } : {}) }]] : []))), ...over });
+  /** Main being merged into one repo's plan branch, stopped at a conflict. */
+  const conflicted = (p: Plan, id: string, stuck = false): Plan => ({ ...p, along: { ...p.along, [id]: { ...p.along?.[id], mainMerge: { at: 1, main: 'origin/main', conflict: { at: 1, dir: '/d', files: ['x.ts'], ...(stuck ? { stuck } : {}) } } } } });
+  const shipView = (p: Plan): PlanView => ({ ...planView(p, NO_BOARD), next: { kind: 'ship', branch: 'plan/p', repos: shipRepos(p) } });
   const names = (id: string): string => ({ api: 'bob-api', cal: 'calendar-api' })[id] ?? id;
 
   it('Open PRs until every repo has one; then a repo’s conflict, Merge All (when checks pass), merging in order', () => {
-    expect(shipAllAction(across(), repos())).toEqual({ kind: 'open', repos: ['cal', 'api'], again: false });
-    expect(shipAllAction(across(), repos(pr('cal', 7), pr('api', 8, { state: 'CLOSED' })))).toEqual({ kind: 'open', repos: ['api'], again: true });
-    expect(shipAllAction(across(), repos(pr('cal', 7), pr('api', 8, { conflicts: true })))).toMatchObject({ kind: 'repo', projectId: 'api', action: { kind: 'resolve' } });
-    expect(shipAllAction(across({ mainMerge: { at: 1, main: 'origin/main', projectId: 'cal', conflict: { at: 1, dir: '/d', files: ['a.ts'], stuck: true } } }), repos(pr('cal', 7), pr('api', 8)))).toMatchObject({ kind: 'repo', projectId: 'cal', action: { kind: 'stuck' } });
-    expect(shipAllAction(across(), repos(pr('cal', 7, { checks: 'pending' }), pr('api', 8)))).toEqual({ kind: 'merge_all', wait: true });
-    expect(shipAllAction(across(), repos(pr('cal', 7), pr('api', 8)))).toEqual({ kind: 'merge_all', wait: false });
-    expect(shipAllAction(across({ mergeAll: { at: 1, auto: true } }), repos(pr('cal', 7), pr('api', 8)))).toEqual({ kind: 'queued' });
-    expect(shipAllAction(across(), repos(pr('cal', 7, { state: 'MERGED' }), pr('api', 8, { state: 'MERGED' }), ['cal', 'api']))).toEqual({ kind: 'merged' });
-    expect(headline({ ...planView(across(), NO_BOARD), next: { kind: 'ship', branch: 'plan/p', repos: repos(pr('cal', 7, { state: 'MERGED' }), pr('api', 8), ['cal']) } }, names)).toEqual({ who: 'you', text: 'Merge All: calendar-api → bob-api (1 of 2 merged)' });
+    expect(shipAllAction(across())).toEqual({ kind: 'open', repos: ['cal', 'api'], again: false });
+    expect(shipAllAction(across(pr('cal', 7), pr('api', 8, { state: 'CLOSED' })))).toEqual({ kind: 'open', repos: ['api'], again: true });
+    expect(shipAllAction(across(pr('cal', 7), pr('api', 8, { conflicts: true })))).toMatchObject({ kind: 'repo', projectId: 'api', action: { kind: 'resolve' } });
+    expect(shipAllAction(conflicted(across(pr('cal', 7), pr('api', 8)), 'cal', true))).toMatchObject({ kind: 'repo', projectId: 'cal', action: { kind: 'stuck' } });
+    expect(shipAllAction(across(pr('cal', 7, { checks: 'pending' }), pr('api', 8)))).toEqual({ kind: 'merge_all', wait: true });
+    expect(shipAllAction(across(pr('cal', 7), pr('api', 8)))).toEqual({ kind: 'merge_all', wait: false });
+    expect(shipAllAction(across(pr('cal', 7), pr('api', 8), [], { mergeAll: { at: 1, auto: true } }))).toEqual({ kind: 'queued' });
+    expect(shipAllAction(across(pr('cal', 7, { state: 'MERGED' }), pr('api', 8, { state: 'MERGED' }), ['cal', 'api']))).toEqual({ kind: 'merged' });
+    expect(headline(shipView(across(pr('cal', 7, { state: 'MERGED' }), pr('api', 8), ['cal'])), names)).toEqual({ who: 'you', text: 'Merge All: calendar-api → bob-api (1 of 2 merged)' });
   });
 
   it('Where the work goes lists each repo’s PR and plan branch, in merge order', () => {
-    const p = across({ mainMerge: { at: 1, main: 'origin/main', projectId: 'api', conflict: { at: 1, dir: '/d', files: ['x.ts'] } } });
-    const v: PlanView = { ...planView(p, NO_BOARD), next: { kind: 'ship', branch: 'plan/p', repos: repos(pr('cal', 7, { state: 'MERGED' }), pr('api', 8), ['cal']) } };
+    const v = shipView(conflicted(across(pr('cal', 7, { state: 'MERGED' }), pr('api', 8), ['cal']), 'api'));
     const flow = branchFlow(v, names).filter((s) => s.kind === 'pr' || s.kind === 'branch');
     expect(flow.map((s) => [s.label, s.state])).toEqual([
       ['1. calendar-api · bob/cal#7', 'done'],
@@ -206,13 +207,14 @@ describe('New Plan across several projects (BLG-19)', () => {
 
 describe('a milestone’s repo chip (BLG-20)', () => {
   const projects = [{ id: 'api', name: 'whisper-api' }, { id: 'cal', name: 'calendar-api' }];
+  const inRepos = (...ids: string[]) => ({ tasks: [], also: ids });
   it('nothing on a one-repo plan', () => {
-    expect(milestoneRepoNames({ projectId: 'api' }, { repos: ['api'] }, projects)).toEqual([]);
+    expect(milestoneRepoNames(plan({ defaultProject: 'api', draft: undefined }), inRepos('api'), projects)).toEqual([]);
   });
-  it('its repos by name on a plan across repos; the primary when it names none', () => {
-    const across = { projectId: 'api', repos: ['api', 'cal'] };
-    expect(milestoneRepoNames(across, {}, projects)).toEqual(['whisper-api']);
-    expect(milestoneRepoNames(across, { repos: ['cal'] }, projects)).toEqual(['calendar-api']);
-    expect(milestoneRepoNames(across, { repos: ['api', 'cal'] }, projects)).toEqual(['whisper-api', 'calendar-api']);
+  it('its repos by name on a plan across repos; its chat’s when it names none', () => {
+    const across = plan({ defaultProject: 'api', draft: undefined, picked: ['cal'] });
+    expect(milestoneRepoNames(across, inRepos(), projects)).toEqual(['whisper-api']);
+    expect(milestoneRepoNames(across, inRepos('cal'), projects)).toEqual(['calendar-api']);
+    expect(milestoneRepoNames(across, inRepos('api', 'cal'), projects)).toEqual(['whisper-api', 'calendar-api']);
   });
 });

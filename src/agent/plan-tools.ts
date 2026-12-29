@@ -65,7 +65,7 @@ const DEPENDS_ON = z
 const REPOS = z
   .array(z.string().min(1).max(200))
   .max(8)
-  .describe('The repos this milestone works in (names or ids: the plan\'s, or one the draft adds with op repo). Normally one; several only when the work must land together. Leave out for the primary');
+  .describe('The repos this milestone works in (the user\'s projects, by name or id). Normally one; several only when the work must land together. Its tasks that name no project run in the first; one no task runs in gets a worktree too. Leave out when its tasks say it');
 
 const BUILDER = z
   .object({
@@ -114,7 +114,7 @@ const DECISION = z.object({
 /** A repo in or out of the plan (BLG-29): applied when the user approves it. */
 const REPO_CHANGE = z.object({
   repo: z.string().min(1).max(200).describe('The project’s name (or id): one of the plan’s, or one listed as near it'),
-  on: z.boolean().describe('true: the plan covers it; false: drop it (not the primary)'),
+  on: z.boolean().describe('true: the plan covers it; false: drop it (not the one this chat is in, nor one a task runs in)'),
   why: z.string().min(1).max(400).describe('One line on what links it to the work (or why it isn’t needed), naming a file when you can'),
 });
 
@@ -208,6 +208,7 @@ export function taskInput(t: Partial<Task>): Partial<TaskInput> & { readonly iss
     ...(t.priority ? { priority: t.priority } : {}),
     ...(t.labels ? { labels: t.labels } : {}),
     ...(t.touches ? { touches: t.touches } : {}),
+    ...(t.project ? { project: t.project } : {}),
     ...(t.assignee ? { assignee: t.assignee } : {}),
     ...(t.decision ? { decision: { question: t.decision.question, options: t.decision.options, ...(t.decision.multi ? { multi: true } : {}), ...(t.decision.run ? { run: t.decision.run } : {}) } } : {}),
     ...(t.issue ? { issue: t.issue } : {}),

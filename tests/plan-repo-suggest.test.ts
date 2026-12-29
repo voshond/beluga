@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { Board } from '../src/core/board/board.js';
 import { BoardWork } from '../src/core/board/work.js';
 import { PlanError, applyOps, normalizeBody } from '../src/core/plans/edit.js';
-import { diffBodies, isEmptyDiff, proposedRepos, reposWith } from '../src/core/plans/model.js';
+import { diffBodies, isEmptyDiff, planProjects, proposedRepos, reposWith } from '../src/core/plans/model.js';
 import { Plans } from '../src/core/plans/plans.js';
 import { PlansWork } from '../src/core/plans/work.js';
 import { Store, initialState } from '../src/core/store.js';
@@ -15,46 +15,49 @@ import { planPageView } from '../src/companion/views.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
 
 const base = ['api', 'cal'];
-const body = () => normalizeBody({ title: 'Delete stale recordings', goal: '', milestones: [{ id: 'gw', title: 'Gateway', tasks: [{ id: 't1', title: 'Discard route' }] }] }, [], base);
+/** A plan whose chat is in api, with cal picked for it too. */
+const at = { project: 'api', repos: base };
+const body = () => normalizeBody({ title: 'Delete stale recordings', goal: '', milestones: [{ id: 'gw', title: 'Gateway', tasks: [{ id: 't1', title: 'Discard route' }] }] }, [], at);
 
 describe('a draft’s repo changes (BLG-29)', () => {
-  it('adds a repo the plan doesn’t cover, and its milestones may name it', () => {
-    const b = applyOps(body(), [{ op: 'repo', repo: 'desk', on: true, why: 'the delete button lives there' }, { op: 'update_milestone', id: 'gw', repos: ['desk'] }], base);
+  it('adds a repo the plan doesn’t cover; a milestone given one runs its tasks there', () => {
+    const b = applyOps(body(), [{ op: 'repo', repo: 'desk', on: true, why: 'the delete button lives there' }, { op: 'update_milestone', id: 'gw', repos: ['desk'] }], at);
     expect(b.repoChanges).toEqual([{ repo: 'desk', change: 'add', why: 'the delete button lives there', by: 'claude' }]);
-    expect(b.milestones[0]!.repos).toEqual(['desk']);
+    expect(b.milestones[0]!.tasks.map((t) => t.project)).toEqual(['desk']);
     expect(reposWith(base, b.repoChanges)).toEqual(['api', 'cal', 'desk']);
   });
 
-  it('a milestone can’t name a repo that isn’t in the plan or added', () => {
-    expect(() => applyOps(body(), [{ op: 'update_milestone', id: 'gw', repos: ['desk'] }], base)).toThrow(/isn't one of this plan's repos/);
+  it('a milestone’s repo no task runs in stays with it, for its agent to work in too', () => {
+    const b = applyOps(body(), [{ op: 'update_milestone', id: 'gw', repos: ['desk', 'cal'] }], at);
+    expect(b.milestones[0]).toMatchObject({ also: ['cal'], tasks: [{ project: 'desk' }] });
   });
 
-  it('drops a repo the plan covers, never the primary nor one a milestone works in', () => {
-    const dropped = applyOps(body(), [{ op: 'repo', repo: 'cal', on: false, why: 'nothing changes there' }], base);
+  it('drops a repo the plan covers, never its chat’s nor one a task runs in', () => {
+    const dropped = applyOps(body(), [{ op: 'repo', repo: 'cal', on: false, why: 'nothing changes there' }], at);
     expect(dropped.repoChanges).toEqual([{ repo: 'cal', change: 'drop', why: 'nothing changes there', by: 'claude' }]);
     expect(reposWith(base, dropped.repoChanges)).toEqual(['api']);
-    expect(() => applyOps(body(), [{ op: 'repo', repo: 'api', on: false }], base)).toThrow(/primary repo stays/);
-    const using = applyOps(body(), [{ op: 'update_milestone', id: 'gw', repos: ['cal'] }], base);
-    expect(() => applyOps(using, [{ op: 'repo', repo: 'cal', on: false }], base)).toThrow(PlanError);
+    expect(() => applyOps(body(), [{ op: 'repo', repo: 'api', on: false }], at)).toThrow(/conversation is in that repo/);
+    const using = applyOps(body(), [{ op: 'update_milestone', id: 'gw', repos: ['cal'] }], at);
+    expect(() => applyOps(using, [{ op: 'repo', repo: 'cal', on: false }], at)).toThrow(PlanError);
   });
 
   it('turning a change around takes it back', () => {
-    const added = applyOps(body(), [{ op: 'repo', repo: 'desk', on: true }], base);
-    expect('repoChanges' in applyOps(added, [{ op: 'repo', repo: 'desk', on: false }], base)).toBe(false);
-    const dropped = applyOps(body(), [{ op: 'repo', repo: 'cal', on: false }], base);
-    expect('repoChanges' in applyOps(dropped, [{ op: 'repo', repo: 'cal', on: true }], base)).toBe(false);
+    const added = applyOps(body(), [{ op: 'repo', repo: 'desk', on: true }], at);
+    expect('repoChanges' in applyOps(added, [{ op: 'repo', repo: 'desk', on: false }], at)).toBe(false);
+    const dropped = applyOps(body(), [{ op: 'repo', repo: 'cal', on: false }], at);
+    expect('repoChanges' in applyOps(dropped, [{ op: 'repo', repo: 'cal', on: true }], at)).toBe(false);
   });
 
   it('counts as a change to approve', () => {
     const b = body();
-    const added = applyOps(b, [{ op: 'repo', repo: 'desk', on: true }], base);
+    const added = applyOps(b, [{ op: 'repo', repo: 'desk', on: true }], at);
     expect(diffBodies(b, added).repos).toBe(1);
     expect(isEmptyDiff(diffBodies(b, added))).toBe(false);
   });
 
   it('a whole plan keeps the repo changes drafted before, and takes its own', () => {
-    const was = applyOps(body(), [{ op: 'repo', repo: 'desk', on: true }], base);
-    const next = normalizeBody({ title: 'Again', goal: '', milestones: [{ title: 'Web', repos: ['web'] }], repoEdits: [{ repo: 'web', on: true, why: 'its page' }] }, [was], base);
+    const was = applyOps(body(), [{ op: 'repo', repo: 'desk', on: true }], at);
+    const next = normalizeBody({ title: 'Again', goal: '', milestones: [{ title: 'Web', repos: ['web'] }], repoEdits: [{ repo: 'web', on: true, why: 'its page' }] }, [was], at);
     expect(next.repoChanges?.map((c) => `${c.change}:${c.repo}`)).toEqual(['add:desk', 'add:web']);
   });
 });
@@ -99,7 +102,7 @@ describe('planning finds the repos near it (BLG-28, BLG-30)', () => {
     tools.write({ title: 'Delete stale recordings', goal: 'g', milestones: [{ id: 'gw', title: 'Gateway discard', repos: ['calendar-api'], tasks: [{ id: 'route', title: 'Discard route' }] }, { id: 'ui', title: 'Delete buttons', tasks: [{ id: 'btn', title: 'Delete button' }] }], repoEdits: [{ repo: 'calendar-api', on: true, why: 'DELETE /documents/:id returns 409' }] });
     const draft = t.plans.need(t.plan.id).draft!;
     expect(draft.repoChanges).toEqual([{ repo: 'cal', change: 'add', why: 'DELETE /documents/:id returns 409', by: 'claude' }]);
-    expect(draft.milestones[0]!.repos).toEqual(['cal']);
+    expect(draft.milestones[0]!.tasks[0]!.project).toBe('cal');
     expect(proposedRepos(t.plans.need(t.plan.id))).toEqual(['api', 'cal']);
     expect(() => tools.update([{ op: 'repo', repo: 'friends-api', on: true, why: 'x' }])).toThrow(/isn’t a project on this (?:Mac|PC|computer) \(near this plan: whisper-api, unit-frames\)/);
     const view = PlanView.parse(planPageView(t.store.getState(), t.plan.id));
@@ -133,12 +136,12 @@ describe('planning finds the repos near it (BLG-28, BLG-30)', () => {
     const t = planning();
     t.run().tools!.write({ title: 'Delete stale recordings', goal: 'g', milestones: [{ id: 'gw', title: 'Gateway discard', repos: ['calendar-api'], tasks: [{ id: 'route', title: 'Discard route' }] }, { id: 'ui', title: 'Delete buttons', tasks: [{ id: 'btn', title: 'Delete button' }] }], repoEdits: [{ repo: 'calendar-api', on: true, why: 'the 409' }] });
     const approved = t.plansWork.approve(t.plan.id);
-    expect(approved.repos).toEqual(['api', 'cal']);
+    expect(planProjects(approved)).toEqual(['cal', 'api']);
     expect(approved.draft).toBeUndefined();
-    expect(approved.board).toBeUndefined();
     const issues = t.store.getState().board.issues;
     expect(issues.find((i) => i.title === 'Discard route')?.projectId).toBe('cal');
-    expect(issues.find((i) => i.title === 'Discard route')?.board).toBeUndefined();
+    // One board for them all, named from the plan.
+    expect(issues.find((i) => i.title === 'Discard route')?.board).toBe(approved.board);
     expect(issues.find((i) => i.title === 'Delete button')?.projectId).toBe('api');
     expect(approved.activity.some((e) => e.text === 'added calendar-api')).toBe(true);
   });

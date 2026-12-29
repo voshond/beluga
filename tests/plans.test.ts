@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { Board } from '../src/core/board/board.js';
 import { BoardWork } from '../src/core/board/work.js';
 import { type BodyInput, PlanError, applyOps, normalizeBody } from '../src/core/plans/edit.js';
-import { diffBodies, findMilestone, milestoneDeps, planBranchFor, planForHome } from '../src/core/plans/model.js';
+import { type Plan, diffBodies, findMilestone, milestoneDeps, planBranchFor, planForHome, planPrs, planRepos, proposedRepos } from '../src/core/plans/model.js';
 import { boardOf, isVisiting, reposOf, showsOn } from '../src/core/board/model.js';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -98,6 +98,9 @@ const BODY: BodyInput = {
     { id: 'refunds', title: 'Refunds', criteria: ['A refund works end to end'], tasks: [{ id: 'refund-api', title: 'Refund endpoint', blockedBy: ['auth', 'retries'] }, { id: 'keys', title: 'Live keys', assignee: 'me' }] },
   ],
 };
+
+/** The repos a plan's work reached main in. */
+const shippedRepos = (plan: Plan): string[] => Object.entries(plan.along ?? {}).flatMap(([id, a]) => (a.shipped ? [id] : []));
 
 describe('writing a plan', () => {
   it('reads input kindly: ids from titles, checklists as lines', () => {
@@ -1045,7 +1048,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     }
     expect(t.log.retired).toEqual([{ ws: keys[0]!.worktrees.at(-1), branch: keys[0]!.branch }]);
     expect(t.plans.need(t.plan.id).runs.safe?.passedAt).toBeDefined();
-    expect(t.plans.need(t.plan.id).pr).toBeUndefined();
+    expect(t.plans.need(t.plan.id).along?.api?.pr).toBeUndefined();
     expect(t.view().milestones[0]!.tasks.map((x) => x.state)).toEqual(['planned', 'planned', 'planned']);
   });
 
@@ -1136,7 +1139,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     await t.passSafe();
     await waitFor(() => t.log.published.length > 0);
     expect(t.log.published).toEqual(['plan/payments']);
-    expect(t.plans.need(t.plan.id).published?.api?.url).toBe('https://cnb.cool/bob/api');
+    expect(t.plans.need(t.plan.id).along?.api?.published?.url).toBe('https://cnb.cool/bob/api');
     await t.work.mergeLocal(t.plan.id);
     expect(t.log.mainPushed).toEqual(['main']);
   });
@@ -1259,7 +1262,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     await t.work.openPr(t.plan.id);
     expect(t.view().next).toMatchObject({ kind: 'ship', pr: { number: 7, state: 'OPEN' } });
     expect(t.issue('Refund endpoint').status).toBe('in_plan');
-    t.setPr({ ...t.plans.need(t.plan.id).pr!, state: 'MERGED' });
+    t.setPr({ ...t.plans.need(t.plan.id).along!.api!.pr!, state: 'MERGED' });
     await t.work.pilot.pollPrs();
     for (const title of ['Auth on payment routes', 'Idempotent webhooks', 'Receipts once', 'Refund endpoint']) {
       expect(t.issue(title).status).toBe('done');
@@ -1279,7 +1282,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     t.work.pass(t.plan.id, 'refunds');
     await t.settle();
     await t.work.openPr(t.plan.id);
-    t.setPr({ ...t.plans.need(t.plan.id).pr!, state: 'MERGED' });
+    t.setPr({ ...t.plans.need(t.plan.id).along!.api!.pr!, state: 'MERGED' });
     await t.work.pilot.pollPrs();
     expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'pr', number: 7 });
     // Later work merged into the plan's branch (a milestone added and passed since): here, a fix to the refund endpoint.
@@ -1287,7 +1290,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     t.work.pilot.tick();
     expect(t.plans.need(t.plan.id)).toMatchObject({ shippedBefore: [7] });
     expect(t.plans.need(t.plan.id).shipped).toBeUndefined();
-    expect(t.plans.need(t.plan.id).pr).toBeUndefined();
+    expect(t.plans.need(t.plan.id).along?.api?.pr).toBeUndefined();
     expect(t.view().next).toMatchObject({ kind: 'ship', branch: 'plan/payments' });
     // GitHub still finds the branch's merged #7: that ships nothing.
     await t.work.pilot.pollPrs();
@@ -1397,10 +1400,10 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     // Merge When Checks Pass: queued, shown as auto-merge on.
     t.failMerge(undefined);
     await t.work.mergePr(t.plan.id, { auto: true });
-    expect(t.plans.need(t.plan.id).pr).toMatchObject({ state: 'OPEN', autoMerge: true });
+    expect(t.plans.need(t.plan.id).along?.api?.pr).toMatchObject({ state: 'OPEN', autoMerge: true });
     expect(t.plans.need(t.plan.id).shipped).toBeUndefined();
     // Merged on GitHub meanwhile: the click finds it merged, and the plan ships.
-    t.setPr({ ...t.plans.need(t.plan.id).pr!, state: 'MERGED' });
+    t.setPr({ ...t.plans.need(t.plan.id).along!.api!.pr!, state: 'MERGED' });
     await t.work.mergePr(t.plan.id);
     expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'pr', number: 7 });
   });
@@ -1413,12 +1416,12 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     t.setConflict((branches) => (fixed || branches[0] !== 'origin/main' ? undefined : { ok: false, branch: 'plan/payments', dir: '/tmp/.bases/p/plan-payments', merging: 'origin/main', files: ['src/pay.ts'] }));
     t.log.pushed.length = 0;
     await t.work.bringInMain(t.plan.id);
-    expect(t.plans.need(t.plan.id).mainMerge).toMatchObject({ main: 'origin/main', conflict: { files: ['src/pay.ts'] } });
+    expect(t.plans.need(t.plan.id).along?.api?.mainMerge).toMatchObject({ main: 'origin/main', conflict: { files: ['src/pay.ts'] } });
     expect(t.asked.at(-1)?.prompt).toContain('merging origin/main into the plan\'s branch plan/payments');
     expect(t.log.pushed).toEqual([]);
     fixed = true;
     await t.work.bringInMain(t.plan.id);
-    expect(t.plans.need(t.plan.id).mainMerge).toBeUndefined();
+    expect(t.plans.need(t.plan.id).along?.api?.mainMerge).toBeUndefined();
     expect(t.log.pushed).toEqual(['plan/payments']);
     expect(t.plans.need(t.plan.id).activity.map((e) => e.text)).toContain('merged origin/main into plan/payments');
   });
@@ -1427,7 +1430,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     const t = await running();
     await t.passSafe();
     await t.work.openPr(t.plan.id);
-    t.setPr({ ...t.plans.need(t.plan.id).pr!, draft: true });
+    t.setPr({ ...t.plans.need(t.plan.id).along!.api!.pr!, draft: true });
     await t.work.mergePr(t.plan.id);
     expect(t.log.readied).toEqual([7]);
     expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'pr', number: 7 });
@@ -1437,9 +1440,9 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
     const t = await running();
     await t.passSafe();
     await t.work.openPr(t.plan.id);
-    t.setPr({ ...t.plans.need(t.plan.id).pr!, state: 'CLOSED' });
+    t.setPr({ ...t.plans.need(t.plan.id).along!.api!.pr!, state: 'CLOSED' });
     await expect(t.work.mergePr(t.plan.id)).rejects.toThrow(/closed on GitHub/);
-    expect(t.plans.need(t.plan.id).pr?.state).toBe('CLOSED');
+    expect(t.plans.need(t.plan.id).along?.api?.pr?.state).toBe('CLOSED');
   });
 
   it('a PR closed without merging leaves its tasks Merged into Plan and says so on the plan', async () => {
@@ -1560,9 +1563,9 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
       return { ...t, ...g, plan, issue, settle };
     }
 
-    it('approving makes plan/<slug> in every repo (adopting one that’s there), the primary last; each milestone starts from its repo’s', async () => {
+    it('approving makes plan/<slug> in every repo (adopting one that’s there); each milestone starts from its repo’s', async () => {
       const t = await across();
-      expect(t.log.inRepo.filter((l) => l.startsWith('ensure'))).toEqual(['ensure cal plan/invites', 'ensure desk plan/invites', 'ensure api plan/invites']);
+      expect(t.log.inRepo.filter((l) => l.startsWith('ensure'))).toEqual(['ensure api plan/invites', 'ensure cal plan/invites', 'ensure desk plan/invites']);
       const plan = t.plans.need(t.plan.id);
       expect(plan.branch).toBe('plan/invites');
       expect(plan.branches).toEqual({ api: 'plan/invites', cal: 'plan/invites', desk: 'plan/invites' });
@@ -1602,7 +1605,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
       t.work.pass(t.plan.id, 'contract');
       await t.settle();
       const conflict = t.plans.need(t.plan.id).merging?.contract?.conflict;
-      expect(conflict).toMatchObject({ projectId: 'cal', dir: '/tmp/.bases/cal/plan-invites', key: t.issue('Invite schema').key });
+      expect(conflict).toMatchObject({ project: 'cal', dir: '/tmp/.bases/cal/plan-invites', key: t.issue('Invite schema').key });
       expect(t.log.inRepo.some((l) => l.startsWith('merge api') || l.startsWith('merge desk'))).toBe(false);
       expect(t.plans.need(t.plan.id).activity.some((e) => e.text.startsWith('merging “Invite API” into plan/invites in calendar-api:'))).toBe(true);
     });
@@ -1651,8 +1654,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
         await t.work.openPr(t.plan.id);
         expect(t.log.inRepo.filter((l) => l.startsWith('open'))).toEqual(['open cal #7', 'open desk #8', 'open api #9']);
         const plan = t.plans.need(t.plan.id);
-        expect(Object.fromEntries(Object.entries(plan.prs ?? {}).map(([r, pr]) => [r, pr.number]))).toEqual({ cal: 7, desk: 8, api: 9 });
-        expect(plan.pr?.number).toBe(9);
+        expect(Object.fromEntries(planPrs(plan).map(({ project: r, pr }) => [r, pr.number]))).toEqual({ cal: 7, desk: 8, api: 9 });
         const refs: Record<string, string> = { cal: 'bob/cal#7', desk: 'bob/desk#8', api: 'bob/api#9' };
         for (const repo of ['cal', 'desk', 'api']) {
           const body = t.bodyOf(repo)!;
@@ -1678,7 +1680,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
         expect(t.log.inRepo.filter((l) => l.startsWith('mergepr'))).toEqual(['mergepr cal #7', 'mergepr desk #8']);
         const half = t.plans.need(t.plan.id);
         expect(half.shipped).toBeUndefined();
-        expect(Object.keys(half.shippedIn ?? {})).toEqual(['cal']);
+        expect(shippedRepos(half)).toEqual(['cal']);
         expect(t.issue('Invite schema').status).toBe('done');
         expect(t.issue('Invite schema').activity.map((a) => a.text)).toContain('merged into main via bob/cal#7');
         expect(t.issue('Invite UI').status).toBe('in_plan');
@@ -1687,7 +1689,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
         t.failMerge(undefined);
         await t.work.mergePr(t.plan.id);
         expect(t.log.inRepo.filter((l) => l.startsWith('mergepr'))).toEqual(['mergepr cal #7', 'mergepr desk #8', 'mergepr desk #8', 'mergepr api #9']);
-        expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'pr', number: 9 });
+        expect(t.plans.need(t.plan.id).shipped).toMatchObject({ how: 'pr', number: 7 });
         for (const title of ['Invite schema', 'Invite UI', 'Transcript hook']) expect(t.issue(title).status).toBe('done');
         expect(t.view().next.kind).toBe('done');
         expect(t.said()).toContain('every repo’s work is in main (3 repos)');
@@ -1697,7 +1699,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
         const t = await shipping();
         await t.work.openPr(t.plan.id);
         await t.work.mergePr(t.plan.id, {}, 'api');
-        expect(Object.keys(t.plans.need(t.plan.id).shippedIn ?? {})).toEqual(['api']);
+        expect(shippedRepos(t.plans.need(t.plan.id))).toEqual(['api']);
         await t.work.openPr(t.plan.id);
         await t.work.mergePr(t.plan.id);
         expect(t.log.inRepo.filter((l) => l.startsWith('mergepr'))).toEqual(['mergepr api #9', 'mergepr cal #7', 'mergepr desk #8']);
@@ -1723,7 +1725,7 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
         await t.work.pilot.pollPrs();
         await tick(10);
         expect(t.log.inRepo.filter((l) => l.startsWith('mergepr'))).toEqual(['mergepr cal #7 auto', 'mergepr desk #8 auto']);
-        expect(t.plans.need(t.plan.id).prs?.desk?.autoMerge).toBe(true);
+        expect(t.plans.need(t.plan.id).along?.desk?.pr?.autoMerge).toBe(true);
         expect(t.plans.need(t.plan.id).shipped).toBeUndefined();
       });
 
@@ -1733,8 +1735,8 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
         t.setPr({ ...t.prs.get('desk')!, state: 'CLOSED' }, 'desk');
         await t.work.pilot.pollPrs();
         const plan = t.plans.need(t.plan.id);
-        expect(plan.prs?.desk?.state).toBe('CLOSED');
-        expect(plan.prs?.cal?.state).toBe('OPEN');
+        expect(plan.along?.desk?.pr?.state).toBe('CLOSED');
+        expect(plan.along?.cal?.pr?.state).toBe('OPEN');
         expect(t.said()).toContain('calendar-desktop’s pull request bob/desk#8 was closed without merging: its tasks stay merged into the plan');
         await expect(t.work.mergePr(t.plan.id)).rejects.toThrow(/Merge All stopped at calendar-desktop \(calendar-api merged before it\): Pull request bob\/desk#8 was closed on GitHub/);
         expect(t.log.inRepo.some((l) => l.startsWith('mergepr api'))).toBe(false);
@@ -1760,10 +1762,9 @@ describe('the plan’s branch: tasks start from it, milestones merge into it, on
       });
     });
 
-    it('a plan of one repo keeps only `branch` (no branches), every step in its repo', async () => {
+    it('a plan of one repo does every step in it', async () => {
       const t = await running();
       await t.passSafe();
-      expect(t.plans.need(t.plan.id).branches).toBeUndefined();
       expect(t.log.inRepo.length).toBeGreaterThan(2);
       expect(t.log.inRepo.every((l) => l.split(' ')[1] === 'api')).toBe(true);
       expect(planBranchFor(t.plans.need(t.plan.id), 'api')).toBe('plan/payments');
@@ -1860,7 +1861,7 @@ describe('soak: a long plan on Autopilot reaches the end by itself, with Claudes
     expect(done.branches).toEqual({ api: 'plan/long-run', cal: 'plan/long-run' });
     const repoOf = (id: string) => t.store.getState().projects.flatMap((p) => p.workspaces).find((w) => w.id === id)?.projectId;
     expect(['a', 'b', 'c', 'd', 'e'].map((m) => repoOf(done.runs[m]!.agent!.worktree))).toEqual(['api', 'cal', 'api', 'cal', 'cal']);
-    expect(done.runs.e!.agent!.along?.map((a) => a.projectId)).toEqual(['api']);
+    expect(done.runs.e!.agent!.along?.map((a) => a.project)).toEqual(['api']);
     // Each milestone merged into its own repo's branch only; E into both.
     const merges = g.steps.filter((s) => s.startsWith('merge'));
     expect(merges.some((s) => s.startsWith('merge cal') && s.includes(t.issue('B one').branch!))).toBe(true);
@@ -1956,18 +1957,18 @@ describe('a plan across several repos (BLG-10)', () => {
     return t;
   };
 
-  it('plans.create with projectIds keeps them, primary first, once', async () => {
+  it('plans.create with projectIds keeps them, its chat’s first, once', async () => {
     const t = multiSetup();
     const plan = await t.work.create({ projectId: 'api', projectIds: ['api', 'cal', 'desk', 'cal'], goal: 'One feature everywhere' });
-    expect(plan.projectId).toBe('api');
-    expect(plan.repos).toEqual(['api', 'cal', 'desk']);
-    expect(t.plans.need(plan.id).repos).toEqual(['api', 'cal', 'desk']);
+    expect(plan.defaultProject).toBe('api');
+    expect(plan.picked).toEqual(['cal', 'desk']);
+    expect(planRepos(t.plans.need(plan.id))).toEqual(['api', 'cal', 'desk']);
   });
 
   it('one project, or none extra, stays a plain single-repo plan', async () => {
     const t = multiSetup();
-    expect('repos' in (await t.work.create({ projectId: 'api', goal: 'Solo' }))).toBe(false);
-    expect('repos' in (await t.work.create({ projectId: 'api', projectIds: ['api'], goal: 'Solo' }))).toBe(false);
+    expect('picked' in (await t.work.create({ projectId: 'api', goal: 'Solo' }))).toBe(false);
+    expect('picked' in (await t.work.create({ projectId: 'api', projectIds: ['api'], goal: 'Solo' }))).toBe(false);
   });
 
   it('refuses projects that aren’t on this Mac, before starting a conversation', async () => {
@@ -1979,16 +1980,19 @@ describe('a plan across several repos (BLG-10)', () => {
     expect(t.plans.list()).toHaveLength(0);
   });
 
-  it('drafts of a multi-repo plan may name its repos, and only those', async () => {
+  it('a draft may put work in any project here, picked or not; one that isn’t here is refused by name', async () => {
     const t = multiSetup();
     const plan = await t.work.create({ projectId: 'api', projectIds: ['cal'], goal: 'Two repos' });
-    const drafted = t.plans.writeDraft(plan.id, { title: 'Two repos', goal: 'g', milestones: [{ title: 'Calendar', repos: ['cal'], tasks: [{ title: 'Do it' }] }] }, t.claude);
-    expect(drafted.draft!.milestones[0]!.repos).toEqual(['cal']);
-    expect(() => t.plans.writeDraft(plan.id, { title: 'Two repos', goal: 'g', milestones: [{ title: 'Desktop', repos: ['desk'] }] }, t.claude)).toThrow(/isn't one of this plan's repos/);
+    const write = (repo: string) => t.work.forRun(plan.home, 'p-me')!.tools!.write({ title: 'Two repos', goal: 'g', milestones: [{ title: 'M', repos: [repo], tasks: [{ title: 'Do it' }] }] });
+    write('calendar-desktop');
+    const drafted = t.plans.need(plan.id);
+    expect(drafted.draft!.milestones[0]!.tasks[0]!.project).toBe('desk');
+    expect(proposedRepos(drafted)).toEqual(['desk', 'cal']);
+    expect(() => write('mobile')).toThrow(/There's no project “mobile” here/);
   });
 });
 
-describe('approving a plan across repos onto its repos’ boards (BLG-12, BLG-34)', () => {
+describe('approving a plan across repos onto one board', () => {
   const roots = ['/tmp/bob-api', '/tmp/calendar-api', '/tmp/calendar-desktop'];
   const multiSetup = (groups?: ReadonlyArray<{ name: string; projects: readonly string[] }>) => {
     const t = setup();
@@ -2011,68 +2015,46 @@ describe('approving a plan across repos onto its repos’ boards (BLG-12, BLG-34
   };
   const issueOf = (t: ReturnType<typeof multiSetup>, plan: ReturnType<typeof t.plans.need>, task: string) => t.board.need(plan.body!.milestones.flatMap((m) => m.tasks).find((x) => x.id === task)!.issueId!);
 
-  it('a plan of three repos puts each task on its own repo’s board, the plan’s epic in each repo (BLG-34)', async () => {
+  it('each task runs in its own repo, and they all sit on one board made for the plan, under one plan epic', async () => {
     const t = multiSetup();
     const plan = await approve3(t);
-    expect(plan.board).toBeUndefined();
-    expect(Object.keys(t.board.state().projects).some((id) => id.startsWith('board_'))).toBe(false);
+    expect(t.board.state().projects[plan.board!]?.name).toBe('Invites with transcripts');
     expect(['schema', 'hook', 'ui'].map((id) => issueOf(t, plan, id).projectId)).toEqual(['cal', 'api', 'desk']);
-    expect(['schema', 'hook', 'ui'].map((id) => boardOf(issueOf(t, plan, id)))).toEqual(['cal', 'api', 'desk']);
-    expect(isVisiting(issueOf(t, plan, 'schema'), 'cal')).toBe(false);
+    for (const id of ['schema', 'hook', 'ui']) expect(boardOf(issueOf(t, plan, id))).toBe(plan.board);
+    expect(isVisiting(issueOf(t, plan, 'schema'), 'cal')).toBe(true);
     expect(showsOn(issueOf(t, plan, 'ui'), 'cal')).toBe(false);
     expect(issueOf(t, plan, 'ui').blockedBy).toEqual([issueOf(t, plan, 'schema').id]);
     const epics = plan.epics!;
-    expect(t.board.need(epics.plan).projectId).toBe('api');
-    expect(Object.keys(epics.repos!).sort()).toEqual(['cal', 'desk']);
-    expect(boardOf(t.board.need(epics.repos!.cal!))).toBe('cal');
+    expect(epics.repos).toBeUndefined();
+    expect(boardOf(t.board.need(epics.plan))).toBe(plan.board);
     expect(['contract', 'transcribe', 'desktop'].map((m) => t.board.need(epics.milestones[m]!).projectId)).toEqual(['cal', 'api', 'desk']);
-    expect(t.board.need(epics.milestones.contract!).parent).toBe(epics.repos!.cal);
-    expect(t.board.need(epics.milestones.transcribe!).parent).toBe(epics.plan);
+    for (const m of ['contract', 'transcribe', 'desktop']) expect(t.board.need(epics.milestones[m]!).parent).toBe(epics.plan);
     expect(issueOf(t, plan, 'schema').parent).toBe(epics.milestones.contract);
   });
 
-  it('a plan that kept a board of its own (BLG-12) stays on it while it covers the plan’s repos, else lets it go', async () => {
+  it('a board that covers its repos already is used, never a new one', async () => {
     const t = multiSetup([{ name: 'Calendar', projects: roots }]);
     const made = t.board.createBoard({ name: 'Calendar', repos: ['desk', 'api', 'cal'] });
-    const plan = await t.work.create({ projectId: 'api', projectIds: ['cal', 'desk'], goal: 'Invites' });
-    t.plans.setBoard(plan.id, made);
-    t.plans.writeDraft(plan.id, BODY, t.claude);
-    const kept = t.work.approve(plan.id);
-    expect(kept.board).toBe(made);
-    for (const id of ['schema', 'hook', 'ui']) expect(boardOf(issueOf(t, kept, id))).toBe(made);
-    expect(kept.epics!.repos).toBeUndefined();
-    expect(boardOf(t.board.need(kept.epics!.plan))).toBe(made);
-    const u = multiSetup();
-    const narrow = u.board.createBoard({ name: 'Mine', repos: ['api', 'cal'] });
-    const other = await u.work.create({ projectId: 'api', projectIds: ['cal', 'desk'], goal: 'Invites' });
-    u.plans.setBoard(other.id, narrow);
-    u.plans.writeDraft(other.id, BODY, u.claude);
-    expect(u.work.approve(other.id).board).toBeUndefined();
+    const plan = await approve3(t);
+    expect(plan.board).toBe(made);
+    for (const id of ['schema', 'hook', 'ui']) expect(boardOf(issueOf(t, plan, id))).toBe(made);
   });
 
-  it('a task not started follows its milestone to another repo: made again on that repo’s board', async () => {
+  it('a task not started follows its milestone to another repo: the same task, on the same board', async () => {
     const t = multiSetup();
     const plan = await approve3(t);
     const was = issueOf(t, plan, 'hook');
     t.plans.editDraft(plan.id, [{ op: 'update_milestone', id: 'transcribe', repos: ['desk'] }], t.claude);
-    const again = t.work.approve(plan.id);
-    const now = issueOf(t, again, 'hook');
-    expect(now.id).not.toBe(was.id);
-    expect([now.projectId, boardOf(now)]).toEqual(['desk', 'desk']);
-    expect(t.board.need(was.id).status).toBe('canceled');
-    expect(t.board.need(was.id).plan).toBeUndefined();
-    const epic = t.board.need(again.epics!.milestones.transcribe!);
-    expect([epic.projectId, epic.parent]).toEqual(['desk', again.epics!.repos!.desk]);
-    expect(now.parent).toBe(epic.id);
-    expect(t.board.need(plan.epics!.milestones.transcribe!).status).toBe('canceled');
+    const now = issueOf(t, t.work.approve(plan.id), 'hook');
+    expect([now.id, now.projectId, boardOf(now)]).toEqual([was.id, 'desk', plan.board]);
   });
 
-  it('a single-repo plan approves as before: no board of its own, tasks on the repo’s board', async () => {
+  it('a single-repo plan’s tasks go on that repo’s board', async () => {
     const t = multiSetup();
     const plan = await t.work.create({ projectId: 'api', goal: 'Solo' });
     t.plans.writeDraft(plan.id, { title: 'Solo', goal: 'g', milestones: [{ title: 'M', tasks: [{ id: 'a', title: 'A' }] }] }, t.claude);
     const done = t.work.approve(plan.id);
-    expect(done.board).toBeUndefined();
+    expect(done.board).toBe('api');
     const issue = t.board.need(done.body!.milestones[0]!.tasks[0]!.issueId!);
     expect(issue.projectId).toBe('api');
     expect(issue.board).toBeUndefined();
@@ -2100,10 +2082,10 @@ describe('approving a plan across repos onto its repos’ boards (BLG-12, BLG-34
     writeFileSync(path.join(dir, 'plans.json'), JSON.stringify({ version: 1, plans: [old] }));
     const t = setup({ dir });
     const loaded = t.plans.need('pl_old');
-    expect(loaded.repos).toBeUndefined();
-    expect(loaded.draft!.milestones[0]!.repos).toBeUndefined();
+    expect(planRepos(loaded)).toEqual(['api']);
+    expect(loaded.draft!.milestones[0]!.tasks.map((x) => x.project)).toEqual(['api', 'api']);
     const done = t.work.approve('pl_old');
-    expect(done.board).toBeUndefined();
+    expect(done.board).toBe('api');
     const [a, b] = done.body!.milestones[0]!.tasks.map((x) => t.board.need(x.issueId!));
     expect([a!.projectId, b!.projectId]).toEqual(['api', 'api']);
     expect([a!.board, b!.board]).toEqual([undefined, undefined]);

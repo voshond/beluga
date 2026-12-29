@@ -123,8 +123,8 @@ export class BoardWork {
   private readonly offs: Array<() => void> = [];
   /** More for a run doing a task (the plan it's part of): see setBriefExtra. */
   private briefExtra: (issue: Issue) => string = () => '';
-  /** More folders a worktree's Claude works in (a plan milestone across repos): see setAlsoExtra. */
-  private alsoExtra: (workspaceId: string) => readonly string[] = () => [];
+  /** More worktrees a worktree works in (a plan milestone across repos): see setAlsoIn. */
+  private alsoInExtra: (workspaceId: string) => readonly string[] = () => [];
   /** A run's own instructions (a plan milestone's worktree): see setRunBrief. */
   private runBrief: (channel: string) => { readonly brief: string; readonly current?: Issue } | undefined = () => undefined;
   /** A task an agent working a plan's task opened (see setProposed). */
@@ -153,8 +153,7 @@ export class BoardWork {
     for (const i of start.issues) if (openBlockers(start, i).length) this.blocked.add(i.id);
     if (deps.controller) this.offs.push(deps.controller.onWorktree((e) => this.onWorktree(e)));
     // An epic's worktree works in its sub-tasks' worktrees in other repos too (BLG-561).
-    // A plan milestone across repos too: its worktree works in the ones made beside it (setAlsoExtra).
-    if (deps.controller?.setAlsoIn) this.offs.push(deps.controller.setAlsoIn((id) => [...new Set([...this.alsoIn(id).map((w) => w.path), ...this.alsoExtra(id)])]));
+    if (deps.controller?.setAlsoIn) this.offs.push(deps.controller.setAlsoIn((id) => this.alsoIn(id).map((w) => w.path)));
     // A task that lands on its own waits for its blockers and criteria (B2-156).
     if (deps.controller?.setLandHold) this.offs.push(deps.controller.setLandHold((id) => this.landHold(id)));
     // A blocker that reached Done just before a restart woke nobody (wakeUnblocked keeps that in memory): held tasks free now get their turn.
@@ -756,6 +755,9 @@ export class BoardWork {
    * unfinished sub-tasks in other repos.
    */
   alsoIn(workspaceId: string): Workspace[] {
+    // A plan milestone's worktree (BLG-1184): its worktrees in the plan's other repos.
+    const extra = new Set(this.alsoInExtra(workspaceId));
+    if (extra.size) return this.workspaces().filter((w) => extra.has(w.id) && !w.archived && w.kind === 'worktree');
     const state = this.board.state();
     const epic = issueForWorkspace(state, workspaceId);
     if (!epic || epic.worktrees.at(-1) !== workspaceId) return [];
@@ -810,14 +812,14 @@ export class BoardWork {
     return this.board.need(issue.id);
   }
 
-  /** Other worktrees' folders a worktree's Claude edits too, beside an epic's (Plans: a milestone across repos). */
-  setAlsoExtra(fn: (workspaceId: string) => readonly string[]): void {
-    this.alsoExtra = fn;
+  /** Other worktrees a worktree works in too, beyond an epic's (a plan milestone across repos, BLG-1184): their ids. */
+  setAlsoIn(fn: (workspaceId: string) => readonly string[]): void {
+    this.alsoInExtra = fn;
   }
 
   /**
    * A worktree in another repo beside a milestone's own (a plan milestone across repos): quiet,
-   * linked to no task (the milestone's tasks are in its first repo), from `base`. → the workspace.
+   * linked to no task (none of the milestone's tasks runs there), from `base`. → the workspace.
    */
   async startAlongside(projectId: string, name: string, opts: { readonly base?: string; readonly agent?: AgentRef } = {}): Promise<Workspace> {
     const controller = this.deps.controller;

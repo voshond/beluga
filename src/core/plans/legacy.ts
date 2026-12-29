@@ -52,14 +52,16 @@ export function fromLegacy(saved: Plan): Plan {
   // An approved task always ran somewhere. A draft's is asked about, unless it's from before that.
   const covered = main ? [...new Set([main, ...(repos ?? [])])] : [];
   const body = plan.body && fromBody(plan.body, main, covered, Boolean(ours));
-  const draft = plan.draft && fromBody(plan.draft, ours ? undefined : main, covered, Boolean(ours));
+  // A draft's milestones may be in a repo it only proposes.
+  const proposed = (plan.draft?.repoChanges ?? []).flatMap((c) => (c.change === 'add' ? [c.repo] : []));
+  const draft = plan.draft && fromBody(plan.draft, ours ? undefined : main, [...covered, ...proposed], Boolean(ours));
   if (!main) return { ...plan, ...(body ? { body } : {}), ...(draft ? { draft } : {}), perRepo: true };
 
   // An older Beluga writes these on the plan, whatever `along` says: they're the newer ones.
   const along: Record<string, PlanAlong> = { ...plan.along };
   const put = (project: string, there: PlanAlong): void => void (along[project] = { ...along[project], ...there });
-  if (pr) put(main, { pr });
   for (const [p, there] of Object.entries(prs ?? {})) put(p, { pr: there });
+  if (pr) put(main, { pr });
   for (const [p, there] of Object.entries(publishedIn(published, main))) put(p, { published: there });
   for (const [p, shipped] of Object.entries(shippedIn ?? {})) put(p, { shipped });
   if (shippedBefore) put(main, { shippedBefore });
@@ -77,8 +79,8 @@ export function fromLegacy(saved: Plan): Plan {
     ...(Object.keys(along).length ? { along } : {}),
     defaultProject: main,
     ...(picked.length ? { picked } : {}),
-    // Its tasks across repos went on each repo's own board (BLG-34): they stay there.
-    ...(body && !plan.board && planProjects(now).length < 2 ? { board: main } : {}),
+    // One made over several repos put each task on its own repo's board (BLG-34): they stay there.
+    ...(body && !plan.board && covered.length < 2 ? { board: main } : {}),
     perRepo: true,
   };
 }

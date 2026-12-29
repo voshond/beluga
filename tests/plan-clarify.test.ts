@@ -247,10 +247,10 @@ describe('a plan across repos: the planner sees and plans them all (BLG-11)', ()
     const t = multi(['cal', 'desk']);
     t.run().tools!.write({ title: 'Invites', goal: 'g', milestones: [{ title: 'Contract', repos: ['Calendar-API'], tasks: [{ title: 'Schema' }] }, { title: 'Desktop', repos: ['desk', 'calendar-api'], tasks: [{ title: 'UI' }] }, { title: 'Transcripts', tasks: [{ title: 'Hook' }] }] });
     const ms = t.plans.need(t.plan.id).draft!.milestones;
-    expect(ms.map((m) => m.repos)).toEqual([['cal'], ['desk', 'cal'], undefined]);
+    expect(ms.map((m) => [m.tasks[0]!.project, m.also])).toEqual([['cal', undefined], ['desk', ['cal']], ['api', undefined]]);
     t.run().tools!.update([{ op: 'update_milestone', id: ms[2]!.id, repos: ['whisper-api'] }]);
-    expect(t.plans.need(t.plan.id).draft!.milestones[2]!.repos).toEqual(['api']);
-    expect(() => t.run().tools!.write({ title: 'Invites', goal: 'g', milestones: [{ title: 'Elsewhere', repos: ['mobile-app'] }] })).toThrow(/"mobile-app", which isn't one of this plan's repos/);
+    expect(t.plans.need(t.plan.id).draft!.milestones[2]!.tasks[0]!.project).toBe('api');
+    expect(() => t.run().tools!.write({ title: 'Invites', goal: 'g', milestones: [{ title: 'Elsewhere', repos: ['mobile-app'] }] })).toThrow(/There's no project “mobile-app” here/);
   });
 
   it('the tool schema takes repos on milestones and on update_milestone', () => {
@@ -261,7 +261,7 @@ describe('a plan across repos: the planner sees and plans them all (BLG-11)', ()
   it('the planning prompt lists every repo with its folder and what was written about it', () => {
     const brief = multi(['cal', 'desk']).run().brief!;
     expect(brief).toContain('This plan covers several repos');
-    expect(brief).toContain('- whisper-api (id api), the primary: /tmp/whisper-api');
+    expect(brief).toContain('- whisper-api (id api): /tmp/whisper-api');
     expect(brief).toContain('- calendar-api (id cal): /tmp/calendar-api');
     expect(brief).toContain('- calendar-desktop (id desk): /tmp/calendar-desktop');
     expect(brief).toContain('Calendar API: events and invites over REST.');
@@ -273,7 +273,7 @@ describe('a plan across repos: the planner sees and plans them all (BLG-11)', ()
     const plan = t.plans.need(t.plan.id);
     const board = t.store.getState().board;
     const brief = t.run().brief!;
-    expect(planningBrief(plan, board, '', [{ id: 'api', name: 'whisper-api', root: '/tmp/whisper-api' }])).toBe(planningBrief(plan, board, ''));
+    expect(planningBrief(plan, board, '', [{ id: 'api', name: 'whisper-api', root: '/tmp/whisper-api' }])).toContain('This conversation is in the project whisper-api (/tmp/whisper-api): a task that names no project runs there.');
     expect(brief).not.toContain('several repos');
     expect(brief).toContain('Which repos the work reaches is yours to work out');
     expect(brief).toContain('Other projects on this Mac (not readable unless you add one): calendar-api, calendar-desktop.');

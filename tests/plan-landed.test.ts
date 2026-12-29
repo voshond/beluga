@@ -97,7 +97,7 @@ function donePlan(landed: Map<string, 'main' | 'gone'>, opts: { done?: boolean }
   const t = setup({ git: withLanded });
   const plan = t.plans.create({ projectId: 'api', home: 'ws:c1' }, me);
   t.plans.approved(plan.id, BODY, me, '1 task');
-  t.plans.setBranch(plan.id, 'plan/devices', true);
+  t.plans.setBranch(plan.id, 'plan/devices', true, 'api');
   if (opts.done !== false) t.plans.pass(plan.id, 'm', me);
   return { ...t, id: plan.id, asked, live: () => isLivePlan(t.plans.need(plan.id)) };
 }

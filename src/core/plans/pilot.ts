@@ -2057,7 +2057,9 @@ export class PlanPilot {
     }
     if (!merge.catchUp) this.passed(planId, milestoneId, merge.by, true);
     // Cleared away in the background: the next merge (another milestone passed) doesn't wait for archiving.
-    void this.retireAll(plan, tasks, along);
+    // Those no task is linked to (its task's own way clears the others away).
+    const linked = new Set(tasks.flatMap((t) => t.issue!.worktrees));
+    void this.retireAll(plan, tasks, along.filter((a) => !linked.has(a.worktree)));
     void this.publish(planId);
   }
 

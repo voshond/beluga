@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Plan } from '../src/core/plans/model.js';
 import { initialAppState, reduceApp } from '../src/client/screen.js';
 import type { CcAgent, CcSession } from '../src/core/claude-code/model.js';
 import type { Action, AppState } from '../src/core/store.js';
@@ -52,23 +53,24 @@ describe('whether a project has an arrow to unfold it', () => {
 });
 
 describe('where a plan’s row goes (BLG-20)', () => {
+  const plan = (defaultProject: string, ...picked: string[]): Plan => ({ id: 'p', defaultProject, picked, perRepo: true, home: 'ws:h', status: 'draft', draftRev: 1, autonomy: 'gated', maxParallel: 3, testsAt: 'milestone', paused: false, runs: {}, activity: [], createdAt: 0, updatedAt: 0 });
   const groups = [
     { name: 'Calendar', projects: [{ id: 'api' }, { id: 'cal' }, { id: 'desk' }] },
     { name: 'Other', projects: [{ id: 'web' }] },
   ];
 
   it('a one-repo plan: under its project, even in a group', () => {
-    expect(planPlace({ projectId: 'api' }, groups)).toEqual({ project: 'api' });
-    expect(planPlace({ projectId: 'api', repos: ['api'] }, groups)).toEqual({ project: 'api' });
+    expect(planPlace(plan('api'), groups)).toEqual({ project: 'api' });
+    expect(planPlace(plan('api', 'api'), groups)).toEqual({ project: 'api' });
   });
 
   it('a plan across repos all in one group: under the group', () => {
-    expect(planPlace({ projectId: 'cal', repos: ['cal', 'api', 'desk'] }, groups)).toEqual({ group: 'Calendar' });
+    expect(planPlace(plan('cal', 'cal', 'api', 'desk'), groups)).toEqual({ group: 'Calendar' });
   });
 
-  it('its repos in different groups, or one not in any: under its primary', () => {
-    expect(planPlace({ projectId: 'api', repos: ['api', 'web'] }, groups)).toEqual({ project: 'api' });
-    expect(planPlace({ projectId: 'api', repos: ['api', 'loose'] }, groups)).toEqual({ project: 'api' });
-    expect(planPlace({ projectId: 'api', repos: ['api', 'cal'] }, [])).toEqual({ project: 'api' });
+  it('its repos in different groups, or one not in any: where its chat is', () => {
+    expect(planPlace(plan('api', 'api', 'web'), groups)).toEqual({ project: 'api' });
+    expect(planPlace(plan('api', 'api', 'loose'), groups)).toEqual({ project: 'api' });
+    expect(planPlace(plan('api', 'api', 'cal'), [])).toEqual({ project: 'api' });
   });
 });

@@ -322,12 +322,17 @@ export function planView(plan: Plan, board: BoardState, live: Live = NOBODY_LIVE
   const openIds = new Set(openMilestones(plan));
   const milestoneTitle = new Map(body.milestones.map((m) => [m.id, m.title]));
 
+  // A milestone's worktrees in other projects (BLG-1184): its agent runs in its own one, so a task there is that agent's.
+  const viaAgent = new Map(Object.values(plan.runs).flatMap((r) => (r?.agent ? (r.agent.along ?? []).map((a) => [a.worktree, r.agent!.worktree] as const) : [])));
   // Pass one: each task's own state from its board task.
   const base = new Map<string, BaseState>();
   for (const m of body.milestones) {
     for (const t of m.tasks) {
       const issue = t.issueId ? issueById(board, t.issueId) : undefined;
-      base.set(t.id, { ...taskState(board, issue, live), ...(issue ? { issue } : {}) });
+      const last = issue?.worktrees.at(-1);
+      const agentIn = last ? viaAgent.get(last) : undefined;
+      const seen = issue && agentIn ? { ...issue, worktrees: [...issue.worktrees.slice(0, -1), agentIn] } : issue;
+      base.set(t.id, { ...taskState(board, seen, live), ...(issue ? { issue } : {}) });
     }
   }
   for (const m of body.milestones) pickUp(plan, m, base, live);

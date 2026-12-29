@@ -56,10 +56,10 @@ describe('a plan across repos on the phone: each repo’s PR (BLG-17)', () => {
       ],
       next: 'Open PRs on your Mac: calendar-api, calendar-desktop, bob-api have none open',
     });
-    t.plans.setPr(t.plan.id, pr('cal', 7, { state: 'MERGED' }), 'cal');
-    t.plans.setShipped(t.plan.id, { at: 1, how: 'pr', number: 7 }, 'cal');
-    t.plans.setPr(t.plan.id, pr('desk', 8, { checks: 'pending' }), 'desk');
-    t.plans.setPr(t.plan.id, pr('api', 9), 'api');
+    t.plans.setPr(t.plan.id, 'cal', pr('cal', 7, { state: 'MERGED' }));
+    t.plans.setShipped(t.plan.id, 'cal', { at: 1, how: 'pr', number: 7 });
+    t.plans.setPr(t.plan.id, 'desk', pr('desk', 8, { checks: 'pending' }));
+    t.plans.setPr(t.plan.id, 'api', pr('api', 9));
     const ship = t.view().ship!;
     expect(ship.repos[0]).toMatchObject({ name: 'calendar-api', merged: true, pr: { ref: 'bob/cal#7', state: 'MERGED' } });
     expect(ship.repos[1]).toMatchObject({ pr: { ref: 'bob/desk#8', state: 'OPEN', words: 'checks running', url: 'https://github.com/bob/desk/pull/8' } });
@@ -68,8 +68,8 @@ describe('a plan across repos on the phone: each repo’s PR (BLG-17)', () => {
 
   it('a closed PR and a stuck conflict are Needs You items naming the repo', () => {
     const t = shipping();
-    t.plans.setPr(t.plan.id, pr('desk', 8, { state: 'CLOSED' }), 'desk');
-    t.plans.setMainMerge(t.plan.id, { at: 1, main: 'origin/main', projectId: 'cal', conflict: { at: 2, dir: '/tmp/.bases/cal', files: ['src/invite.ts'], stuck: true } });
+    t.plans.setPr(t.plan.id, 'desk', pr('desk', 8, { state: 'CLOSED' }));
+    t.plans.setMainMerge(t.plan.id, 'cal', { at: 1, main: 'origin/main', conflict: { at: 2, dir: '/tmp/.bases/cal', files: ['src/invite.ts'], stuck: true } });
     const needs = allNeeds(t.store.getState()).filter((n) => n.id.startsWith(`plan:${t.plan.id}`));
     expect(needs.map((n) => n.title)).toEqual(['A merge conflict in calendar-api Claude couldn’t fix', 'calendar-desktop’s pull request bob/desk#8 was closed']);
     expect(needs[0]!.actions).toEqual([{ label: 'Ask Claude again', tone: 'main', method: 'plans.retryConflicts', args: [t.plan.id] }]);

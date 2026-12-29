@@ -294,7 +294,7 @@ export class PlansWork {
     // A milestone's worktree: its one Claude gets the milestone (its tasks in order, where each stands).
     deps.board.setRunBrief((channel) => this.milestoneBrief(channel));
     // A milestone across repos: its agent edits its worktrees in the other repos too (BLG-14).
-    deps.board.setAlsoExtra((id) => this.alongPaths(id));
+    deps.board.setAlsoIn((id) => this.alongIn(id));
     // A plan across repos: its home reads the other repos' main folders too (read-only: it's a main-folder chat),
     // and a milestone reads the repos of earlier milestones it builds on.
     this.offReads = deps.controller?.setReadAlso?.((id) => [...new Set([...this.homeReads(id), ...this.upstreamReads(id), ...this.helperReads(id)])]);
@@ -1200,9 +1200,9 @@ export class PlansWork {
   }
 
   /** A milestone across repos: its worktrees in the other repos, which its agent edits too. */
-  alongPaths(workspaceId: string): readonly string[] {
+  private alongIn(workspaceId: string): readonly string[] {
     const found = this.milestoneIn(workspaceId);
-    return found ? (this.whereOf(found.plan, found.id)?.along.map((a) => a.path) ?? []) : [];
+    return (found?.plan.runs[found.id]?.agent?.along ?? []).map((a) => a.worktree);
   }
 
   /**
