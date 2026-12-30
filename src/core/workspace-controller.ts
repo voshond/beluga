@@ -60,7 +60,7 @@ import type { FoundConversation } from '../agent/runtime/claude/claude-sessions.
 import type { ShareService } from './shares.js';
 import type { Leaving } from './slack/endings.js';
 import type { SlackEndKind } from './slack/offers.js';
-import { type LogItem, type Store, type WorkspaceTab, busyChannels, isRunning, mergedText, settleRun } from './store.js';
+import { type LogItem, type Store, type ToastUndo, type WorkspaceTab, busyChannels, isRunning, mergedText, settleRun } from './store.js';
 import { Lander, landingWords } from './land-on-base.js';
 import { MainWriters, mainWritesText } from './main-writers.js';
 import type { LandResult } from '../workspaces/land.js';
@@ -100,7 +100,7 @@ export interface ControllerDeps {
   readonly store: Store;
   readonly shares: ShareService;
   readonly selfId: () => string;
-  readonly toast: (text: string, level?: 'info' | 'success' | 'warn' | 'error') => void;
+  readonly toast: (text: string, level?: 'info' | 'success' | 'warn' | 'error', undo?: ToastUndo) => void;
   /** Ask the screen to go somewhere, open a dialog or close a tab (see core/intents.ts). */
   readonly intend: (intent: Intent) => void;
   /**
@@ -236,6 +236,8 @@ import { fallbackFor } from '../shared/runtime-fallbacks.js';
 import { SCRATCH_DIR, type ScratchFile, type ScratchTotal, ensureScratch, scratchTotalSoon } from '../workspaces/scratch.js';
 import { scratchListing } from '../workspaces/scratch-listing.js';
 import { isUnder } from '../shared/path-inside.js';
+import { goesOnLine, listedLine, makingLine, workingLine } from '../shared/joined-turns.js';
+import { listedProjectOf } from '../workspaces/listed-in.js';
 import { randomUUID } from 'node:crypto';
 import { type HeldAsk, HeldAsks } from './held-asks.js';
 import type { BeforeStep, Preparing } from './before-run.js';
@@ -268,7 +270,9 @@ export const pendingBackWords = (back: PendingRewind): string =>
 export type WorktreeEvent =
   | { readonly kind: 'created'; readonly ws: Workspace; readonly from?: string; readonly about?: string }
   | { readonly kind: 'merged'; readonly id: string; readonly unpushed?: UnpushedMerge }
-  | { readonly kind: 'archived' | 'removed' | 'restored'; readonly id: string }
+  | { readonly kind: 'archived' | 'removed'; readonly id: string }
+  /** `undo`: by the Undo of the archive, so it is as if it never went. */
+  | { readonly kind: 'restored'; readonly id: string; readonly undo?: true }
   /** Its work went to a Plastic code review: its tasks move to In Review. */
   | { readonly kind: 'in_review'; readonly id: string }
   /** How its own land (Straight to main) went: its task keeps it (B2-160). */
@@ -295,6 +299,8 @@ type FamilyCount = Pick<FamilyTally, 'count' | 'worktrees'>;
 
 /** How one archive goes. */
 export interface ArchiveOptions {
+  /** You asked for it on a screen: that screen offers Undo for a few seconds. */
+  readonly offerUndo?: boolean;
   /** No toast of its own (a batch, a plan clearing away merged work). */
   readonly quiet?: boolean;
   /** Beluga archives it by itself, not a person: refused (false) while something under the chat works or needs you. */
@@ -1034,6 +1040,7 @@ export class WorkspaceController {
    * The conversations `source` (Claude Code, Codex or Gemini CLI) had in `dir` (else the project's
    * folder) or in a folder inside it, newest first: those started in Terminal, an IDE or the app.
    * Beluga's own are left out, except one already brought in, which carries its worktree's id.
+   * No project (CHATS_PROJECT): those of every folder, or of `dir` when given; "dir" is "" for everywhere.
    */
   async outsideConversations(projectId: string, dir?: string, source: LocalSource = 'claude'): Promise<{ dir: string; conversations: OutsideConversation[] }> {
     const { dir: where, conversations } = await this.outsideFound(projectId, dir, source);
@@ -1042,21 +1049,23 @@ export class WorkspaceController {
 
   /** outsideConversations, with each Codex or Gemini CLI conversation's file. */
   private async outsideFound(projectId: string, dir: string | undefined, source: LocalSource): Promise<{ dir: string; conversations: Array<OutsideConversation & { readonly file?: string }> }> {
-    const project = this.deps.manager.list.find((p) => p.id === projectId && p.root);
-    if (!project) throw new Error(`That project isn’t on ${THIS_COMPUTER}`);
-    const where = path.resolve(dir?.trim() || project.root);
+    const loose = projectId === CHATS_PROJECT;
+    const project = loose ? undefined : this.deps.manager.list.find((p) => p.id === projectId && p.root);
+    if (!loose && !project) throw new Error(`That project isn’t on ${THIS_COMPUTER}`);
+    const asked = dir?.trim() || project?.root;
+    const where = asked ? path.resolve(asked) : undefined;
     const brought = this.broughtIn();
     const all = this.deps.manager.list.flatMap((p) => p.workspaces);
     const ours = new Set(all.flatMap((w) => [w.sessionId, w.forkFromSession]).filter((x): x is string => Boolean(x)));
     const tools = this.deps.otherTools;
     const found: ReadonlyArray<FoundConversation & { readonly file?: string }> =
-      source === 'claude' ? ((await tools?.conversationsUnder(where).catch(() => [])) ?? []) : ((await tools?.appConversationsUnder?.(source, where).catch(() => [])) ?? []);
+      source === 'claude' ? ((await tools?.conversationsUnder(where, loose ? this.deps.manager.ownFolders : undefined).catch(() => [])) ?? []) : ((await tools?.appConversationsUnder?.(source, where).catch(() => [])) ?? []);
     const conversations = found.flatMap((c) => {
       const wsId = brought.get(importKey(source, c.sessionId));
       if (wsId) return [{ ...c, wsId }];
       return ours.has(c.sessionId) ? [] : [c];
     });
-    return { dir: where, conversations };
+    return { dir: where ?? '', conversations };
   }
 
   /** The workspaces brought in from outside Beluga (not archived), by their mark. */
@@ -1187,7 +1196,7 @@ export class WorkspaceController {
 
   /**
    * Bring one conversation into a new chat (BLG-1597): one from Claude Code, Codex or Gemini CLI
-   * that ran in `where` (else the project's folder), or one of the export file `where`. A chat, not
+   * that ran in `where` (else the project's folder; with no project, any), or one of the export file `where`. A chat, not
    * a worktree: Continue in a Worktree is there when it's time to change code. Claude branches a
    * copy of its session, Codex resumes its thread, and the others are carried to your agent. One
    * brought in already opens its chat. → the chat's id.
@@ -1195,7 +1204,11 @@ export class WorkspaceController {
   async importChat(projectId: string, source: LocalSource | 'export', where: string | undefined, id: string, name?: string): Promise<string | undefined> {
     const made = source === 'export' ? await this.exportChat(projectId, where, id, name) : await this.outsideChat(projectId, source, where, id, name);
     if (!made) return undefined;
-    if (made.fresh) this.deps.toast(`Brought in “${made.title}”`, 'success');
+    if (made.fresh) {
+      // In the sidebar before its page opens.
+      this.publish();
+      this.deps.toast(`Brought in “${made.title}”`, 'success');
+    }
     this.open(made.id);
     return made.id;
   }
@@ -1234,15 +1247,18 @@ export class WorkspaceController {
   /**
    * Bring every conversation of `source` into the project at once, each as a chat of its main
    * folder (no worktree each: Continue in a Worktree is one click away). `where`: the folder looked
-   * in (Claude Code, Codex, Gemini CLI), or the export file. Ones brought in already are left as they are.
+   * in (Claude Code, Codex, Gemini CLI), or the export file. CHATS_PROJECT: each as a chat of its own, in
+   * no project. `only`: just these ids. Ones brought in already are left as they are.
    */
-  async importAll(projectId: string, source: LocalSource | 'export', where?: string): Promise<{ brought: number; already: number; failed: number }> {
+  async importAll(projectId: string, source: LocalSource | 'export', where?: string, only?: readonly string[]): Promise<{ brought: number; already: number; failed: number }> {
     const tally = { brought: 0, already: 0, failed: 0 };
+    const wanted = only && new Set(only);
     if (source === 'export') {
       const read = where ? await readExport(where).catch((err: unknown) => void this.deps.toast(err instanceof Error ? err.message : 'That export couldn’t be read', 'warn')) : undefined;
       if (!read) return tally;
       const brought = this.broughtIn();
       for (const conv of read.conversations) {
+        if (wanted && !wanted.has(conv.id)) continue;
         const mark = importKey(`export-${read.app}`, conv.id);
         if (brought.has(mark)) tally.already++;
         else if (await this.chatFor(projectId, conv.title, mark, (id) => this.showHistory(id, broughtHistory(conv, read.app, this.self()))).catch(() => undefined)) tally.brought++;
@@ -1251,11 +1267,13 @@ export class WorkspaceController {
     } else {
       const found = await this.outsideFound(projectId, where, source).catch(() => undefined);
       for (const c of found?.conversations ?? []) {
+        if (wanted && !wanted.has(c.sessionId)) continue;
         if (c.wsId) tally.already++;
         else if (await this.chatFor(projectId, c.title, importKey(source, c.sessionId), (id) => this.settleChat(id, source, c))) tally.brought++;
         else tally.failed++;
       }
     }
+    if (tally.brought) this.publish();
     const said = [tally.brought ? `Brought in ${tally.brought} ${tally.brought === 1 ? 'conversation' : 'conversations'}` : 'Nothing new to bring in', tally.already ? `${tally.already} already here` : '', tally.failed ? `${tally.failed} couldn’t come in` : ''].filter(Boolean);
     this.deps.toast(said.join(' · '), tally.failed ? 'warn' : 'success');
     return tally;
@@ -2183,11 +2201,12 @@ export class WorkspaceController {
     opts: { task?: string | undefined; repeat: boolean; about: string; base?: string | undefined; after?: Promise<void> | undefined; agent?: AgentRef | undefined; quiet?: boolean | undefined },
   ): Promise<Workspace | undefined> {
     const channel = `${WS_PREFIX}${source.id}`;
-    this.deps.store.dispatch({ type: 'system', channel, text: `Making a worktree in ${project.name}…` });
+    this.deps.store.dispatch({ type: 'system', channel, text: makingLine(project.name) });
     const fromName = this.nameIn(source.id);
     // No pick comes with a chat's move: When done is the project's default, else Settings' (shared/when-done.ts).
     const land = this.landsByDefault(project.id);
     const mark = actingSentinel();
+    const listedBefore = listedProjectOf(this.deps.manager.list, source);
     const made = await this.act("Couldn't create the worktree", () => this.deps.manager.attachWorktree(source.id, name, { base: opts.base ?? project.base, project: project.id, ...(land ? { landOnBase: true } : {}), ...withMark(mark) }), undefined, { failed: (why) => this.deps.store.dispatch({ type: 'system', channel, text: `Couldn’t make this chat a worktree: ${why}` }) });
     if (!made) return undefined;
     // Started with another agent (BLG-506): it goes on from the next turn.
@@ -2204,7 +2223,9 @@ export class WorkspaceController {
     // Straight to main says so, with where to change it: its work lands on main as each turn ends.
     const into = landTarget(wt.base ?? project.base);
     const where = wt.landOnBase ? `straight to ${into}. Each time its agent finishes, Beluga commits its work to ${into} in your main folder. The branch button changes this.` : `branch ${(wt.branch ?? wt.name).split('/').pop()}${made.start ? `, from your computer’s version (${made.start.tip.slice(0, 9)}${made.start.work ? ' with your changes not committed' : ''})` : ''}`;
-    this.deps.store.dispatch({ type: 'system', channel, text: `${made.primary ? 'Working' : 'Also working'} in ${project.name} · ${where}${fresh}` });
+    this.deps.store.dispatch({ type: 'system', channel, text: workingLine(project.name, made.primary, `${where}${fresh}`) });
+    const listed = listedProjectOf(this.deps.manager.list, chat);
+    if (listed !== listedBefore) this.deps.store.dispatch({ type: 'system', channel, text: listedLine(this.deps.manager.list.find((p) => p.id === listed)?.name ?? project.name) });
     this.deps.toast(wt.landOnBase ? `Working in ${wt.name} in ${project.name}, straight to ${into}` : `Working in ${wt.name} in ${project.name}`, 'success');
     this.created(wt, { from: source.id, about: opts.about });
     void (async () => {
@@ -2221,7 +2242,7 @@ export class WorkspaceController {
       const first = rules ? `${prompt}\n\n<note>\nThis chat works in a worktree now: you can change files there. ${where} These rules replace the earlier ones.\n${rules}\n</note>` : prompt;
       // Beluga goes on with the task, not you: a small line of Beluga's, never a message that looks like yours.
       const text = goesOn ? first : this.handedOff(fromName, channel, prompt);
-      const line = `Beluga asked the agent to go on in ${project.name}: ${opts.task ? clipLine(opts.task) : 'the task so far'}`;
+      const line = goesOnLine(project.name, opts.task ? clipLine(opts.task) : 'the task so far');
       if (!this.inChannel(channel)) return;
       if (this.deps.noticeClaude) this.deps.noticeClaude(text, channel, line);
       else this.deps.askClaude(text, channel, { echo: false });
@@ -2469,7 +2490,7 @@ export class WorkspaceController {
       const done = await this.archiveOne(id, opts.quiet === true);
       if (done) {
         for (const x of [...went, id]) this.keepThreads(x, this.deps.manager.find(x)?.name, (child) => !child.archived);
-        if (!opts.quiet) this.deps.toast([archivedText(done.manifest), familyText('archived', this.countOf(went)), ...done.also].filter(Boolean).join(' '), 'success');
+        if (!opts.quiet) this.deps.toast([archivedText(done.manifest), familyText('archived', this.countOf(went)), ...done.also].filter(Boolean).join(' '), 'success', opts.offerUndo ? { kind: 'restore_ws', id } : undefined);
       } else for (const child of [...went].reverse()) await this.bringBack(child); // It stays, so they do.
       return Boolean(done);
     } finally {
@@ -2765,7 +2786,7 @@ export class WorkspaceController {
    * that were archived with it come back too, not those archived before. `failed`: told why it
    * couldn't (the toast says it too).
    */
-  async restore(id: string, failed?: (why: string) => void, opts: { readonly stay?: boolean } = {}): Promise<void> {
+  async restore(id: string, failed?: (why: string) => void, opts: { readonly stay?: boolean; readonly undo?: boolean } = {}): Promise<void> {
     // Still being archived (it shows as archived already): restoring now would find nothing to bring back.
     const archiving = this.archiving.get(id);
     if (archiving) {
@@ -2773,7 +2794,7 @@ export class WorkspaceController {
       await archiving.catch(() => false);
       if (!this.deps.manager.find(id)?.archived) return; // it never went: nothing to restore
     }
-    const restored = await this.bringBackFamily(id, failed);
+    const restored = await this.bringBackFamily(id, failed, opts.undo);
     if (restored === undefined) return;
     if (!opts.stay) this.open(id);
     if (restored.length) {
@@ -2795,16 +2816,16 @@ export class WorkspaceController {
   }
 
   /** One workspace out of the archive, and what went with it. → which of those are back; undefined: it stays archived. */
-  private async bringBackFamily(id: string, failed?: (why: string) => void): Promise<readonly string[] | undefined> {
+  private async bringBackFamily(id: string, failed?: (why: string) => void, undo = false): Promise<readonly string[] | undefined> {
     const back = restoreIds(this.deps.manager.list.flatMap((p) => p.workspaces), id);
-    if (!(await this.bringBack(id, failed))) return undefined;
+    if (!(await this.bringBack(id, failed, undo))) return undefined;
     const restored: string[] = [];
-    for (const child of back) if (await this.bringBack(child)) restored.push(child);
+    for (const child of back) if (await this.bringBack(child, undefined, undo)) restored.push(child);
     return restored;
   }
 
   /** One workspace out of the archive. → whether it is back. */
-  private async bringBack(id: string, failed?: (why: string) => void): Promise<boolean> {
+  private async bringBack(id: string, failed?: (why: string) => void, undo = false): Promise<boolean> {
     const ws = this.deps.manager.find(id);
     let manifest: ArchiveManifest | undefined;
     // In the repo's lane, like archiving and deleting (git locks its worktrees). A task in the main folder itself
@@ -2836,7 +2857,7 @@ export class WorkspaceController {
       this.deps.manager.setThread(child.id, thread);
     }
     this.publish();
-    this.emit({ kind: 'restored', id });
+    this.emit({ kind: 'restored', id, ...(undo ? { undo } : {}) });
     const back = this.deps.manager.find(id);
     if (back && manifest?.dropped.length) this.deps.onWorktreeRestored?.(back, manifest.remake);
     return true;
@@ -2934,7 +2955,7 @@ export class WorkspaceController {
     };
     await takeUnder(id, ws?.name);
     // What was in there of a thread's is gone now too.
-    if (ws?.kind === 'chat' && !ws.projectRoot) this.deps.manager.clearChatFolder(ws.path);
+    if (ws?.kind === 'chat' && !ws.projectRoot) await this.deps.manager.clearChatFolder(ws.path);
     const kept = stayed.length ? `Kept ${stayed.join(', ')}: ${stayed.length === 1 ? 'it has work that was not named, or it could not go' : 'they have work that was not named, or they could not go'}.` : undefined;
     if (!quiet) this.deps.toast(['Deleted.', familyText('deleted', went), ...gone.also, kept].filter(Boolean).join(' '), 'success');
     else if (kept) this.deps.toast(kept, 'info');

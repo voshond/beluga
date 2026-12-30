@@ -1,3 +1,5 @@
+import type { RequestBrief } from '../../shared/request-brief.js';
+import type { Summarize } from '../request-briefer.js';
 import { handle } from '../agent-message.js';
 import { type AgentRef, CLAUDE_AGENT, defaultAgentOf, type MessageVia } from '../../protocol.js';
 import { usagesOf } from '../../agent/usage.js';
@@ -17,7 +19,7 @@ import { validate } from './schema.js';
 import { type ApproveOpts, type HereAsk, type Pending, type ServeContext, type ServeShell, type ShellReply, TaskServer, codeBlock, defaultScratch } from './serve.js';
 import { DEVICE_PREFIX, type DeviceJob, type DevicePort, type OwnDevice, isDevicePeer } from './devices.js';
 import { resolveChat } from '../chat-links/resolve.js';
-import { isSecretPath } from '../shares.js';
+import { namesSecret } from '../shares.js';
 import { type Fetched, type Wanted, PieceAsker, mergeFiles, wantedFiles } from './transfer.js';
 import path from 'node:path';
 import { type OutHandle, TransferRegistry, sourceKey } from '../transfer/registry.js';
@@ -55,6 +57,8 @@ export interface GatewayDeps {
   readonly runs?: (agent: AgentRef) => boolean;
   /** Ask you (today's approval cards, linked to the task they're about), with a way to take the question back. */
   readonly approve: (kind: 'request' | 'tool', title: string, detail: string, peer: string, task?: string, opts?: ApproveOpts) => Pending;
+  /** Your own agent sums up a friend's request before you're asked (Session.briefRequest). */
+  readonly summarize?: Summarize;
   /** ~/.beluga/rules.json (null or missing: rules stay in memory). */
   readonly rulesFile?: string | null;
   /** Your capability settings (what friends' Claudes may do here), and saving them. */
@@ -106,6 +110,8 @@ export interface AskInput {
   readonly ask: string;
   /** A few words for their notification; the full ask is behind See more. */
   readonly summary?: string;
+  /** What your agent says it comes down to: what someone who trusts you decides on. */
+  readonly brief?: RequestBrief;
   readonly kind?: TaskKind;
   /** file: the file on their Mac. */
   readonly path?: string;
@@ -275,7 +281,8 @@ export class Gateway {
       put: (t) => this.put(t),
       agent: deps.agent,
       approve: deps.approve,
-      access: { decide: (facts, trust) => this.rules.decide(facts, trust), remember: (facts, name, d) => this.rules.remember(facts, name, d), capabilities: () => this.rules.capabilities() },
+      ...(deps.summarize ? { summarize: deps.summarize } : {}),
+      access: { decide: (facts, trust) => this.rules.decide(facts, trust), capabilities: () => this.rules.capabilities() },
       ...(deps.serveShell ? { serveShell: deps.serveShell } : {}),
       projectRoot: deps.projectRoot,
       ...(deps.board ? { board: deps.board } : {}),
@@ -334,6 +341,15 @@ export class Gateway {
     }
     this.offStore.push(deps.store.onAction((a) => this.onAction(a)));
     this.offStore.push(deps.store.subscribe(() => this.queueCards()));
+    let trust = deps.store.getState();
+    this.offStore.push(
+      deps.store.subscribe(() => {
+        const now = deps.store.getState();
+        if (now.levels === trust.levels && now.remembered === trust.remembered && now.policy === trust.policy) return;
+        trust = now;
+        this.server.stopBlocked();
+      }),
+    );
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     this.ticker.unref();
     this.ready = true;
@@ -479,9 +495,9 @@ export class Gateway {
     if (!ask) throw new Error('Say what to ask');
     if (input.expects && input.expects !== 'files' && validateSchema(input.expects)) throw new Error(`The expects schema isn't usable: ${validateSchema(input.expects)}`);
     // Their Mac said what it takes: one that can't take this hears so now, not after a week of waiting.
-    const unable = this.cannotTake(peer, kind) ?? (kind === 'file' && isSecretPath(input.path?.trim() ?? '') ? this.cannotTake(peer, kind, 'task.secret') : undefined);
+    const unable = this.cannotTake(peer, kind) ?? (kind === 'file' && namesSecret(input.path?.trim() ?? '') ? this.cannotTake(peer, kind, 'task.secret') : undefined);
     if (unable) throw new Error(unable);
-    if (input.via && kind === 'file' && isSecretPath(input.path?.trim() ?? '')) throw new Error('That file holds secrets. An external agent never gets one.');
+    if (input.via && kind === 'file' && namesSecret(input.path?.trim() ?? '')) throw new Error('That file holds secrets. An external agent never gets one.');
     // Your Claude asking the same person's Claude again and again from one conversation: it stops and tells you instead.
     // (Commands and files are one step each, asked about on their side: not counted.)
     // A declared dialogue (BLG-468) is one unit: its own turn cap governs it, counted here once per
@@ -516,6 +532,7 @@ export class Gateway {
       kind,
       ask,
       ...(input.summary?.trim() ? { summary: oneLine(input.summary, MAX_REQUEST_SUMMARY) } : {}),
+      ...(input.brief ? { said: input.brief } : {}),
       needs: [...new Set(input.needs ?? (kind === 'run' ? ['shell'] : kind === 'file' ? ['files'] : []))] as Need[],
       by: input.by,
       ...(input.via ? { via: input.via.name, viaId: input.via.id } : {}),
@@ -562,7 +579,7 @@ export class Gateway {
     if (kind === 'run' && !input.command?.trim()) throw new Error('Say which command to run');
     if (kind === 'file' && !input.path?.trim()) throw new Error(`Say which file (its full path on ${device.name})`);
     if (input.via && !input.viaFull) throw new Error(`Only your own agent, or an agent you gave full access, may use your devices`);
-    if (kind === 'file' && isSecretPath(input.path!.trim())) throw new Error(`That file holds secrets: Beluga doesn't copy secrets between your devices this way`);
+    if (kind === 'file' && namesSecret(input.path!.trim())) throw new Error(`That file holds secrets: Beluga doesn't copy secrets between your devices this way`);
     if (device.cannot) throw new Error(device.cannot);
     const now = this.now();
     const ask = (input.ask || input.command || `Send me ${input.path}`).trim();
@@ -688,7 +705,9 @@ export class Gateway {
     this.confirmTimers.delete(id);
     if (!yes) return this.finishLocal(task, 'cancelled', why ?? `Not sent: ${this.deps.selfName()} said not now`);
     const ask = edited?.trim() ? edited.trim().slice(0, 16_000) : task.ask;
-    const sent = this.put({ ...task, ask, state: 'sent', confirmed: true, updatedAt: this.now() });
+    // Changed by you: what your agent said of the old words no longer holds, so it isn't sent.
+    const { said, summary, ...rest } = task;
+    const sent = this.put({ ...rest, ...(ask === task.ask ? { ...(said ? { said } : {}), ...(summary ? { summary } : {}) } : {}), ask, state: 'sent', confirmed: true, updatedAt: this.now() });
     this.transmit(sent);
     return this.book.get(id) ?? sent;
   }
@@ -1027,6 +1046,7 @@ export class Gateway {
         kind: task.kind,
         ask: task.ask,
         ...(task.summary ? { summary: task.summary } : {}),
+        ...(task.said ? { brief: task.said } : {}),
         needs: [...task.needs],
         by: task.by,
         ...(task.via && task.viaId ? { via: { id: task.viaId, name: task.via, creationSource: 'mcp' as const } } : {}),

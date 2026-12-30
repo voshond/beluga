@@ -11,6 +11,7 @@ import { mentionedPlaces } from '../machines/mentioned-places.js';
 import { friendMention } from '../ui/suggest.js';
 import { EnvSend, attachEnvSend } from '../machines/env-send.js';
 import { EnvSync } from '../machines/env-sync.js';
+import { attachYourDevices, signInSyncOf } from '../capabilities/launch.js';
 import { Forwarder, attachForwarder, serveTunnels } from '../machines/forward.js';
 import { pruneSsh } from '../machines/ssh-access.js';
 import { modelsHere, startModelsHere } from '../machines/models-here.js';
@@ -37,6 +38,7 @@ import { idleWhenWatched, macIdleMs } from './push.js';
 import { attachCompanion, detachCompanion } from './registry.js';
 import type { ConvOutput } from './views.js';
 import type { NetworkSummary } from '../net/mesh/views.js';
+import { syncable } from '../core/sentinel/account-sync.js';
 import { needSentinel, sentinelOf } from '../core/sentinel/registry.js';
 import { OwnWork, attachOwnWork } from '../machines/own-work.js';
 import { WHERE_EVERY_MS, writeWhere } from '../machines/where.js';
@@ -48,6 +50,7 @@ import { attachFactoryHost, attachMemberPolicy, factoryChanged, factoryExtension
 import { boardOf } from '../core/board/registry.js';
 import { lazyPort } from '../factory/port.js';
 import { memberPortsOf } from '../factory/member-ports.js';
+import { chromeHereOf } from '../factory/chrome/registry.js';
 import { runnerPorts } from '../shared/factory-models.js';
 import { sendSorting } from '../factory/sorting.js';
 import { FactoryHere, factoryHost, isFactory } from '../factory/service.js';
@@ -63,7 +66,8 @@ import { factorySentinelsOf } from '../factory/sentinels-here.js';
 import { serveFactorySentinels, startSentinelMirror } from '../factory/sentinel-launch.js';
 import { coverHereOf } from '../factory/cover-here.js';
 import { coverHomeOf } from '../factory/cover-home.js';
-import { startCoverHome } from '../factory/cover-launch.js';
+import { startCoverHome, startPlaces } from '../factory/cover-launch.js';
+import { placesOf } from '../factory/places-here.js';
 import { watchPickUps } from '../factory/pick-up.js';
 import { pickUpHere } from '../factory/pick-up-here.js';
 import { gitNameAsk } from '../machines/git-name-ask.js';
@@ -251,13 +255,16 @@ function startOwnWork(session: Session, store: Store, mesh: Mesh, dev: string): 
       dev,
       projects: store.getState().projects.map((p) => p.name).slice(0, 500),
       // One that runs on its own (a schedule, or an event it watches for) or thinks by itself, and can run here (BLG-1499).
-      sentinels: (sentinelOf(session)?.list() ?? []).filter((x) => !x.paused && !x.away && (ONE_RUNNER.has(x.trigger.kind) || (x.bot?.thinks ?? 'off') !== 'off')).map((x) => x.id).slice(0, 500),
+      sentinels: (sentinelOf(session)?.list() ?? []).filter((x) => !x.paused && !x.away && store.getState().sentinel.lacks?.[x.id] === undefined && !placesOf(session)?.notHere(x) && !coverHomeOf(session)?.gone(x.id) && (ONE_RUNNER.has(x.trigger.kind) || (x.bot?.thinks ?? 'off') !== 'off')).map((x) => x.id).slice(0, 500),
       linked: mesh.summary().friends.map((f) => f.peerId).filter((id) => mesh.isLinked(id)),
       ...(used !== undefined ? { used } : {}),
       shows: true,
       // The factory that covers for your computers hears from this one when it is on.
       ...(['ready', 'covering'].includes(store.getState().sentinel.cover?.state ?? '') ? { covers: true } : {}),
+      ...(placesOf(session) ? { blocks: placesOf(session)!.blocksHere() } : {}),
     }),
+    dev: dev.slice(0, 16),
+    orderOf: (id) => placesOf(session)?.orderOf(id) ?? [],
     runOn: () => store.getState().prefs.runOn,
   });
   const heard = (e: { readonly from: string; readonly channel: string; readonly payload: unknown }): void => void own.heard(e.from, e.channel, e.payload);
@@ -318,6 +325,14 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
         replaced: path.join(dir, 'env-replaced'),
         projects: () => opts.store.getState().projects,
         on: () => opts.store.getState().prefs.sameEnvOnDevices !== false,
+        // What your whales hold goes with them. A friend's whale here holds that friend's.
+        whales: {
+          read: () => {
+            const its = sentinelOf(opts.session);
+            return its && opts.session.env.whaleVarFiles((id) => ((s) => !s || syncable(s))(its.get(id)));
+          },
+          write: (name, text) => opts.session.env.takeWhaleVarFile(name, text, (id) => ((s) => s !== undefined && syncable(s))(sentinelOf(opts.session)?.get(id))),
+        },
         ...(opts.log ? { log: opts.log } : {}),
       });
   const you = opts.you ?? swappableIdentity(opts.identity);
@@ -388,6 +403,7 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
     ...(opts.demo ? {} : { setUp: (ask: SetupAsk) => settingUpOf(opts.session, macName).ask(ask) }),
     ...(settings ? { settings } : {}),
     ...(envSync ? { envSync } : {}),
+    ...(opts.demo ? {} : { signIns: () => signInSyncOf(opts.session) }),
     // Renamed or a new icon from your app: this computer's own settings, so every device agrees.
     setLook: (look) => {
       saveSettings({ ...(look.name ? { computerName: look.name } : {}), ...(look.icon ? { computerIcon: look.icon } : {}) });
@@ -410,7 +426,7 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
     setStandby: (ids) => opts.session.setPrefs({ standbyComputers: [...ids] }),
     keyChanged: ({ joined }) => restartNetwork(joined),
     // A member's tunnels link opens only the factory's own local runners' ports (BLG-1626) and their own work's dev servers (BLG-1702).
-    ...(!opts.demo && isFactory(dir) ? { factory: { ...lazyPort(() => factory), pick: (peer: string, channel: string) => factoryExtensionOf(opts.session)?.pickOf?.(channel, peer), memberPort: (peer: string, port: number) => memberPortsOf(opts.session).reach(peer, port), modelPorts: () => new Set(runnerPorts(factoryExtensionOf(opts.session)?.runnerList?.() ?? []).map((p) => p.port)), modelConnect: (port: number) => factoryExtensionOf(opts.session)?.memberModelConnect?.(port) ?? netConnect(port, '127.0.0.1') } } : {}),
+    ...(!opts.demo && isFactory(dir) ? { factory: { ...lazyPort(() => factory), pick: (peer: string, channel: string) => factoryExtensionOf(opts.session)?.pickOf?.(channel, peer), memberPort: async (peer: string, port: number) => chromeHereOf(opts.session)?.reach(peer, port) ?? memberPortsOf(opts.session).reach(peer, port), modelPorts: () => new Set(runnerPorts(factoryExtensionOf(opts.session)?.runnerList?.() ?? []).map((p) => p.port)), modelConnect: (port: number) => factoryExtensionOf(opts.session)?.memberModelConnect?.(port) ?? netConnect(port, '127.0.0.1') } } : {}),
     youName: () => opts.store.getState().self?.name || macName(),
     // The factories you're in, as each last showed itself (their knocks and requests for NeedsYou, BLG-1569).
     onFactories: (factories) => {
@@ -452,7 +468,8 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
     file: path.join(dir, 'env-send.json'),
     projects: () => opts.store.getState().projects,
     machineName: (id) => placeName(id),
-    call: (machineId, method, args) => machines.door.call(machineId, method, args),
+    // With no page of it open too: a board task or an agent may have made the worktree there.
+    call: (machineId, method, args) => machines.door.callAnyway(machineId, method, args, installedVersion()),
     publish: (asks) => opts.store.dispatch({ type: 'env_sends', asks }),
     shared: (id) => {
       const record = machines.book.get(id);
@@ -605,6 +622,7 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
   whereTimer?.unref();
   attachCompanion(opts.session, host);
   attachMachines(opts.session, machines);
+  if (!opts.demo) attachYourDevices(opts.session, { self: () => machines.signInsSelf(), exchange: () => machines.exchangeSignIns() });
   // Computers' models used here listen again, on the same ports when free (BLG-1532). Only now: they need
   // your computers attached, and a problem here logs, never stops the daemon.
   if (!opts.demo) startModelsHere(opts.session, belugaHome(), opts.log);
@@ -675,6 +693,16 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
           },
           notify: (e) => opts.session.notifier.notify(e),
         });
+  const callFactory = (fid: string, method: string, args: readonly unknown[]): Promise<unknown> => {
+    const record = machines.factories().find((r) => r.cert.device === fid);
+    return record ? machines.callFactory(deviceId(record.cert), method, args) : Promise.reject(new Error('You aren’t in that factory any more.'));
+  };
+  const thisOne = (): { id: string; name: string } => ({ id: hex(machines.keys.device.publicKey).slice(0, 16), name: macName().slice(0, 80) || 'Computer' });
+  // Where your whales run, in your order (docs/machines.md).
+  const places =
+    factory || !sentinelsHere
+      ? undefined
+      : startPlaces({ session: opts.session, store: opts.store, sentinels: sentinelsHere, call: callFactory, here: thisOne, computers: () => machines.list().filter((m) => m.peer || m.standsIn).map((m) => ({ id: m.id, name: m.name, online: m.status === 'online' })) });
   // A factory that keeps your sentinels going while this computer is off (docs/factory.md, BLG-1810).
   const stopCover =
     factory || !sentinelsHere
@@ -685,11 +713,9 @@ export function launchCompanion(opts: CompanionLaunch): () => Promise<void> {
           sentinels: sentinelsHere,
           home: dir,
           joined: (fid) => machines.factories().some((r) => r.cert.device === fid),
-          call: (fid, method, args) => {
-            const record = machines.factories().find((r) => r.cert.device === fid);
-            return record ? machines.callFactory(deviceId(record.cert), method, args) : Promise.reject(new Error('You aren’t in that factory any more.'));
-          },
-          computer: () => ({ id: hex(machines.keys.device.publicKey).slice(0, 16), name: macName().slice(0, 80) || 'Computer' }),
+          call: callFactory,
+          computer: thisOne,
+          ...(places ? { places } : {}),
           notify: (e) => opts.session.notifier.notify(e),
           ...(opts.log ? { log: opts.log } : {}),
         });

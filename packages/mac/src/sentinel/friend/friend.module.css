@@ -20,6 +20,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.tag[data-full] {
+  max-width: 240px;
+}
+.mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
 .ranBy {
   display: inline-flex;
   align-items: center;
@@ -344,4 +352,25 @@
   .sides {
     grid-template-columns: 1fr;
   }
+}
+
+/* ---------- whose data it is, in the sheet that shares it ---------- */
+.means,
+.found {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.fact[data-warn] svg {
+  color: var(--warn, var(--text-2));
+}
+.fact[data-warn] {
+  font-weight: 560;
+}
+.found {
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+  font-size: 13px;
+  overflow-wrap: anywhere;
 }

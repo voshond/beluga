@@ -11,22 +11,21 @@ const refs = new Map([
 const refOf = (label: string): string | undefined => refs.get(label);
 
 describe('a chat mention is written short in the message box', () => {
-  it('a mention becomes its title in brackets, as wide as its chip, and the box learns its ref', () => {
-    const learnt: Array<[string, string]> = [];
-    const boxed = toChatBox(`see @Fix login (chat: ${LOGIN}) and`, (label, ref) => learnt.push([label, ref]));
-    expect(boxed).toBe('see [@\u2007Fix\u00a0login] and');
-    expect(learnt).toEqual([['Fix\u00a0login', LOGIN]]);
-    expect(chatBox('Fix login')).toBe('[@\u2007Fix\u00a0login]');
-  });
-
   it('goes out as the whole mention again, with its ref', () => {
     const boxed = toChatBox(`see @Fix login (chat: ${LOGIN}) and @Notes (chat: ${NOTES})`, () => undefined);
     expect(plainChats(boxed, refOf)).toBe(`see @Fix login (chat: ${LOGIN}) and @Notes (chat: ${NOTES})`);
   });
 
-  it('finds where each short mention is, and which chat it is', () => {
-    expect(boxedChats('see [@\u2007Notes] and', refOf)).toEqual([{ start: 4, end: 13, ref: NOTES, label: 'Notes' }]);
-    // Not a worktree's ("[\u2007name]"), an image's ("[1\u2007name]"), or a title it doesn't know.
-    expect(boxedChats('[\u2007Notes] [1\u2007Notes] [@\u2007Nothing]', refOf)).toEqual([]);
+  it('holds a title together in the box only: never sent, and a draft from before still reads', () => {
+    const title = 'Read https://x.dev/a-b: 4-5 "ideas" 👩‍💻';
+    const label = title.replace(/ /g, '\u00a0');
+    const ref = (l: string): string | undefined => (l === label ? NOTES : undefined);
+    const whole = `see @${title} (chat: ${NOTES})`;
+    expect(plainChats(`see ${chatBox(title)}`, ref)).toBe(whole);
+    expect(plainChats(`see [@\u2007${label}]`, ref)).toBe(whole);
+    // The longest title is still found; one whose chat is gone, or half deleted, goes out clean.
+    expect(boxedChats(chatBox('a-'.repeat(60)), () => NOTES)).toHaveLength(1);
+    expect(plainChats(chatBox('Gone-chat'), () => undefined)).toBe('[@\u2007Gone-chat]');
+    expect(plainChats(chatBox('Half-gone').slice(0, -4), ref)).toBe('[@\u2007Half-go');
   });
 });

@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from '../../../core/proc.js';
 import { createHash } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
@@ -83,6 +83,25 @@ export function withMainMcp(sub: StoreDoc, main: StoreDoc, now: number, firstTim
     ...(lent.length ? { [TOKENS]: { ...subTokens, ...Object.fromEntries(lent) } } : {}),
     ...(clients.length ? { [CLIENTS]: { ...subClients, ...Object.fromEntries(clients) } } : {}),
   };
+}
+
+/**
+ * The added store without anything of Main's: what was lent, and whole copies from before. A factory's
+ * members share its login, not its tools: there Main's are the factory's own, and a member's
+ * subscription never has them (factory/tools). A sign-in made there itself stays.
+ */
+export function withoutMainMcp(sub: StoreDoc, main: StoreDoc): StoreDoc {
+  const mains = (name: string): StoreDoc => (isRecord(main[name]) ? main[name] : {});
+  const tokens = isRecord(sub[TOKENS]) ? sub[TOKENS] : {};
+  const clients = isRecord(sub[CLIENTS]) ? sub[CLIENTS] : {};
+  const own = Object.entries(tokens).filter(([key, s]) => {
+    const m = mains(TOKENS)[key];
+    if (!hasToken(s, 'refreshToken')) return !hasToken(s, 'accessToken');
+    return !(isRecord(m) && (m.refreshToken === s.refreshToken || m.accessToken === s.accessToken));
+  });
+  const ownClients = Object.entries(clients).filter(([key, c]) => JSON.stringify(c) !== JSON.stringify(mains(CLIENTS)[key]));
+  if (own.length === Object.keys(tokens).length && ownClients.length === Object.keys(clients).length) return sub;
+  return { ...sub, [TOKENS]: Object.fromEntries(own), [CLIENTS]: Object.fromEntries(ownClients) };
 }
 
 /**
@@ -232,6 +251,21 @@ export async function shareMcpSignIns(dir: string, opts: ShareOptions = {}): Pro
     if (merged !== sub && !(await to.write!(merged))) return 'skipped';
     if (firstTime) await fs.writeFile(mark, '');
     return merged === sub ? 'same' : 'copied';
+  });
+}
+
+/** Takes your first subscription's MCP sign-ins back out of the added one in `dir` (withoutMainMcp). */
+export async function takeBackMcpSignIns(dir: string, opts: ShareOptions = {}): Promise<void> {
+  const from = mainStore(opts);
+  const to = addedStore(dir, opts);
+  if (!from || !to?.write) return;
+  const main = (await from.read()) ?? {};
+  await withStoreLock(dir, opts.sleep ?? sleep, async () => {
+    const sub = await to.read();
+    if (!sub) return 'skipped';
+    const without = withoutMainMcp(sub, main);
+    if (without !== sub) await to.write!(without);
+    return 'same';
   });
 }
 

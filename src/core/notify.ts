@@ -1,7 +1,9 @@
+import { briefLine } from '../shared/request-brief.js';
 import { sentinelBehind } from '../factory/sentinel-rule.js';
 import type { AskedBy } from '../shared/asked-by.js';
 import type { NotifySettings } from './settings.js';
 import { type DomainState, type LogItem, type Store, isRunning } from './store.js';
+import { opensNotices } from './work-store.js';
 import { dndActive } from '../shared/quiet.js';
 import { isSentinelChat } from './sentinel/model.js';
 import { botOf, sentinelOfBotChannel } from './sentinel/bot.js';
@@ -496,7 +498,7 @@ export function detectNotices(prev: DomainState, next: DomainState, now = Date.n
       // It opens the conversation it holds up, where its card is (a plan's task opens the plan there,
       // a friends' chat that chat): never answered from another chat (BLG-966).
       const where = a.channel !== undefined ? { channel: a.channel } : {};
-      out.push({ kind: 'needsYou', tag: 'approval', ref: a.id, title: a.title, body: a.why ? firstLine(a.why, 240) : firstLine(a.detail), ...where, ...(a.task ? { task: a.task } : {}), ...(a.once ? { once: true } : {}), ...(a.peer && quiet ? { quiet: true } : {}) });
+      out.push({ kind: 'needsYou', tag: 'approval', ref: a.id, title: a.title, body: a.brief ? firstLine(briefLine(a.brief), 240) : a.why ? firstLine(a.why, 240) : firstLine(a.detail), ...where, ...(a.task ? { task: a.task } : {}), ...(a.once ? { once: true } : {}), ...(a.peer && quiet ? { quiet: true } : {}) });
     }
   }
   if (prev.questions !== next.questions) {
@@ -627,7 +629,7 @@ export class Notifier {
     const prev = this.prev;
     this.prev = next;
     if (prev === next) return;
-    // Opening a conversation reads its notices; answering something reads the notice about it.
+    // Opening a conversation reads its notices (its messages' leave the inbox); answering something reads the notice about it.
     if (prev.attention !== next.attention) this.markSeen(next);
     if (prev.approvals !== next.approvals || prev.questions !== next.questions) this.markAnswered(next);
     if (WAITING.some((k) => prev[k] !== next[k]) && next.inbox.some((n) => !n.read && n.need !== undefined)) this.markSettled(prev, next);
@@ -637,7 +639,7 @@ export class Notifier {
 
   private markSeen(state: DomainState): void {
     for (const channel of state.attention.visible) {
-      if (state.inbox.some((n) => !n.read && n.channel === channel)) this.deps.store.dispatch({ type: 'notice_read', channel });
+      if (opensNotices(state.inbox, channel)) this.deps.store.dispatch({ type: 'notice_read', channel });
     }
   }
 

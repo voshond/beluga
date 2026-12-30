@@ -86,10 +86,15 @@ export const SYNCED_SETTINGS = [
   'codexArgs',
   // Your Devices Keep the Same .env Files and Variables (BLG-1418): one promise, so one switch everywhere.
   'sameEnvOnDevices',
+  // The same for Beluga's own MCP sign-ins.
+  'sameSignInsOnDevices',
+  'mcpThroughBeluga',
   // Computers without the app you let on your friends network too (BLG-1440/1486).
   'standbyComputers',
   // The factory can only cover while none of your computers is on, so each of them tells it (BLG-1810).
   'coverFactory',
+  'coverAuto',
+  'whalePlaces',
 ] as const satisfies ReadonlyArray<keyof Settings>;
 export type SyncedSetting = (typeof SYNCED_SETTINGS)[number];
 
@@ -115,6 +120,8 @@ export const LOCAL_SETTINGS = [
   'awakeWhileWorking',
   // Whether your other devices may run work here is this device's own say (BLG-1338).
   'othersRunHere',
+  // What you'd rather not see on this computer (the pod's Hide on This Computer).
+  'hiddenWhales',
   // Where new work starts is each device's own pick (BLG-1426): your Mac may send to the PC while the PC sends to the Mac.
   'runOn',
   'lowPower',
@@ -214,8 +221,12 @@ export const SETTING_LABELS: Readonly<Record<SyncedSetting, string>> = {
   claudeArgs: 'Claude flags',
   codexArgs: 'Codex flags',
   sameEnvOnDevices: 'Your devices keep the same .env files and variables',
+  sameSignInsOnDevices: 'Your computers share their MCP sign-ins',
+  mcpThroughBeluga: 'MCP sign-ins through Beluga',
   standbyComputers: 'Computers on your friends network while your devices sleep',
   coverFactory: 'The factory that keeps your whales going',
+  coverAuto: 'Your own factory keeps your whales going',
+  whalePlaces: 'Where your whales run',
 };
 
 const MAX_CONFLICTS = 20;

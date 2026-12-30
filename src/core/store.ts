@@ -1,3 +1,4 @@
+import type { BriefView } from '../shared/request-brief.js';
 import { shortBranch } from '../shared/branch-label.js';
 import { WHEN_DONE_DEFAULT, type WhenDonePick } from '../shared/when-done.js';
 import type { AgentEventKind, AgentRef, ChatOrigin, FsEntry, MessageVia, PeerInfo } from '../protocol.js';
@@ -11,6 +12,7 @@ import type { Effort, NotifySettings, Settings, ThemeName, TrustLevel } from './
 import type { BranchPins } from './branch-state.js';
 import { ARCHIVE_SETTLED_DAYS_DEFAULT, type AgentPick, BRANCH_PREFIX_DEFAULT, NotifySettings as NotifySchema, INITIATIVE_MODEL_DEFAULT, REFLECTION_MODEL_DEFAULT, REFLECTION_SKILL_MODEL_DEFAULT, SENTINEL_MODEL_DEFAULT, SETTLE_IDLE_DAYS_DEFAULT } from '../shared/settings-schema.js';
 import { FETCH_EVERY_DEFAULT } from '../shared/background-fetch.js';
+import type { JoinedTurn } from '../shared/joined-turns.js';
 import { type MergeHowMethod, mergedHowText } from '../shared/merge-how.js';
 import type { NamingRules } from '../shared/naming.js';
 import { AUTOPILOT_WAIT_DEFAULT } from '../shared/autopilot-wait.js';
@@ -192,6 +194,8 @@ export type LogItem =
       readonly remarks?: readonly Remark[];
       /** BLG-102: what the run remembered, proposed or looked up (shared/learned.ts), drawn under its answer. Only your own run's card. */
       readonly learned?: readonly LearnedMark[];
+      /** Drawn as one with the runs before it (shared/joined-turns.ts): made for a screen, never kept in the log. */
+      readonly joined?: JoinedTurn;
     }
   | ShellItem;
 
@@ -350,8 +354,12 @@ export interface Approval {
   readonly detail: string;
   /** In plain words, what saying yes means (a secret: what the file is, what your agent would see); shown above `detail`. */
   readonly why?: string;
+  /** A friend's request in plain words, and who wrote them: screens show this, and `detail` (the request, word for word) behind See more. */
+  readonly brief?: BriefView;
   /** Every screen shows `detail` as it is and in full: the yes covers exactly that command. */
   readonly whole?: true;
+  /** A setup command that your own agent found, with nobody else known behind it (only Workbench.askSetup says so): Full Autopilot's stand-in may allow it, once. */
+  readonly ownSetup?: true;
   /** A secret's project, or the project your agent wants your Chrome in, by name: "Always for <project>" is offered. */
   readonly project?: string;
   /** When it was asked, and how long it waits before it's declined (screens show a countdown). */
@@ -512,7 +520,12 @@ export interface Toast {
   readonly id: number;
   readonly text: string;
   readonly level: 'info' | 'success' | 'warn' | 'error';
+  /** What Undo does for a few seconds (the Mac's Undo bar). */
+  readonly undo?: ToastUndo;
 }
+
+/** Undo of something you did: the workspace (a chat or a worktree) you archived comes back. */
+export type ToastUndo = { readonly kind: 'restore_ws'; readonly id: string };
 
 export type Overlay = 'help' | 'settings' | 'welcome' | 'clear' | 'model' | 'inbox' | 'handoff' | 'add_friend';
 
@@ -529,10 +542,20 @@ export interface Prefs {
   readonly othersRunHere: boolean;
   /** Your Devices Keep the Same .env Files and Variables (BLG-1418): synced, on by default. */
   readonly sameEnvOnDevices: boolean;
+  /** Your computers share Beluga's own MCP sign-ins: synced, on by default. */
+  readonly sameSignInsOnDevices: boolean;
+  /** MCP servers you signed in to through Beluga are used through Beluga: synced, on by default. */
+  readonly mcpThroughBeluga: boolean;
   /** Computers without the app you let on your friends network too (Be Me While My Devices Sleep, BLG-1440/1486), by device id: synced. */
   readonly standbyComputers: readonly string[];
   /** The factory that keeps your sentinels going while your computers are off, by its id ('' none; core/sentinel/cover.ts): synced. */
   readonly coverFactory: string;
+  /** A factory of your own does that by itself (false: you turned it off): synced. */
+  readonly coverAuto: boolean;
+  /** Where your whales run, in order (core/sentinel/places.ts); empty: Beluga picks. */
+  readonly whalePlaces: readonly string[];
+  /** Whales you don't want to see on this computer, by id: this computer's own. */
+  readonly hiddenWhales: readonly string[];
   /** Run New Work On (BLG-780): `here`, `best`, or one of your computers by id (src/machines/placement.ts). */
   readonly runOn: Settings['runOn'];
   /** Low Power mode: when Beluga saves power (core/power-saver.ts). */
@@ -1119,7 +1142,7 @@ export type Action =
   | { type: 'task_run_dismiss'; channel: string; id: string }
   | { type: 'main_stuck'; projectId: string; stuck?: MainStuck }
   /** One chat's category record changed (none: removed). `read`: the conversations whose unread count clears too (you settled it). `member`: whose it is, on a factory, when it isn't the chat's owner's. */
-  | { type: 'triage_set'; channel: string; record?: ChatTriage; read?: readonly string[]; member?: string }
+  | { type: 'triage_set'; channel: string; record?: ChatTriage; read?: readonly string[]; /** Counts an Undo brings back. */ unread?: Readonly<Record<string, number>>; member?: string }
   | CollabAction
   | WorkAction
   | NetworkAction
@@ -1160,8 +1183,13 @@ export const DEFAULT_PREFS: Prefs = {
   awakeWhileWorking: true,
   othersRunHere: true,
   sameEnvOnDevices: true,
+  sameSignInsOnDevices: true,
+  mcpThroughBeluga: true,
   standbyComputers: [],
   coverFactory: '',
+  coverAuto: true,
+  whalePlaces: [],
+  hiddenWhales: [],
   runOn: 'here',
   lowPower: 'off',
   selfApproval: 'never',
@@ -1969,6 +1997,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'sentinel_chats':
     case 'sentinel_thinking':
     case 'sentinel_cover':
+    case 'sentinel_lacks':
     case 'sentinel_off':
       return { ...state, ...reduceSentinel(state, action) };
     case 'initiatives_init':
@@ -2011,7 +2040,8 @@ function reduceTriage(state: DomainState, action: Extract<Action, { type: 'triag
   const { [action.channel]: was, ...rest } = state.triage;
   if (!action.record && !was) return state;
   const read = action.read ?? [];
-  const unread = read.length ? Object.fromEntries(Object.entries(state.unread).filter(([c]) => !read.includes(c))) : state.unread;
+  const left = read.length ? Object.fromEntries(Object.entries(state.unread).filter(([c]) => !read.includes(c))) : state.unread;
+  const unread = action.unread ? { ...left, ...Object.fromEntries(Object.entries(action.unread).map(([c, n]) => [c, n + (left[c] ?? 0)])) } : left;
   return { ...state, triage: action.record ? { ...state.triage, [action.channel]: action.record } : rest, unread };
 }
 

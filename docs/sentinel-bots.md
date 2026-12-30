@@ -68,6 +68,18 @@ Each sentinel has its own conversation, kept with the Sentinel chat's (`src/core
 - **A word during a run**, with `sentinel_tell_user`: three at most per run.
 - **An offer**, once: when it first keeps numbers that no dashboard shows, it asks where you want them: on your dashboard, on your desktop, or not now. Beluga does that itself when you tap an answer.
 
+- **Where to tell you**, once: when you turn it on for the first time, it asks if you want it on your phone too, or only when it matters (`BotVoice.asksReach`). With no phone paired, the answer says how to pair one. It doesn't ask when you said it already, when its settings were changed by hand, or while another whale waits for the same answer. So turning on several at once asks once.
+
+**It shows you what it can do** (`bot-tips.ts`). After a good run with nothing to notice, a whale may offer one thing more that fits its job: your phone, a task for what it finds, or a fix when it fails. You tap an answer; only then something changes.
+
+- Each tip comes once per whale, after two good runs at least, and three days lie between two tips in the whole pod.
+- After two Not Now in the whole pod, no whale gives a tip again.
+- It gives none when it may only tell you, sleeps, waits for an answer, has messages you didn't open, runs on a factory, or is shared with a friend.
+
+**What can you do for me?** is a button at the top of its chat, and in its ••• on the phone. Its agent looks at your projects and its job, and offers two or three things that fit, as answers to tap.
+
+**How it reaches you** can be said in its chat too: “say it out loud” (`aloud`), “stop popping up” (`comes_by`), “on my phone” (`notify`). Its agent knows whether a phone is paired and never promises a notification that can't arrive. A run can't change `aloud` or `comes_by`, nor can a turn you didn't ask for.
+
 **One can make another.** `sentinel_create` in its chat makes a new one with a character and a chat of its own.
 
 **What it notices by itself** (`bot-notice.ts`). After each run Beluga looks at what the sentinel keeps. This costs no agent. It speaks up when:
@@ -217,7 +229,21 @@ It cannot turn a sentinel on, approve a merge, answer for you or change its own 
 
 ### While your computer is off
 
-**Keep them going when this Mac is off**, at the end of the Pod page, lets a factory you are signed in on run your sentinels meanwhile, thinking included. It shows only to someone in a factory: without one, nothing in the pod speaks of factories. When your computer is back, what they did is in their own chats, runs and numbers, at the time it happened. Only a small factory icon says where. What the factory could not do for lack of something, your computer does then. How it works: [Factories](factory.md).
+A factory runs your whales meanwhile, thinking included. Your own factory does so by itself; one with another admin is asked for once on the Pod page (`CoverAsk`). The row **When your computers are off**, at the end of the Pod page, says how it stands. It shows only to someone in a factory: without one, nothing in the pod speaks of factories. When your computer is back, what they did is in their own chats, runs and numbers, at the time it happened. Only a small factory icon says where. What the factory could not do for lack of something, your computer does then. How it works: [Factories](factory.md).
+
+### On all your computers
+
+A whale of yours is one whale on all your computers (BLG-1883). There is nothing to turn on.
+
+- **The same everywhere:** its settings, its runs with their reports, outputs and documents, its numbers, and the files in its own folder. A change, a new run or a deleted one is on the others a moment later. A computer that was off fills in what it missed when the two meet (`src/core/sentinel/mirror.ts`, three stores of the account: `whale-runs`, `whale-numbers`, `whale-files`).
+- **One computer does each run** (`machines/own-work.ts`). The others show it, with a small mark that says which one did it.
+- **Its keys go too:** the variables it holds and the pod's, between your devices that keep the same .env files (`machines/env-sync.ts`). A computer without the app gets none.
+- **A computer that lacks something leaves the run to one that has it** (`can-run-here.ts`): a file or a folder that a step names, a program, or a variable. About › Where I live says what is missing. This counts for a whale made on another computer that never ran on this one.
+- **Hide on This Computer**, in its menu, takes it off this computer's pod and sidebar. It goes on, and your other computers show it. One that waits for you shows anyway.
+
+What stays on each computer: the chat with it, a run's conversation, and a worktree. The newest 100 runs of each whale go, files up to 20 MB each and 100 MB for a whale. A file whose name looks like a secret's never goes: put a secret in the whale's variables. A whale that listens to a computer, starts from a webhook or writes in a chat stays on its own computer.
+
+A script outside the whale's folder doesn't go along. For a whale that every computer can run, its scripts belong in `$WHALE_FILES/work`. **Bring Its Files Along** (About › Where I live, and beside a whale that waits in **When your computers are off**) asks its agent to move a copy there. Its agent never copies a key: it says which variable to add.
 
 ## 4. Safety
 
@@ -273,9 +299,9 @@ A webhook's fields are steps to follow (`WebhookFields.tsx`). You say what posts
 - **Details**, beside the chat, opens **About** (`inside/`): the sentinel tells you about itself. What it does as a short story, how the last weeks were (a bubble a day), what is on its mind, when it checks with you (its work as a line of real things, and you standing where it hands over: Look, Work, Ship), how it reaches you (a small desk: the corner, a notification, your phone, its voice, each a switch where you would see it), what it knows about you and what it remembers. It doesn't ask for a project: a sentinel works in all of them. **Where I live** shows its places, with it in one of them; a click on another moves it there. It shows only with more than one place, and nothing says “This Mac” of one that lives here. One that lives elsewhere has the place's name on its card, its page and its row, and says when that place can't be reached.
 - **Under the Hood**, at its foot, has Steps, Runs, Memory and Limits, each with a small picture of what is in it (`HoodParts.tsx`). Everything the old page had is there.
 - **The sidebar** says what each one that waits for you asks, and has the answers of one of them open (`SideNeeds.tsx`). Under it each one is its name alone, with Running or when it runs next; its job, or the step it is at, is in the hint.
-- **The chat with everyone** is a page like each one's own (`bot/PodChat.tsx`), at Pod Chat in the sidebar, under All Whales, and at ⌘K › Go to Pod Chat. The message box floats on a sea, and all of them swim by in it (`bot/Swimmers.tsx`), twelve at most, the awake ones first. One leaps now and then. One that waits for your answer has a question mark over it. Point at one to hold it and see who it is; click it to talk to it alone. While your agent looks something up they swim faster. They only swim the way they look, and only transforms move. Nothing moves in a window you do not look at, and with Reduce Motion they float side by side.
+- **The chat with everyone** (`bot/PodChat.tsx`) is the **Chat** tab beside Dashboards and Whales. The chat button on All Whales in the sidebar opens it, and so does ⌘K › Go to Pod Chat. The message box floats on a sea, and all of them swim by in it (`bot/Swimmers.tsx`), twelve at most, the awake ones first. One leaps now and then. One that waits for your answer has a question mark over it. Point at one to hold it and see who it is; click it to talk to it alone. While your agent looks something up they swim faster. They only swim the way they look, and only transforms move. Nothing moves in a window you do not look at, and with Reduce Motion they float side by side.
 
-**In the welcome.** The tour's Sentinel step (`onboarding/scenes/Sentinel.tsx`) shows the same thing small: pick one of five characters, see what it was told in one sentence, how it swims off to do it, and what it comes back with to tap.
+**In the README.** Its Sentinel scene (`onboarding/scenes/Sentinel.tsx`) shows the same thing small: pick one of five characters, see what it was told in one sentence, how it swims off to do it, and what it comes back with to tap.
 
 ### One comes by
 
@@ -343,7 +369,27 @@ The window says **Pod** for the section, **whale** for one, and calls each by it
 
 ## 11. Shared with a friend
 
-One whale for two people (BLG-1825, `core/friend-share/whales.ts`). It is one automation, not two: it runs once, and both get what it finds.
+**Share with a Friend…** offers two ways, and says of each whose data it uses. You pick the friend, then the way, and a picture shows the result: one whale you both read, or two in waters of their own (`ShareWhaleSheet.tsx`, `ShareScene.tsx`). One button says what it does and to whom.
+
+| | Clone | Mirror |
+| --- | --- | --- |
+| What they get | A whale of their own | The same whale as yours |
+| Whose accounts and data | Theirs | Yours |
+| Who sees what it finds | Each only their own | Both the same |
+| For example | A check of your mail | The numbers of a product you run together |
+
+### Clone
+
+BLG-1885, `core/sentinel/clone.ts`. The friend gets the steps, when it runs, its look, its access and its limits. They get no variable, file, run, number, chat or anything it learned about you. The clone has another colour, so nobody takes one for the other. Nothing links the two afterwards.
+
+- **What is yours is taken out before it goes:** email addresses, your name, your home folder's path and long numbers. The sheet lists each one, and you can leave one in. It shows every step as they will get it: read them, as Beluga can't know every private word.
+- **Left out:** steps that write in your chats or to your people, or that start another whale of yours. A whale that runs after another one becomes one they start by hand.
+- **On their side** a card shows all of it. Once accepted, it is a whale like any they made. It sleeps until they wake it, and its first message lists what it needs from them: the places to fill in, variables, programs and files.
+- It runs with their variables and sign-ins, as their own whales do. So they read its steps before they accept.
+
+### Mirror
+
+One whale for two people (BLG-1825, `core/friend-share/whales.ts`). It is one automation, not two: it runs once, and both get what it finds. The sheet warns when the whale looks like one that reads your mail, your calendar or your messages.
 
 **Offer and accept.** ••• › **Share with a Friend…**, or About › Where I live. The friend gets a card on top of their pod, in the bell and on the phone. It shows the whale, when it runs, its access, each step (a click shows all of what the step would run) and what is missing on their computer. Nothing is theirs before **Accept**. An accepted whale falls into their water.
 
@@ -352,14 +398,16 @@ One whale for two people (BLG-1825, `core/friend-share/whales.ts`). It is one au
 | Name, look, personality, steps, when it runs, access, limits, whether it sleeps, its project | The chat with it, what it knows about them, how it reaches them, how it takes initiative |
 | Runs with their reports and outputs, kept numbers, moments ahead, thoughts that led to something (none that came out of a chat) | The variables it holds there |
 
-**One home, and one that steps in.** Home is the computer it was shared from. The friend's computer keeps a live copy (`Sentinel.friend` marks it). The copy runs in two cases:
+**Who sees that it is shared.** Both do: a tag with the other person on its card and its page, and their picture on its row in the sidebar. While a run goes on the other computer, the tag says “Running on Theo's computer”.
+
+**One home, and one that steps in.** Home is the computer it was shared from. The friend's computer keeps a live copy (`Sentinel.friend` marks it). By its clock and its triggers, the copy runs in two cases:
 
 - Home said goodbye: it went to sleep, or Beluga quit.
 - Home has been silent for three minutes, and the whale has Look access. One with Work or Ship access never steps in after a silence: “off” and “out of reach” look the same from the other side.
 
 Back home, the first word asks the friend's side how far it came. That side stops, and answers with its last slot and what its trigger saw. Only then does home start anything. A whale that changes something waits for that answer for up to a day after the goodbye, and the friend's side runs it for a day at most. Its times stay those of its home's time zone. The same slot has one run (`sameWork`). Each run says who ran it.
 
-**What stays at home** (`onlyAtHome` in `core/sentinel/whale-def.ts`): webhooks, things that happen on a computer, Beluga's own events, one that follows or starts another whale, the Stripe connection, Plastic, a chat or a message, local files and addresses, tasks and chats, the browser. The screen says so: “Only Theo's computer can do this one”. While another computer of the owner, or a factory, may go on with it, the friend's side does not step in either.
+**What stays at home** (`onlyAtHome` in `core/sentinel/whale-def.ts`): webhooks, things that happen on a computer, Beluga's own events, one that follows or starts another whale, the Stripe connection, Plastic, a chat or a message, local files and addresses, tasks and chats, the browser. The screen says so: “Only Theo's computer can do this one”. While another computer of the owner, or a factory, may go on with it, the friend's side does not step in for a whale that changes something. One that only looks steps in all the same, as what the factory found reaches the friend only once home is back. Home then keeps one run for each slot. What a factory or another computer of the owner ran goes to the friend too (`Whales.adopted`).
 
 **Changes go both ways** (`mergeWhale`, `whaleLine`, pure and tested). Each field has a stamp, and the later change wins on both sides. A change that loses to one made at the same time is named in its author's chat. What a change may do on the *other* person's computer depends on what it is:
 
@@ -369,10 +417,32 @@ Back home, the first word asks the friend's side how far it came. That side stop
 
 **Use It** takes the version its card showed, and no newer one. With **Full trust** in that friend all of it counts at once. Until Use It, that computer goes on with the version its owner said yes to, and both sides say so. A whale that mends itself changes it like anyone else; on the friend's computer it asks first.
 
-**What it needs there** is looked up by name: variables, programs, a GitHub sign-in, projects. It says in its chat what is missing, with answers to tap. For a variable: **Ask Theo for It**, **I'll Add It**, **Leave It to Theo**. Theo sees who asks and for which name, and says yes or no. A run that stops for lack of something is no failure: its home does it. A real failure there is looked into there, with the friend's rules, and each computer counts its own failures. No other whale of yours starts after a run on a friend's computer.
+**Its variables go along** (`whale-give.ts`). Sharing the whale means sharing what it needs to run.
 
-**Run Now** on the friend's side asks home to run it while home is there.
+1. The sheet lists the variables the whale uses, all ticked, and says that the friend gets them. It also says which ones aren't set on your computer.
+2. The friend's card names the ones that come along.
+3. After **Accept**, the values go straight to the friend's computer. A change you make to a value later follows by itself. A value the friend set themselves stays.
+
+- **Something is missing later,** or the whale was shared before this: you get a card, “Mia needs 2 variables to run Doris”, with **Share** and **Not Now**. It is on the pod, in the sidebar and on the phone.
+- **You work in the same team.** A variable the project's team shares already (Share with the Team, Always for This Team), or a friend you trust fully: it goes without a question.
+- **A database that a step finds by itself** counts as `DATABASE_URL`, whatever it is called on your computer.
+
+**What else it needs there** is looked up by name: programs, a GitHub sign-in, projects. It says in its chat what is missing, with answers to tap. For a variable that doesn't come along: **Ask Theo for It**, **I'll Add It**, **Leave It to Theo**. Theo sees who asks and for which name, and says yes or no. A run that stops for lack of something is no failure: its home does it. A real failure there is looked into there, with the friend's rules, and each computer counts its own failures. No other whale of yours starts after a run on a friend's computer.
+
+**Run Now** works for both people (`whale-press.ts`). A person's press is not held to the rules for a clock.
+
+| What Beluga last heard | What happens |
+| --- | --- |
+| A run goes on the other computer | No second run. It says “Running on Theo's computer”, and the result comes to both |
+| Home is there | Home runs it. Home says at once that it runs, or why it doesn't (paused, its runs for the day are used up) |
+| Home is off or out of reach | It runs on the computer of the person who pressed, with any access, also when a factory may cover for home |
+
+- **When the other computer goes silent.** One that doesn't answer a press within 10 seconds is taken as gone. One that said it runs, and then says nothing for 90 seconds, is too. A whale with Look access then runs here by itself. One with Work or Ship access says so in its chat and waits for another press, as the other computer may have done some of the work.
+- **While a run goes at the friend's**, home's clock waits. What came due meanwhile runs after it, and doesn't count as missed.
+- **What is missing.** Beluga refuses only for a variable or a project that surely isn't there, and names it. A missing program is a guess from the text, so the run itself says it.
+- **What can still happen twice.** Two people who press while their computers can't hear each other get two runs. Both are kept.
+- **After a long absence** the runs come one after the other, up to 240 an hour. None is dropped: one that isn't taken is sent again.
 
 **Stop.** Either stops at any time (••• › **Stop Sharing…**). The copy sleeps for good and the variables the friend sent go. Runs, reports and numbers stay with both. Unfriending, blocking and deleting the whale end it the same way.
 
-One friend for each whale. How it is kept safe: [Security](security.md#a-whale-shared-with-a-friend-blg-1825). The messages: [Network](network.md#sharing-with-friends).
+One friend for each mirrored whale; a clone can go to anyone. How it is kept safe: [Security](security.md#a-whale-shared-with-a-friend-blg-1825). The messages: [Network](network.md#sharing-with-friends).

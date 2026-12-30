@@ -3,7 +3,7 @@ import { API, type Method } from '../ipc/api.js';
 import { DEVICE_CAPS, DEVICE_OS } from '../shared/devices.js';
 import { ToolSchema } from '../workspaces/toolbox.js';
 import { FactoryView, QueueItem } from '../shared/factory.js';
-import { ChatMessageView, DataListView, DocumentView, FilePageView, FolderView, FoundView, MergeCheckView, MergeView, SignedLinkView, SubAgentDetailView, TerminalView, TerminalsView, TranscriptView, TurnView, VoiceMacView } from './protocol.js';
+import { ChatMessageView, DataListView, DictationView, DocumentView, FilePageView, FolderView, FoundView, MergeCheckView, MergeView, SignedLinkView, SubAgentDetailView, TerminalView, TerminalsView, TranscriptView, TurnView, VoiceMacView } from './protocol.js';
 
 /**
  * Every call the phone may make, typed: each `phone` method of coverage.ts with its arguments
@@ -248,6 +248,10 @@ export const PhoneCalls = {
   'companion.voice': entry('companion.voice', VoiceMacView),
   'companion.voicePrepare': entry('companion.voicePrepare', VoiceMacView),
   'companion.transcribe': entry('companion.transcribe', TranscriptView),
+  'companion.dictateStart': entry('companion.dictateStart', z.object({ id: z.string() })),
+  'companion.dictateHear': entry('companion.dictateHear', DictationView),
+  'companion.dictateStop': entry('companion.dictateStop', z.object({ text: z.string() })),
+  'companion.dictateCancel': entry('companion.dictateCancel', done),
   // Sentinel (docs/sentinel.md): Run Now, Pause / Resume, a sentinel's runs, one run with its
   // report, and Merge / Not Now on a run waiting for you.
   'sentinel.run': entry('sentinel.run', SentinelRunResult),
@@ -258,6 +262,7 @@ export const PhoneCalls = {
   'sentinel.shareAnswer': entry('sentinel.shareAnswer', z.object({ sentinelId: z.string().optional() })),
   'sentinel.shareUse': entry('sentinel.shareUse', done),
   'sentinel.shareSend': entry('sentinel.shareSend', done),
+  'sentinel.shareGive': entry('sentinel.shareGive', done),
   'sentinel.forChat': entry('sentinel.forChat', z.array(ChatScheduleResult)),
   'sentinel.runs': entry('sentinel.runs', z.array(SentinelRunResult)),
   'sentinel.runGet': entry('sentinel.runGet', z.object({ run: SentinelRunResult, sentinel: z.object({ id: z.string(), name: z.string() }).optional(), report: z.string().optional() }).passthrough()),

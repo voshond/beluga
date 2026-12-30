@@ -1,8 +1,8 @@
 import { fromPhone } from '../core/client-context.js';
 import { documentMime } from '../core/sentinel/columns.js';
 import { busyChannels } from '../core/board/work.js';
-import { type RunSummary, sentinelChatChannel } from '../core/sentinel/model.js';
-import { needWhales, whalesOf } from '../core/friend-share/whales.js';
+import { sentinelChatChannel } from '../core/sentinel/model.js';
+import { needWhales } from '../core/friend-share/whales.js';
 import { needSentinel } from '../core/sentinel/registry.js';
 import { revealInFinder, systemOpen } from '../core/os-open.js';
 import { DOCUMENT_TO_PHONE } from '../companion/protocol.js';
@@ -11,6 +11,7 @@ import { keepRunsWith } from '../factory/host.js';
 import { needFactorySentinels } from '../factory/sentinels-here.js';
 import { needCoverHere } from '../factory/cover-here.js';
 import { coverHomeOf } from '../factory/cover-home.js';
+import { needPlaces } from '../factory/places-here.js';
 import type { CoverSayOf } from '../core/sentinel/cover-model.js';
 import { currentAsker } from '../core/client-context.js';
 import type { Args, Method } from './api.js';
@@ -28,9 +29,6 @@ const member = (): string => {
 };
 const memberName = (): string => currentAsker()?.name ?? 'A member';
 
-/** Their computer was asked to run it: its run comes here once it ended. */
-const askedThere = (sentinelId: string): RunSummary => ({ id: 'asked', sentinelId, by: 'you', trigger: { kind: 'manual', summary: 'You pressed Run' }, state: 'queued', startedAt: Date.now(), headline: 'Asked their computer to run it', steps: [], tasks: [] });
-
 const HERE = {
   // On a factory, what its runs run with is kept by its id (BLG-1572).
   'sentinel.create': (s, draft, runsWith) => {
@@ -43,8 +41,8 @@ const HERE = {
   'sentinel.runDelete': (s, id, what) => needSentinel(s).runDelete(id, what),
   'sentinel.duplicate': (s, id) => needSentinel(s).duplicate(id),
   // Run Now from the phone says so in the run's history ("You ran it from your phone").
-  // A friend's runs at its home while that computer is there: it is asked to, and the run comes here when it ends.
-  'sentinel.run': (s, id) => (whalesOf(s)?.press(needSentinel(s).get(id)?.id ?? id) ? askedThere(id) : needSentinel(s).start(id, fromPhone() ? 'phone' : 'you')),
+  // One shared with a friend may run on the other person's computer: the answer says so, and the run comes here when it ends.
+  'sentinel.run': (s, id) => needSentinel(s).start(id, fromPhone() ? 'phone' : 'you'),
   'sentinel.test': (s, id) => needSentinel(s).test(id, 'you'),
   'sentinel.stop': (s, runId) => needSentinel(s).stop(runId),
   'sentinel.pause': (s, id, paused) => needSentinel(s).pause(id, paused),
@@ -116,15 +114,22 @@ const HERE = {
     if (!cover) throw new Error('This needs the Beluga app on your own computer.');
     return cover.choose(factory ?? '');
   },
+  'sentinel.places': (s) => needPlaces(s).show(),
+  'sentinel.setPlaces': (s, ids) => needPlaces(s).setOrder(ids),
   'sentinel.coverSay': (s, msg) => needCoverHere(s).say(member(), memberName(), msg as unknown as CoverSayOf),
   'sentinel.coverTake': (s, runs) => needCoverHere(s).take(member(), runs),
   'sentinel.coverChunk': (s, token, n) => needCoverHere(s).chunk(token, n),
-  'sentinel.shareWith': (s, id, peer) => needWhales(s).share(needSentinel(s).need(id).id, peer),
+  'sentinel.shareWith': (s, id, peer, own) => {
+    const { id: sid } = needSentinel(s).need(id);
+    return own && 'clone' in own ? needWhales(s).giveOne(sid, peer, own.keep) : needWhales(s).share(sid, peer, own?.vars);
+  },
   'sentinel.shareAnswer': (s, offer, yes, version) => needWhales(s).answer(offer, yes, version),
   'sentinel.shareStop': (s, id) => needWhales(s).end(id),
   'sentinel.shareUse': (s, id, yes, version) => needWhales(s).use(id, yes, version),
   'sentinel.shareStepIn': (s, id, yes) => needWhales(s).stepIn(id, yes),
   'sentinel.shareAsk': (s, id, name) => needWhales(s).ask(id, name),
+  'sentinel.shareVars': (s, id, peer) => needWhales(s).shareVars(needSentinel(s).need(id).id, peer),
+  'sentinel.shareGive': (s, id, names, yes) => needWhales(s).giveNames(id, names, yes),
   'sentinel.shareSend': (s, ask, yes) => needWhales(s).give(ask, yes),
   'sentinel.chatNew': (s) => needSentinel(s).chatNew(),
   'sentinel.chatOpen': (s, id) => needSentinel(s).chatOpen(id),
@@ -144,7 +149,7 @@ const HERE = {
 } satisfies SentinelHandlers;
 
 /** Those whose first argument isn't a sentinel or a run, the variables, and opening a file of its own (which brings it here): never sent to a factory. */
-const NO_SENTINEL: ReadonlySet<string> = new Set(['sentinel.fileOpen', 'sentinel.shareAnswer', 'sentinel.shareSend', 'sentinel.envGet', 'sentinel.envSet', 'sentinel.podEnvGet', 'sentinel.podEnvSet', 'sentinel.create', 'sentinel.answer', 'sentinel.recipes', 'sentinel.forChat', 'sentinel.setRunAtOnce', 'sentinel.syncList', 'sentinel.syncRuns', 'sentinel.syncNow', 'sentinel.setCover', 'sentinel.coverSay', 'sentinel.coverTake', 'sentinel.coverChunk', 'sentinel.moveChunk', 'sentinel.moveReceive', 'sentinel.moveLand', 'sentinel.chatNew', 'sentinel.chatOpen', 'sentinel.chatClear', 'sentinel.chatDelete']);
+const NO_SENTINEL: ReadonlySet<string> = new Set(['sentinel.fileOpen', 'sentinel.shareAnswer', 'sentinel.shareSend', 'sentinel.envGet', 'sentinel.envSet', 'sentinel.podEnvGet', 'sentinel.podEnvSet', 'sentinel.create', 'sentinel.answer', 'sentinel.recipes', 'sentinel.forChat', 'sentinel.setRunAtOnce', 'sentinel.syncList', 'sentinel.syncRuns', 'sentinel.syncNow', 'sentinel.setCover', 'sentinel.places', 'sentinel.setPlaces', 'sentinel.coverSay', 'sentinel.coverTake', 'sentinel.coverChunk', 'sentinel.moveChunk', 'sentinel.moveReceive', 'sentinel.moveLand', 'sentinel.chatNew', 'sentinel.chatOpen', 'sentinel.chatClear', 'sentinel.chatDelete']);
 
 /** A call about a sentinel that lives on a factory you're in goes there (core/sentinel/guests.ts); the rest is done here. */
 const orThere = <M extends SentinelMethod>(method: M, here: (s: Session, ...args: Args<M>) => unknown) =>

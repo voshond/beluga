@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile } from '../core/proc.js';
 import { statfs } from 'node:fs/promises';
 import os from 'node:os';
 import { z } from 'zod';
@@ -131,6 +131,8 @@ export const MachineSync = DeviceSetSync.extend({
   others: listOf(DeviceReach.pick({ address: true, relays: true }).extend({ device: DeviceReach.shape.device.unwrap() }), 32).optional(),
   /** Your projects' .env files between your devices with the app (BLG-1418, env-sync.ts reads it): never to a computer or a phone. */
   envFiles: z.unknown().optional(),
+  /** Beluga's own MCP sign-ins between your computers (capabilities/device-sync.ts reads it): never to a phone or a factory. */
+  signIns: z.unknown().optional(),
 });
 export type MachineSync = z.infer<typeof MachineSync>;
 

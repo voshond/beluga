@@ -38,6 +38,7 @@ import { launchInitiatives } from '../core/initiatives/launch.js';
 import { whalesOf } from '../core/friend-share/whales.js';
 import { coverHomeOf } from '../factory/cover-home.js';
 import { sentinelOf } from '../core/sentinel/registry.js';
+import { startDemoPlaces } from '../factory/places-demo.js';
 import { startSentinelMirror } from '../factory/sentinel-launch.js';
 import { launchSlack } from '../core/slack/launch.js';
 import { launchTriage, sendAutomatic } from '../core/triage/launch.js';
@@ -59,6 +60,7 @@ import { launchUsageGateway } from '../core/usage-gateway/poller.js';
 import { launchReflection } from '../core/memory/reflection.js';
 import { runStepsFrom } from '../core/memory/reflection-skills.js';
 import { launchSkillProposals } from '../core/skill-proposal-file.js';
+import { launchCapabilities } from '../capabilities/launch.js';
 import { launchLeaderboard } from '../core/leaderboard/launch.js';
 import { claudeHome, launchClaudeCode } from '../core/claude-code/launch.js';
 import { launchCompanion } from '../companion/launch.js';
@@ -69,7 +71,7 @@ import { identitiesAtStart } from '../machines/identity-load.js';
 import { hardwareMarkHere, startUnlessCopied } from '../machines/copy-check.js';
 import { closePreviews } from '../preview/off.js';
 import { Store, initialState, prefsFrom } from '../core/store.js';
-import { attachFactoryExtension, attachFactoryHost } from '../factory/host.js';
+import { attachFactoryExtension, attachFactoryHost, factoryCall } from '../factory/host.js';
 import { demoFactoryHost } from '../machines/demo-scene.js';
 import { createDemoFolders, createDemoWorkspaces, seedDemoContext, seedDemoOneYou, seedDemoTeamPlan, startDemoFriend, startDemoGuest } from '../demo.js';
 import { type Identity, deriveKeys, generateIdentity, generateSecret } from '../net/crypto.js';
@@ -456,6 +458,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopUsageGateway = (): void => undefined;
   let stopSkillProposals = (): void => undefined;
   let stopReflection = (): void => undefined;
+  let stopCapabilities = (): void => undefined;
   let stopLeaderboard = (): void => undefined;
   let stopClaudeCode = (): void => undefined;
   let stopGateway = (): void => undefined;
@@ -545,6 +548,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
       });
     if (opts.network && !demo) stopHoncho = launchHoncho({ session, store, sharedWith: (channel) => session.sharing.recipients(channel).length > 0 });
     if (opts.network && !demo) stopUsageGateway = launchUsageGateway({ session, report: (agent, update, at) => session.updateUsage(update, agent, at), usages: () => session.ownUsages() });
+    // Beluga's own connections to your MCP servers (src/capabilities).
+    if (opts.network) stopCapabilities = launchCapabilities({ session, store, demo: Boolean(demo) });
     // The leaderboard: friends swap three numbers a day (prompt characters, merged PRs, agent time) while the network is on.
     if (opts.network) stopLeaderboard = launchLeaderboard({ session, store, demo: Boolean(demo) });
     // Claude Code sessions running outside Beluga (Conductor, a terminal): the Mac app shows them live, read-only.
@@ -582,6 +587,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     // The demo factory's sentinels, copied as a real one's are (companion/launch.ts).
     const demoCall = demoSentinelCall;
     const demoSentinels = demoCall && sentinelOf(session);
+    if (demoCall && demoSentinels) startDemoPlaces(session, store, demoSentinels, thisComputerName(), (method, args) => factoryCall(session, method as never, args));
     if (demoCall && demoSentinels) startSentinelMirror({ store, sentinels: demoSentinels, home: null, call: (_f, method, args) => Promise.resolve(demoCall(method, args)), notify: () => undefined });
     // The Slack bot: a mention of @Beluga in your team's Slack starts work on your computer used last (docs/slack.md).
     if (opts.network) stopSlack = launchSlack({ session, store, demo: Boolean(demo) });
@@ -734,6 +740,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     stopUsageGateway();
     stopSkillProposals();
     stopReflection();
+    stopCapabilities();
     stopClaudeCode();
     workspaces.dockerWatch?.stop();
     await session.stop();

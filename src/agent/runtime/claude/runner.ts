@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { query, type Options, type Query, type Settings } from '@anthropic-ai/claude-agent-sdk';
+import { query, type HookCallback, type Options, type Query, type Settings } from '@anthropic-ai/claude-agent-sdk';
 import { MAX_ATTACHMENT_BYTES, linkedImages, mediaTypeOf, withImagePaths } from '../../../core/attachments.js';
 import { buildPrompt, summarizeTool } from '../../prompt.js';
 import { runInstructions } from '../../run-instructions.js';
-import { SECRET_DECLINED, confineSearch, declinedReason, decideTool, denyReason, isYourRun, planFileOf } from '../../policy.js';
+import { SECRET_DECLINED, confineSearch, declinedReason, decideTool, denyReason, isYourRun, lookAtCall, planFileOf } from '../../policy.js';
 import { NO_PLAN_TEXT, claudePlansDir, planText } from './plan-text.js';
 import { baseEnv } from '../../../core/peer-run.js';
+import { lookAhead } from '../../../core/shares.js';
 import { gateTool, turnOverVeto } from '../../tool-gate.js';
 import { syncProbes } from '../../sync-main.js';
 import { fromRateLimitEvent, fromUsageResponse, toMs } from './usage.js';
@@ -28,29 +29,34 @@ import { claudeComplete } from './complete.js';
 import { askBtw } from './btw.js';
 import { claudeTerminal } from './terminal.js';
 import { claudeLaunch } from './launch-args.js';
+import { type ListedModel, defaultModel, setupModel, withSetupDefault } from './default-model.js';
 import { CHROME_TOOL_PREFIX, chromeGate, chromeOffByFlags, isChromeTool } from '../../chrome.js';
 import type { ControlChannel } from '../../../mcp-apps/adapters/sdk-mcp-call.js';
-import { type ChromeHere, chromeHere } from './chrome-here.js';
+import { type ChromeHere, type ChromeHereOptions, chromeHere } from './chrome-here.js';
 import { chromePicks } from './chrome-picks.js';
 import { chromeLaunch, chromeNote, withChrome } from './chrome-status.js';
 import { LIVE_VARS, LiveVars } from './live-vars.js';
 import { heldForCommands, holdSignIn, onSubscription, signInChanges, signedInWith } from './sign-in-env.js';
 import { claudeSettingsRouting } from '../subscription-home.js';
-import { settingsFor, settingsOver } from './settings-over.js';
+import { settingsFor, settingsOver, settingsWith } from './settings-over.js';
 import { ViewShelf } from '../../view-tools.js';
 import { runToolSuites } from '../../run-tools.js';
 import { sdkServers } from './sdk-mount.js';
 import { ownerMcpServers } from './owner-mcp.js';
+import { accountToolsOff, factoryOwnDenied } from './member-run.js';
 import { ClaudeOwnTools, claudeToolsSession } from './own-tools.js';
+import { throughGateway } from './served-servers.js';
+import { PassedCalls } from '../../mcp-gateway.js';
 import { MCP_APPS_HOST_ENV, McpConnect, claudeMcpSession } from './mcp-connect.js';
 import type { AgentBackend, AgentRunInput, FollowUp, LiveStatus, RoomBridge, RunProcess, RunRouting, Steer } from '../../types.js';
-import { keepLines, trackedSpawn } from './claude-process.js';
+import { keepLines, shortCallSpawn, trackedSpawn } from './claude-process.js';
 import { heavyBashInput } from '../../../workspaces/heavy-work.js';
 import { keptBashInput } from '../../../workspaces/test-procs.js';
 import { SCRATCH_DIR } from '../../../shared/scratch-dir.js';
 import { type AgentRef, CLAUDE_AGENT, type ClaudeAnswer, ClaudeQuestion } from '../../../protocol.js';
 import type { PlanUsage } from '../../usage.js';
 import { claudeCodeReady, claudeExecutable } from '../../claude-code.js';
+import { takeTurns } from '../../../core/take-turns.js';
 import { claudeHome } from '../../../core/claude-code/launch.js';
 import { belugaHome } from '../../../core/home.js';
 import { expandCommand, mayBeCommand, skillOptions } from './skill-plugins.js';
@@ -230,9 +236,9 @@ export const sdkAgents = (routing: RunRouting): NonNullable<Options['agents']> =
 /** Claude Code's name for a model, without its "(recommended)": the picker says "Default", not "Default (recommended)". */
 const plainModelName = (name: string): string => name.replace(/\s*\(recommended\)\s*$/i, '') || name;
 
-/** Friendly rows for the model picker from Claude Code's own list. */
-export function toModelChoices(models: ReadonlyArray<{ value: string; displayName: string; description: string; supportedEffortLevels?: readonly string[] }>) {
-  return models.map((m) => ({ value: m.value === 'default' ? '' : m.value, label: plainModelName(m.displayName), description: m.description, ...(m.supportedEffortLevels ? { efforts: m.supportedEffortLevels } : {}) }));
+/** Friendly rows for the model picker from Claude Code's own list. `setup`: the model your own setup makes the default. */
+export function toModelChoices(models: readonly ListedModel[], setup?: string) {
+  return withSetupDefault(models, setup).map((m) => ({ value: m.value === 'default' ? '' : m.value, label: plainModelName(m.displayName), description: m.description, ...(m.supportedEffortLevels ? { efforts: m.supportedEffortLevels } : {}) }));
 }
 
 /**
@@ -274,6 +280,18 @@ function showThinking(q: unknown): void {
   }
 }
 
+/** What Beluga's own check let through may go on through its gateway. With no word from it, only what canUseTool says after counts. */
+function withPassed(passed: PassedCalls, check: HookCallback): HookCallback {
+  return async (hookInput, id, how) => {
+    const said = await check(hookInput, id, how);
+    if (hookInput.hook_event_name !== 'PreToolUse') return said;
+    const decided = 'hookSpecificOutput' in said && said.hookSpecificOutput?.hookEventName === 'PreToolUse' ? said.hookSpecificOutput.permissionDecision : undefined;
+    if (decided === 'allow') passed.pass(hookInput.tool_use_id, hookInput.tool_name, hookInput.tool_input);
+    else if (decided !== 'deny') passed.see(hookInput.tool_use_id, hookInput.tool_name, hookInput.tool_input);
+    return said;
+  };
+}
+
 /**
  * A sign-in just connected `name`: ask this running Claude Code to load it now, so its tools are there
  * in this turn. If it can't (an older Claude Code, a query already ending), the next turn loads it.
@@ -305,6 +323,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
   const mcp = opts.mcp ?? new McpConnect(claudeMcpSession(opts.claudePath, opts.signInEnv), opts.ownEnv ? { ownEnv: opts.ownEnv } : {});
   const ownTools = new ClaudeOwnTools(claudeToolsSession(opts.claudePath, opts.signInEnv), { cwd: opts.cwd, ...(opts.ownEnv ? { ownEnv: opts.ownEnv } : {}) });
   mcp.onSignedIn(() => ownTools.fresh());
+  const turn = takeTurns();
   // Every Claude Code query running now with your servers: a sign-in that connects reaches each of them.
   const live = new Set<Query>();
   mcp.onSignedIn((name) => {
@@ -354,7 +373,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       // Claude Code's process, so a run that won't end can be told dead and killed (see AgentRunInput.onProcess).
       // The SDK reads no stderr from a process we spawn: ours feeds the same lines a crash is told by.
       let proc: RunProcess | undefined;
-      const tracked = input.onProcess
+      const tracked = input.onProcess || process.platform === 'win32'
         ? trackedSpawn((p) => {
             proc = p;
             input.onProcess?.(p);
@@ -375,6 +394,8 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       const own = Boolean(input.ownerMcp && !input.guest);
       const home = claudeHome();
       const skills = await skillOptions(own, cwd, home, path.join(belugaHome(), 'claude-plugins'));
+      // From here to the start is one long piece of work (every tool's schema): runs that begin together take turns.
+      await turn();
       /** A message as Claude gets it: a custom command (`/fruit apples`) filled in first, on your own runs. */
       const content = (msg: Pick<FollowUp, 'prompt' | 'requesterName' | 'viaAgent' | 'context'>): PromptContent | Promise<PromptContent> => {
         const build = (prompt: string): PromptContent => imageContent(buildPrompt({ ...msg, prompt }), linkedImages(msg.prompt));
@@ -385,12 +406,12 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       // Planning: no command is rewritten (a rewrite is an "allow", and plan mode's own checks must still apply).
       let planning = launch.permissionMode === 'plan';
       const { settings: yourSettings, ...others } = launch.extraArgs;
-      const extraArgs = signInEnv ? others : launch.extraArgs;
+      const extraArgs = signInEnv || input.toolsHere?.member ? others : launch.extraArgs;
       // Claude in Chrome: as usual on a run you typed; any other asks you once before it first uses it (agent/chrome.ts).
       const chrome = chromeGate(input.chrome);
       // Its steps stay on this computer's Chrome, or one elsewhere the user allowed in this conversation (chrome-here.ts, BLG-1785, BLG-1789).
       let here: ChromeHere | undefined;
-      const chromeOf = (session: string): ChromeHere => (here ??= chromeHere(q as Query & ControlChannel, chromePicks().of(session), { ...(input.chrome?.askElsewhere ? { askElsewhere: input.chrome.askElsewhere } : {}), ...(input.chrome?.onMissing ? { onMissing: input.chrome.onMissing } : {}) }));
+      const chromeOf = (session: string): ChromeHere => (here ??= chromeHere(q as Query & ControlChannel, chromePicks().of(session), { ...(input.chrome?.askElsewhere ? { askElsewhere: input.chrome.askElsewhere } : {}), ...(input.chrome?.onMissing ? { onMissing: input.chrome.onMissing } : {}), ...(input.toolsHere?.chrome ? { ...input.toolsHere.chrome, askElsewhere: undefined, onMissing: undefined } : {}) } as ChromeHereOptions));
       // Set, this replaces Claude Code's whole environment. A friend or a guest gets a scrubbed one
       // (never the daemon's tokens); your own run inherits unless it already passes variables.
       // zsh-compat.sh makes Claude Code's zsh take the bash it writes (zsh-compat.ts); the prompt says what's left.
@@ -406,14 +427,26 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       // Another subscription's Claude Code gets none of your keys or routes; its commands see what they would on your first one.
       const holds = !signInEnv && Boolean(compat.CLAUDE_ENV_FILE) && inheritsDaemonEnv(input) && !input.signsInFromEnv;
       const mainsEnv = withAppsHost(holds ? holdSignIn(withZshCompat(baseLaunchEnv, compat), input.env) : withZshCompat(baseLaunchEnv, compat), input);
-      const launchEnv = signInEnv ? heldForCommands(mainsEnv ?? process.env, signInEnv, { file: heldEnvFile(), ...(inheritsDaemonEnv(input) ? { settings: claudeSettingsRouting() } : {}), over: Object.keys(settingsOver(signInEnv).env) }) : mainsEnv;
+      const signedEnv = signInEnv ? heldForCommands(mainsEnv ?? process.env, signInEnv, { file: heldEnvFile(), ...(inheritsDaemonEnv(input) ? { settings: claudeSettingsRouting() } : {}), over: Object.keys(settingsOver(signInEnv).env) }) : mainsEnv;
+      // A member's turn on a factory, on the factory's own account: not its connectors too.
+      const launchEnv = accountToolsOff(input, Boolean(signInEnv)) ? ({ ...(signedEnv ?? process.env), ...accountToolsOff(input, Boolean(signInEnv)) } as Record<string, string>) : signedEnv;
       const signIn = signedInWith(launchEnv ?? process.env);
-      const browser = chromeLaunch({ allowed: Boolean(input.chrome), noChromeFlag: chromeOffByFlags(input.launchArgs?.claude), ...(signIn ? { signIn, signInFromPlace: signInChanges(input.env).includes(signIn) } : {}) });
+      /** Default, by name: a resumed session given no model stays on its last one, whatever the picker says. */
+      const byDefault = (): string => defaultModel({ env: launchEnv ?? process.env, settings: own, subscribed: Boolean(signInEnv) });
+      const browser = chromeLaunch({ allowed: Boolean(input.chrome), ...(input.toolsHere?.member && !input.toolsHere.chrome ? { onFactory: true } : {}), noChromeFlag: chromeOffByFlags(input.launchArgs?.claude), ...(signIn ? { signIn, signInFromPlace: signInChanges(input.env).includes(signIn) } : {}) });
       // mcp_servers lists Claude in Chrome as this session has it, and mcp_sign_in reconnects it here.
       const tooled: AgentRunInput = input.mcpTools ? { ...input, mcpTools: withChrome(input.mcpTools, { launch: browser, servers: () => q.mcpServerStatus(), reconnect: (name) => q.reconnectMcpServer(name), enable: (name) => q.toggleMcpServer(name, true) }) } : input;
       /** Never on a local model: there it would be a whole request on your own computer. */
       const suggests = Boolean(input.onSuggestion && !input.signsInFromEnv);
       const failure = (end: RunEnd): RunFailedError => new RunFailedError(withSignInHint(classifyRun(end), launchEnv, inheritsDaemonEnv(input) || Boolean(signInEnv)));
+      // Your MCP servers, those that Beluga reaches for this run in place of Claude Code's own copies (agent/mcp-gateway.ts).
+      const passed = new PassedCalls(async (name, args) => !(await gateTool(name, args, input, policy)));
+      input.toolsHere?.check?.(passed);
+      const ownVars = { ...process.env, ...input.env };
+      const mounts = own && !input.lean;
+      const gateway = mounts ? await input.mcpGateway?.({ runtime: 'claude', cwd, vars: ownVars }, passed).catch(() => undefined) : undefined;
+      const closeGateway = (): void => gateway?.close();
+      abortController.signal.addEventListener('abort', closeGateway, { once: true });
       const options: Options = {
         cwd,
         additionalDirectories: [...extraDirs, ...(fixup ? [fixup] : [])],
@@ -429,20 +462,21 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
         ...(Object.keys(extraArgs).length ? { extraArgs } : {}),
         // Your own MCP servers first, so a name of Beluga's always means Beluga's.
         // A lean run on a local endpoint leaves your own MCP servers and connectors out (agent/lean-run.ts).
-        mcpServers: { ...(input.ownerMcp && !input.guest && !input.lean ? ownerMcpServers(cwd, { ...process.env, ...input.env }) : {}), ...sdkServers(runToolSuites(tooled, bridge, shelf, cwd)) },
+        mcpServers: { ...(mounts ? throughGateway(ownerMcpServers(cwd, ownVars), gateway) : {}), ...(input.lean ? {} : input.toolsHere?.servers), ...sdkServers(runToolSuites(tooled, bridge, shelf, cwd)) },
         // The hook runs before Claude Code's own permission logic, even for commands it would
         // auto-approve, so the machine owner stays in control of every risky action.
         hooks: {
           PreToolUse: [
             {
               hooks: [
-                async (hookInput) => {
+                withPassed(passed, async (hookInput) => {
                   if (hookInput.hook_event_name !== 'PreToolUse') return {};
                   // It runs now, so a command reads the variables as you have them.
                   if (hookInput.tool_name === 'Bash') vars?.refresh();
                   if (INTERACTIVE.has(hookInput.tool_name)) return {}; // answered in canUseTool
                   const toolInput = (hookInput.tool_input ?? {}) as Record<string, unknown>;
-                  const veto = input.vetTool?.(hookInput.tool_name, toolInput, hookInput.tool_use_id);
+                  await lookAtCall(hookInput.tool_name, toolInput, policy);
+                  const veto = input.vetTool?.(hookInput.tool_name, toolInput, hookInput.tool_use_id) ?? input.toolsHere?.refuses(hookInput.tool_name);
                   if (veto) return verdict('deny', veto);
                   const over = turnOverVeto(hookInput.tool_name, toolInput, input, policy);
                   if (over) return verdict('deny', over);
@@ -458,10 +492,11 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
                   const judged = confined ?? toolInput;
                   const decision = decideTool(hookInput.tool_name, judged, policy);
                   if (decision === 'deny') return verdict('deny', denyReason(hookInput.tool_name, judged, policy));
+                  // The plan file it writes: what the card shows when ExitPlanMode brings no plan text. Asked before the wait below.
+                  const writesPlan = planFileOf(hookInput.tool_name, judged, policy);
                   const before = await input.beforeTool?.(hookInput.tool_name, judged);
                   if (before) return verdict('deny', before);
-                  // The plan file it writes: what the card shows when ExitPlanMode brings no plan text.
-                  planFile = planFileOf(hookInput.tool_name, judged, policy) ?? planFile;
+                  planFile = writesPlan ?? planFile;
                   // A sub-agent is told where its own scratch folder is, so what it makes shows on its page.
                   const scratched = scratchRoot ? withAgentScratch(hookInput.tool_name, judged, hookInput.tool_use_id, scratchRoot) : undefined;
                   // In a worktree, what's kept on purpose is made to outlive the turn (see workspaces/test-procs.ts).
@@ -478,7 +513,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
                   const gone = yes && isChromeTool(hookInput.tool_name) ? await chromeOf(hookInput.session_id).again(hookInput.tool_name) : undefined;
                   if (gone) return verdict('deny', gone);
                   return yes ? allow('Approved by the machine owner.') : verdict('deny', declinedReason(hookInput.tool_name, judged, policy));
-                },
+                }),
               ],
             },
           ],
@@ -534,7 +569,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
         systemPrompt: { type: 'preset', preset: 'claude_code', ...(input.stablePrompt ? { excludeDynamicSections: true } : {}), append: runInstructions(input, opts.bridge.selfName(), opts.agentOf?.(input) ?? input.place?.agent, claudeShellSetup(baseLaunchEnv ?? process.env, compat)) + chromeNote(browser, Boolean(input.chrome)) },
         ...ownerSettings(input),
         ...skills,
-        ...(model ? { model } : {}),
+        ...(model ? { model } : resuming ? { model: byDefault() } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.routing ? { agents: sdkAgents(input.routing) } : {}),
         // Claude Code's own auto-compact follows Beluga's threshold (see shared/context-usage.ts), and zsh-compat.sh.
@@ -542,13 +577,16 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
         ...claudeExecutable(opts.claudePath),
         // Its last words, so a crash says why (see shared/run-failure.ts): read by our own spawn when there is one.
         ...(tracked ? { spawnClaudeCodeProcess: tracked.spawn } : { stderr: keepStderr }),
-        canUseTool: async (toolName, toolInput) => {
+        canUseTool: async (toolName, toolInput, { toolUseID }) => {
           if (toolName === 'AskUserQuestion') return answerQuestion(toolInput);
           if (toolName === 'ExitPlanMode') return reviewPlan(toolInput);
           // The same gate the stdio tool server asks (agent/tool-gate.ts). A directory search is narrowed first.
           const confined = confineSearch(toolName, toolInput, policy);
           const judged = confined ?? toolInput;
+          // Until you answer, it did not pass.
+          passed.drop(toolUseID);
           const denied = await gateTool(toolName, judged, input, policy);
+          if (!denied) passed.pass(toolUseID, toolName, judged);
           return denied ? { behavior: 'deny', message: denied } : { behavior: 'allow', updatedInput: judged };
         },
       };
@@ -568,6 +606,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
           return { behavior: 'deny' as const, message: 'Before asking for approval, call mcp__beluga_board__task_define with the task this plan is for (title, goal in your own words, context, acceptance criteria, decisions, open questions, estimate, priority). Then call ExitPlanMode again.' };
         }
         // Its plan, never the last thing it said: that's a chat line, not the plan (#607).
+        await lookAhead(cwd, [plans, planFile]);
         const answer = await ask({ kind: 'plan', plan: planText(toolInput, plans, planFile) ?? NO_PLAN_TEXT });
         if (answer.kind === 'plan' && answer.approve) {
           input.planTask?.approved();
@@ -632,7 +671,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
           sayOpus = false;
           bridge.standIn?.();
           if (model !== picked) opusAnswers();
-          void q.setModel(model).catch(() => undefined);
+          void q.setModel(model ?? byDefault()).catch(() => undefined);
           report.switched(model);
         }
         // Between turns it starts one now: thinking before its first step counts from here.
@@ -826,12 +865,15 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       };
       const ends = () => ({ stderr, ...(rejectedUntil !== undefined ? { rejectedUntil } : {}), ...(apiError ? { apiError } : {}) });
       // Another subscription's settings, over your settings.json and over settings your flags name.
-      const over = signInEnv ? settingsFor(signInEnv, yourSettings, cwd) : undefined;
+      // In a member's turn on a factory they also leave out the servers the factory's own Claude Code has.
+      const denied = factoryOwnDenied(input, cwd);
+      const over = signInEnv ? settingsFor(signInEnv, yourSettings, cwd, denied) : denied ? settingsWith(yourSettings, cwd, denied) : undefined;
       const start = (): Query => {
         try {
           return query({ prompt: prompts, options: { ...options, ...(over ? { settings: over.file?.file ?? (over.settings as Settings) } : {}) } });
         } catch (err) {
           over?.file?.remove();
+          closeGateway();
           throw err;
         }
       };
@@ -891,6 +933,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
             if (started) turns.read([started]);
             apps?.observe(msg as TrackedMessage);
             recorder.observe(msg as RecorderMessage);
+            if (msg.type === 'user' && Array.isArray(msg.message.content)) for (const block of msg.message.content) if (block.type === 'tool_result') passed.drop(block.tool_use_id);
             if (msg.type === 'user' && msg.parent_tool_use_id === null) {
               for (const e of subagents.user(msg.message.content as never)) input.onEvent('sub', JSON.stringify(e));
               // A command's output that says how far it got (a test run polled in the background): its card shows "137/215".
@@ -940,7 +983,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
               if (!ok && report.standIn !== undefined && msg.subtype === 'success' && msg.api_error_status === 404) {
                 rejectedUntil = fable.withoutOpus();
                 model = picked;
-                void q.setModel(model).catch(() => undefined);
+                void q.setModel(model ?? byDefault()).catch(() => undefined);
                 report.standIn = undefined;
                 bridge.standIn?.();
                 report.switched(model);
@@ -992,6 +1035,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
           if (over?.file) void (proc?.exited ?? Promise.resolve()).then(over.file.remove);
           if (vars) void (proc?.exited ?? Promise.resolve()).then(() => vars.remove());
           live.delete(q);
+          closeGateway();
           recorder.finish(!left && (failed || abortController.signal.aborted));
           finish();
           lingering?.ended();
@@ -1023,11 +1067,11 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       const idle = (async function* () {
         await new Promise(() => undefined);
       })() as AsyncIterable<never>;
-      const q = query({ prompt: idle, options: { cwd: opts.cwd, settingSources: [], ...ownCallEnv(), ...claudeExecutable(opts.claudePath) } });
+      const q = query({ prompt: idle, options: { cwd: opts.cwd, settingSources: [], ...ownCallEnv(), ...claudeExecutable(opts.claudePath), ...shortCallSpawn() } });
       try {
         const timeout = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), USAGE_TIMEOUT_MS).unref());
         const models = await Promise.race([q.supportedModels(), timeout]);
-        return models?.length ? toModelChoices(models) : undefined;
+        return models?.length ? toModelChoices(models, setupModel({ settings: true, subscribed: Boolean(opts.signInEnv?.()) })) : undefined;
       } catch {
         return undefined;
       } finally {
@@ -1046,7 +1090,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
       })() as AsyncIterable<never>;
       const q = query({
         prompt: idle,
-        options: { cwd: opts.cwd, settingSources: [], ...ownCallEnv(), ...claudeExecutable(opts.claudePath) },
+        options: { cwd: opts.cwd, settingSources: [], ...ownCallEnv(), ...claudeExecutable(opts.claudePath), ...shortCallSpawn() },
       });
       const getUsage = (q as unknown as Record<string, unknown>).usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
       try {

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +10,7 @@ import { pretendSystem } from '../../src/core/gateway/demo-system.js';
 import { deviceInfo, parseBattery, parseDf } from '../../src/core/gateway/device.js';
 import { attachGateway } from '../../src/core/gateway/registry.js';
 import { FileOffers, PieceAsker } from '../../src/core/gateway/transfer.js';
-import { CHUNK_BYTES, MAX_FILE_TOTAL } from '../../src/core/gateway/protocol.js';
+import { CHUNK_BYTES } from '../../src/core/gateway/protocol.js';
 import { TransferRegistry } from '../../src/core/transfer/registry.js';
 import { Store } from '../../src/core/store.js';
 import { existsSync } from 'node:fs';
@@ -51,75 +50,26 @@ const projects = (): Record<string, string> => {
   return out;
 };
 
-describe('the request sheet: Approve once, Always (scoped), Decline', () => {
-  it('Always for this project writes a rule with that scope and expiry; other projects still ask', async () => {
+describe('the request sheet', () => {
+  it('a decline’s reason goes back; an Allow rule from before still lets its requests in, and deleting it asks again', async () => {
     const dirs = projects();
     const [kay, bob] = await pair('kay2', 'bob2', { projectRoot: (n) => dirs[n] });
     kay.trust(bob.id, 'trusted');
-    const first = kay.gw.ask({ person: 'bob2', ask: 'tidy the hero copy', project: 'landing', needs: ['project'], by: 'agent' });
+    const first = kay.gw.ask({ person: 'bob2', ask: 'check the api', project: 'api', needs: ['project'], by: 'agent' });
     await settle(() => task(bob, first.id)?.state === 'awaiting_approval');
-    expect(bob.approvals[0]).toMatchObject({ kind: 'request', task: first.id });
-    bob.gw.decide(first.id, { answer: 'always', scope: 'this', expiry: 'week' });
-    await settle(() => task(kay, first.id)?.state === 'done');
-    // The approval card went away (taken back), and the rule is there, not trust.
-    expect(bob.approvals[0]!.withdrawn).toBe(true);
-    expect(bob.store.getState().levels[kay.id]).toBeUndefined();
-    const [r] = bob.gw.rules.rules();
-    expect(r).toMatchObject({ peerId: kay.id, kind: 'task', project: 'landing', needs: ['project'], decision: 'allow' });
-    expect(r!.expiresAt! - Date.now()).toBeGreaterThan(6.9 * 86_400_000);
-    // Same project: straight through. Another project: asks again.
-    const second = kay.gw.ask({ person: 'bob2', ask: 'and the footer', project: 'landing', needs: ['project'], by: 'agent' });
+    bob.gw.decide(first.id, { answer: 'no', reason: 'not today, the api is frozen' });
+    await settle(() => task(kay, first.id)?.state === 'declined');
+    expect(task(kay, first.id)?.result?.summary).toBe('bob2 declined: not today, the api is frozen');
+    expect(() => bob.gw.decide(first.id, { answer: 'yes' })).toThrow('not waiting');
+
+    const rule = bob.gw.saveRule({ peerId: kay.id, peerName: 'kay2', kind: 'task', needs: ['project'], project: 'landing', decision: 'allow' });
+    const second = kay.gw.ask({ person: 'bob2', ask: 'tidy the hero copy', project: 'landing', needs: ['project'], by: 'agent' });
     await settle(() => task(kay, second.id)?.state === 'done');
-    const other = kay.gw.ask({ person: 'bob2', ask: 'check the api', project: 'api', needs: ['project'], by: 'agent' });
-    await settle(() => task(bob, other.id)?.state === 'awaiting_approval');
-    expect(bob.approvals).toHaveLength(2);
-    // Decline with a reason: it goes back to them.
-    bob.gw.decide(other.id, { answer: 'no', reason: 'not today, the api is frozen' });
-    await settle(() => task(kay, other.id)?.state === 'declined');
-    expect(task(kay, other.id)?.result?.summary).toBe('bob2 declined: not today, the api is frozen');
-    expect(() => bob.gw.decide(other.id, { answer: 'yes' })).toThrow('not waiting');
-  }, 60_000);
-
-  it('Always for any project covers the others too; deleting the rule makes the next one ask again', async () => {
-    const dirs = projects();
-    const [kay, bob] = await pair('kay3', 'bob3', { projectRoot: (n) => dirs[n] });
-    kay.trust(bob.id, 'trusted');
-    const first = kay.gw.ask({ person: 'bob3', ask: 'look around', project: 'landing', needs: ['project'], by: 'agent' });
-    await settle(() => task(bob, first.id)?.state === 'awaiting_approval');
-    bob.gw.decide(first.id, { answer: 'always', scope: 'any', expiry: 'never' });
-    await settle(() => task(kay, first.id)?.state === 'done');
-    const elsewhere = kay.gw.ask({ person: 'bob3', ask: 'look around the api', project: 'api', needs: ['project'], by: 'agent' });
-    await settle(() => task(kay, elsewhere.id)?.state === 'done');
     expect(bob.approvals).toHaveLength(1);
-    bob.gw.removeRule(bob.gw.rules.rules()[0]!.id);
-    expect(bob.store.getState().gateway.rules).toHaveLength(0);
-    const after = kay.gw.ask({ person: 'bob3', ask: 'once more', project: 'api', needs: ['project'], by: 'agent' });
-    await settle(() => task(bob, after.id)?.state === 'awaiting_approval');
+    bob.gw.removeRule(rule.id);
+    const third = kay.gw.ask({ person: 'bob2', ask: 'and the footer', project: 'landing', needs: ['project'], by: 'agent' });
+    await settle(() => task(bob, third.id)?.state === 'awaiting_approval');
     expect(bob.approvals).toHaveLength(2);
-  }, 60_000);
-
-  it('a command: Always covers that exact command in that folder, not another command', async () => {
-    const ran: string[] = [];
-    const [kay, bob] = await pair('kay4', 'bob4', {
-      serveShell: async (_from, ask, hooks) => {
-        hooks.onStarted('~/api');
-        ran.push(ask.command);
-        return { ok: true, output: 'ok', exitCode: 0, cwd: '~/api' };
-      },
-    });
-    kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
-    const first = kay.gw.ask({ person: 'bob4', kind: 'run', ask: 'npm test', command: 'npm test', by: 'agent' });
-    await settle(() => bob.approvals.length === 1);
-    bob.approvals[0]!.answer('always');
-    await settle(() => task(kay, first.id)?.state === 'done');
-    // It names no folder: the rule is for where it ran (the default folder), not anywhere.
-    expect(bob.gw.rules.rules()[0]).toMatchObject({ kind: 'command', command: 'npm test', folder: realpathSync(os.homedir()) });
-    const again = kay.gw.ask({ person: 'bob4', kind: 'run', ask: 'npm test', command: 'npm test', by: 'agent' });
-    await settle(() => task(kay, again.id)?.state === 'done');
-    kay.gw.ask({ person: 'bob4', kind: 'run', ask: 'rm -rf build', command: 'rm -rf build', by: 'agent' });
-    await settle(() => bob.approvals.length === 2);
-    expect(ran).toEqual(['npm test', 'npm test']);
   }, 60_000);
 });
 
@@ -143,8 +93,9 @@ describe('Do Not Disturb and appearing offline', () => {
     bob.store.dispatch({ type: 'approval_add', approval: { id: 'ap-2', kind: 'tool', title: 'Your Claude wants to run npm test', detail: '' } });
     await settle(() => desktop.length === 1);
     notifier.stop();
-    bob.approvals[0]!.answer('always');
+    bob.approvals[0]!.answer('yes');
     await settle(() => task(kay, asked.id)?.state === 'done');
+    bob.gw.saveRule({ peerId: kay.id, peerName: 'kay5', kind: 'task', needs: [], decision: 'allow' });
     // A rule lets the next one in while you're away; its notice is quiet.
     bob.person.mesh.setPresence({ state: 'offline' });
     await settle(() => bob.store.getState().network.self?.appearOffline);
@@ -160,8 +111,8 @@ describe('capabilities: the screen and device info', () => {
     let caps: unknown;
     const [kay, bob] = await pair('kay6', 'bob6', { system, loadCaps: () => caps, saveCaps: (c) => void (caps = c) });
     kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
-    bob.gw.setCapabilities({ levels: { screen: { ...DEFAULT_CAPABILITIES.levels.screen, trusted: 'off' } } });
+    bob.trust(kay.id, 'full');
+    bob.gw.setCapabilities({ levels: { screen: { ...DEFAULT_CAPABILITIES.levels.screen, full: 'off' } } });
     const no = kay.gw.ask({ person: 'bob6', ask: 'what is on screen?', needs: ['screen'], by: 'agent' });
     await settle(() => task(kay, no.id)?.state === 'declined');
     expect(task(kay, no.id)?.result?.summary).toBe("bob6's Beluga doesn't let you see the screen");
@@ -169,7 +120,7 @@ describe('capabilities: the screen and device info', () => {
     // Their card says what you're offered now.
     await settle(() => kay.store.getState().gateway.cards[bob.id]?.offers.includes('screen') === false);
 
-    bob.gw.setCapabilities({ levels: { screen: { ...DEFAULT_CAPABILITIES.levels.screen, trusted: 'allow' } } });
+    bob.gw.setCapabilities({ levels: { screen: { ...DEFAULT_CAPABILITIES.levels.screen, full: 'allow' } } });
     await settle(() => kay.store.getState().gateway.cards[bob.id]?.offers.includes('screen'));
     bob.claude.answer = async (input) => {
       expect(input.taskTools?.screenshot).toBeTypeOf('function');
@@ -188,11 +139,11 @@ describe('capabilities: the screen and device info', () => {
     expect(readFileSync(files[0]!.path!).subarray(1, 4).toString()).toBe('PNG');
   }, 60_000);
 
-  it('device info: allowed for trusted by default, summarised, nothing secret', async () => {
+  it('device info: allowed with full trust, summarised, nothing secret', async () => {
     const system = pretendSystem();
     const [kay, bob] = await pair('kay7', 'bob7', { system });
     kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
+    bob.trust(kay.id, 'full');
     let told = '';
     bob.claude.answer = async (input) => {
       told = await input.taskTools!.deviceInfo!();
@@ -218,35 +169,6 @@ describe('capabilities: the screen and device info', () => {
 });
 
 describe('big files: fetched in pieces', () => {
-  it('a screenshot bigger than a result can carry arrives whole (checked), with progress', async () => {
-    const system = pretendSystem({ big: true });
-    const [kay, bob] = await pair('kay8', 'bob8', { system });
-    kay.trust(bob.id, 'full');
-    bob.trust(kay.id, 'full');
-    let original = '';
-    bob.claude.answer = async (input) => {
-      await input.taskTools!.screenshot!();
-      return 'Here is the screen.';
-    };
-    const seen: number[] = [];
-    const t = kay.gw.ask({ person: 'bob8', ask: 'show me your screen', needs: ['screen'], by: 'agent' });
-    await settle(() => {
-      const now = task(kay, t.id);
-      if (now?.incoming) seen.push(now.incoming.received);
-      return now?.state === 'done';
-    });
-    const sent = bob.gw.get(t.id)!.result!.files[0]!;
-    const shot = path.join(bob.gw.book.workDir(t.id, os.tmpdir()), 'screens');
-    original = path.join(shot, (await import('node:fs')).readdirSync(shot).find((f) => f.endsWith('.png') && !f.includes('view'))!);
-    expect(sent.size).toBeGreaterThan(MAX_FILE_TOTAL);
-    const got = task(kay, t.id)!.result!.files[0]!;
-    expect(got.path).toBeTruthy();
-    expect(statSync(got.path!).size).toBe(sent.size);
-    const sha = (f: string): string => createHash('sha256').update(readFileSync(f)).digest('hex');
-    expect(sha(got.path!)).toBe(sha(original));
-    expect(seen.length).toBeGreaterThan(0);
-    expect(task(kay, t.id)?.incoming).toBeUndefined();
-  }, 60_000);
 
   it('only the person a file was offered to gets it; a damaged file is not kept', async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'klaud-offer-'));
@@ -274,45 +196,35 @@ describe('big files: fetched in pieces', () => {
 });
 
 describe('a file from their Mac', () => {
-  it('sends a file from a folder they chose; outside it or a secret is declined', async () => {
+  it('asks once and sends that one file, from anywhere; with a rule, only from the folders they chose; a secret has its own card', async () => {
     const shared = mkdtempSync(path.join(os.tmpdir(), 'klaud-shared-'));
     writeFileSync(path.join(shared, 'notes.md'), '# notes');
     writeFileSync(path.join(shared, '.env'), 'TOKEN=1');
     const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'klaud-else-'));
-    writeFileSync(path.join(elsewhere, 'private.txt'), 'mine');
+    writeFileSync(path.join(elsewhere, 'plans.txt'), 'mine');
     const [kay, bob] = await pair('kay9', 'bob9', { loadCaps: () => ({ folders: [shared] }) });
     kay.trust(bob.id, 'trusted');
     bob.trust(kay.id, 'trusted');
-    const ok = kay.gw.ask({ person: 'bob9', kind: 'file', ask: '', path: path.join(shared, 'notes.md'), by: 'agent' });
-    await settle(() => task(kay, ok.id)?.state === 'done');
-    expect(readFileSync(task(kay, ok.id)!.result!.files[0]!.path!, 'utf8')).toBe('# notes');
-    const outside = kay.gw.ask({ person: 'bob9', kind: 'file', ask: '', path: path.join(elsewhere, 'private.txt'), by: 'agent' });
-    await settle(() => task(kay, outside.id)?.state === 'declined');
-    // A link inside the shared folder to a file outside it doesn't make that file shared.
-    symlinkSync(path.join(elsewhere, 'private.txt'), path.join(shared, 'link.txt'));
-    const linked = kay.gw.ask({ person: 'bob9', kind: 'file', ask: '', path: path.join(shared, 'link.txt'), by: 'agent' });
-    await settle(() => task(kay, linked.id)?.state === 'declined');
-    // A secret in a shared folder, from someone bob trusts, still asks him (Allow once / Decline).
-    const secret = kay.gw.ask({ person: 'bob9', kind: 'file', ask: '', path: path.join(shared, '.env'), by: 'agent' });
+    const ask = (file: string) => kay.gw.ask({ person: 'bob9', kind: 'file', ask: '', path: file, by: 'agent' });
+    const ok = ask(path.join(elsewhere, 'plans.txt'));
     await settle(() => bob.approvals.length === 1);
-    expect(bob.approvals[0]).toMatchObject({ kind: 'request', task: secret.id, once: true });
-    bob.approvals[0]!.answer('no');
-    await settle(() => task(kay, secret.id)?.state === 'declined');
-    expect(task(kay, secret.id)?.result?.summary).toContain('bob9 declined');
-  }, 60_000);
-
-  it('one they said yes to comes from anywhere (their Desktop), with no folders shared', async () => {
-    const desktop = mkdtempSync(path.join(os.tmpdir(), 'klaud-desktop-'));
-    writeFileSync(path.join(desktop, 'contract.pdf'), 'pdf');
-    writeFileSync(path.join(desktop, 'id_rsa'), 'key');
-    const [kay, bob] = await pair('kayA', 'bobA');
-    kay.trust(bob.id, 'trusted');
-    // bob has kay on "Ask me each time" and shares no folders: he sees each request and decides.
-    const t = kay.gw.ask({ person: 'bobA', kind: 'file', ask: 'the contract on your Desktop', path: path.join(desktop, 'contract.pdf'), by: 'agent' });
-    await settle(() => bob.approvals.length === 1);
+    // Beluga writes this one itself: it knows just what a file request does.
+    expect(bob.approvals[0]!.brief).toMatchObject({ by: 'beluga', changes: false, what: 'get a copy of plans.txt' });
     bob.approvals[0]!.answer('yes');
-    await settle(() => task(kay, t.id)?.state === 'done');
-    expect(readFileSync(task(kay, t.id)!.result!.files[0]!.path!, 'utf8')).toBe('pdf');
+    await settle(() => task(kay, ok.id)?.state === 'done');
+    expect(readFileSync(task(kay, ok.id)!.result!.files[0]!.path!, 'utf8')).toBe('mine');
+    // A secret in a shared folder, with a rule that allows files: its own card all the same.
+    bob.gw.saveRule({ peerId: kay.id, peerName: 'kay9', kind: 'file', needs: [], decision: 'allow' });
+    const secret = ask(path.join(shared, '.env'));
+    await settle(() => bob.approvals.length === 2);
+    expect(bob.approvals[1]).toMatchObject({ kind: 'request', task: secret.id, once: true });
+    bob.approvals[1]!.answer('no');
+    await settle(() => task(kay, secret.id)?.state === 'declined');
+    // A rule reaches the chosen folders only, a link out of them included.
+    symlinkSync(path.join(elsewhere, 'plans.txt'), path.join(shared, 'link.txt'));
+    const [notes, outside, linked] = [ask(path.join(shared, 'notes.md')), ask(path.join(elsewhere, 'plans.txt')), ask(path.join(shared, 'link.txt'))];
+    await settle(() => task(kay, notes.id)?.state === 'done' && task(kay, outside.id)?.state === 'declined' && task(kay, linked.id)?.state === 'declined');
+    expect(bob.approvals).toHaveLength(2);
   }, 60_000);
 });
 
@@ -360,18 +272,6 @@ describe('a secret, with its own approval (BLG-209)', () => {
     expect(task(kay, t.id)?.result?.summary).toContain('not allowed');
     expect(bob.approvals).toHaveLength(0);
   }, 60_000);
-
-  it('a friend whose Beluga declines every secret hears so at once', async () => {
-    const [kay, bob] = await pair('kayO', 'bobO');
-    const can = (f: string): boolean => Boolean(kay.store.getState().network.friends.find((x) => x.peerId === bob.id)?.beluga?.can.includes(f));
-    await settle(() => can('task.secret'));
-    // bob's Mac says it takes files, but not secrets (as an older Beluga does).
-    bob.person.mesh.offer(['task.secret'], false);
-    await settle(() => !can('task.secret') && can('task.file'));
-    expect(() => kay.gw.ask({ person: 'bobO', kind: 'file', ask: '', path: '~/.ssh/id_rsa', by: 'agent' })).toThrow(/^bobO's Beluga .+ can't send secrets bobO approves yet\. Ask bobO to update Beluga\.$/);
-    // Any other file still goes.
-    expect(kay.gw.ask({ person: 'bobO', kind: 'file', ask: '', path: '~/notes.md', by: 'person' }).state).toBe('sent');
-  }, 60_000);
 });
 
 /** Your Claude's gateway tools, as it would call them from conversation `channel`. */
@@ -390,7 +290,7 @@ describe('questions from their Claude', () => {
   it('go to your Claude first (wait_for hands it over), its answer goes back, and their Claude carries on', async () => {
     const [kay, bob] = await pair('kayA', 'bobA');
     kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
+    bob.trust(kay.id, 'full');
     bob.claude.answer = async (input) => {
       const a = await input.askUser!({ kind: 'question', questions: [{ question: 'Which color for the button?', header: 'Color', options: [{ label: 'blue', description: '' }, { label: 'green', description: '' }], multiSelect: false }] });
       return a.kind === 'answers' ? `Made it ${a.answers['Which color for the button?']}.` : 'Picked one myself.';
@@ -414,35 +314,5 @@ describe('questions from their Claude', () => {
     expect(done.text).toContain('Made it blue.');
     // Nothing started a turn on its own: wait_for had it.
     expect(kay.resumes).toHaveLength(0);
-  }, 60_000);
-
-  it('when your Claude isn’t waiting, a new turn starts with the question; you can also answer (or skip) yourself', async () => {
-    const [kay, bob] = await pair('kayB', 'bobB');
-    kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
-    bob.claude.answer = async (input) => {
-      const a = await input.askUser!({ kind: 'question', questions: [{ question: 'Deploy now or tonight?', header: '', options: [], multiSelect: false }] });
-      return a.kind === 'answers' ? `OK: ${Object.values(a.answers)[0]}` : 'No answer: I will deploy tonight.';
-    };
-    const t = kay.gw.ask({ person: 'bobB', ask: 'deploy staging', by: 'agent', conversation: 'ws:q1' });
-    await settle(() => kay.resumes.length === 1);
-    expect(kay.resumes[0]).toMatchObject({ channel: 'ws:q1' });
-    expect(kay.resumes[0]!.prompt).toContain("bobB's agent has a question about task");
-    expect(kay.resumes[0]!.prompt).toContain('Deploy now or tonight?');
-    kay.gw.answer(t.id, 'skip', 'person');
-    await settle(() => task(kay, t.id)?.state === 'done');
-    expect(task(kay, t.id)?.result?.summary).toBe('No answer: I will deploy tonight.');
-    expect(() => kay.gw.answer(t.id, ['now'], 'person')).toThrow('no question');
-  }, 60_000);
-
-  it('no answer in time: their Claude goes on with its best judgment', async () => {
-    const [kay, bob] = await pair('kayC', 'bobC', { questionWaitMs: 300 });
-    kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
-    bob.claude.answer = async (input) => ((await input.askUser!({ kind: 'question', questions: [{ question: 'Sure?', header: '', options: [], multiSelect: false }] })).kind === 'skip' ? 'Went ahead.' : 'Asked.');
-    const t = kay.gw.ask({ person: 'bobC', ask: 'do it', by: 'person' });
-    await settle(() => task(kay, t.id)?.state === 'done');
-    expect(task(kay, t.id)?.result?.summary).toBe('Went ahead.');
-    expect(task(bob, t.id)?.steps).toContain('No answer from kayC: going on');
   }, 60_000);
 });

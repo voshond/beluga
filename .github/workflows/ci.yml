@@ -1,6 +1,6 @@
 name: CI
 
-# Every pull request and push to main: the types check and the tests pass on Linux, in two halves.
+# Every pull request and push to main: the types check and the tests pass on Linux, in four parts at once.
 # macOS and Windows run locally (npx vitest run on that machine); their runners were slow and flaky here.
 on:
   pull_request:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/2, 2/2]
+        shard: [1/4, 2/4, 3/4, 4/4]
     name: test (ubuntu-latest, ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -36,7 +36,7 @@ jobs:
       - run: npm ci
         working-directory: packages/mac
       - run: npm run typecheck
-        if: matrix.shard == '1/2'
+        if: matrix.shard == '1/4'
       - run: npm test -- --shard=${{ matrix.shard }}
 
   # The server install (scripts/build-server.mjs, scripts/install.sh): built, installed as people

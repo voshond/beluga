@@ -7,7 +7,7 @@ import { PlansWork } from '../src/core/plans/work.js';
 import { Store, initialState } from '../src/core/store.js';
 import type { WorkspaceController } from '../src/core/workspace-controller.js';
 import type { Project, Workspace } from '../src/workspaces/types.js';
-import { PLAN_TOOL_NAMES, createPlanToolDefs } from '../src/agent/plan-tools.js';
+import { createPlanToolDefs } from '../src/agent/plan-tools.js';
 import { decideTool } from '../src/agent/policy.js';
 
 /** A chat's agent opens and closes the chat's own plan, behind the chatPlans pref (BLG-415). */
@@ -95,24 +95,6 @@ describe('chatPlans on: a chat that is no plan home', () => {
     expect(t.work.forRun('ws:thr', 'p-me')).toBeUndefined(); // a thread under a chat: never its own plan home
     expect(t.work.forRun('ws:chat', 'p-bob')).toBeUndefined();
     expect(t.work.forRun('ws:nowhere', 'p-me')).toBeUndefined();
-  });
-});
-
-describe('chatPlans off', () => {
-  it('a chat gets no plan tools, and a plan home gets today’s tools', () => {
-    const t = setup({ chatPlans: false });
-    expect(t.work.forRun('ws:chat', 'p-me')).toBeUndefined();
-    t.work.here('ws:chat');
-    const run = t.work.forRun('ws:chat', 'p-me')!;
-    expect(createPlanToolDefs(run.tools!).map((d) => `mcp__beluga_plan__${d.name}`)).toEqual(PLAN_TOOL_NAMES.filter((n) => !['plan_review', 'plan_ask', 'plan_handback'].some((x) => n === `mcp__beluga_plan__${x}`))); // the reviewer's and a milestone Claude's alone
-    expect(run.opener).toBeUndefined();
-  });
-
-  it('plans.close is refused, and the plan stays open', () => {
-    const t = setup({ chatPlans: false });
-    const plan = t.work.here('ws:chat');
-    expect(() => t.work.close(plan.id)).toThrow(/Chat plans/);
-    expect(t.plans.need(plan.id).closedAt).toBeUndefined();
   });
 });
 

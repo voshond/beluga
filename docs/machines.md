@@ -292,6 +292,28 @@ its top, after you say yes once. Every other line of it stays as it was.
 To open a computer's folder in an editor, see [Open in Editor](#files) above. A factory is
 reached the same way. See [Factories](factory.md#ssh).
 
+## MCP sign-ins
+
+Sign in to an MCP server from Beluga once, and it works in Claude and Codex on all of your computers. Click **Sign
+In…** beside it (Settings › Agent › **MCP servers**, or the plug under the message box), or let your agent ask.
+
+- **A server that already works stays as it is.** To use one sign-in for it everywhere, choose **••• › Sign In
+  Through Beluga…**.
+- **Your Macs and PCs with the app** share the sign-ins with no ask. A computer without the app gets them only
+  when you say **Keep My Secrets in Sync With …** for it. A factory, a phone and a friend never do.
+- **A server that only one computer has** is there for the same agent on the others too, when it is a web server
+  with no key in its settings. A program stays where it is, and so does a project's server. What a computer has
+  or refuses in its own settings comes first there.
+- **When Beluga can't reach a server,** your agent uses its own sign-in, and the list says so.
+- **••• › Sign Out** signs you out in all your agents and on all your computers, also on one that was off.
+- **Before a computer renews a sign-in,** it asks the others that are on, as many services take a refresh token
+  only once. If a computer renews one and goes to sleep before another hears of it, the others may need you to
+  sign in. They work again by themselves when that computer is back.
+- **Settings › Devices › Share MCP Sign-Ins** turns the sharing off on all of them. Each then keeps the ones made
+  on it. **Settings › Advanced › Use MCP Sign-Ins Through Beluga** turns all of this off.
+
+Beluga never changes the settings or sign-ins of Claude Code and Codex, so they work as before outside Beluga.
+
 ## .env files
 
 ### Your devices with the app
@@ -325,6 +347,9 @@ the project's page) asks with **their names only**:
 for, and **Ask Again** takes it back. Values are never logged, never in an ask, and never on the
 phone. Templates (`.env.example`…) are ordinary files and aren't asked about. Keys, certificates,
 anything in `.ssh` or `.aws`, and Beluga's own files are never sent, whatever you choose.
+
+It asks too when a board task or your agent started the work there. The agent there does not wait for
+your answer. A worktree that an agent on that computer makes by itself is not asked about.
 
 Dropping a file from Finder on a chat that runs on a computer sends it there, a piece at a time
 with its progress in the box. An env file dropped there asks the same way (**Send Once** or
@@ -415,7 +440,38 @@ used going first). Secrets are never kept or copied. Forgetting a computer clear
   it's turned on there if it was on and nothing stands in the way; otherwise it waits there,
   paused, saying why.
 
-Nothing is dropped halfway: until the copy is in, the original stays where it was as it was.
+Nothing is dropped halfway: until the copy is in, the original stays where it was as it was. When the
+link drops during a move of a chat or worktree, Beluga waits up to a minute for it and asks again. A step
+that ran before the link dropped is not done twice. If the other computer goes offline before it can say
+that it archived the old one, the new one stays, and the old one can still be in that computer's list:
+archive it there.
+
+### A project the other computer doesn't have
+
+Beluga looks for the project there by its git address. A project that has the same name and another
+address is never used. If the project is not there, that computer clones it.
+
+A project with no git remote is sent from the computer where it is, when you start work of it there or
+move work of it there. It is the same on a factory.
+
+- **What goes.** Its branches and tags, with their history. From a factory, only the branch that its
+  main folder is on, and the branch of your work.
+- **What stays.** The changes in its main folder that are not committed, files that git ignores, and
+  `.env` files. The changes of a worktree that moves go with that worktree.
+- **Again.** Each computer knows the project by an id, so it is sent once, and work comes back to the
+  project it started from. If a branch has other work there, that work is kept under a second name.
+- **Size.** Up to 64 MB. A project with no commit, a shallow clone and a Plastic project can't be sent.
+
+Both computers need a Beluga that has this. If a computer has no access to the project's git remote, the
+move stops and says so.
+
+### Mention a project
+
+Mention a project in a chat on another computer of yours ("in @transkribe fix the readme") and it goes
+there first, as on a factory. If you have commits that are not pushed or changes that are not
+committed, that computer gets them too. See
+[Your version of a project](factory.md#your-version-of-a-project). It is all yours, so a copy of the
+project that is there already is brought forward, and never over other work in it.
 
 ## Your whales follow you
 
@@ -426,6 +482,16 @@ show the same in a moment. A computer that was off catches up when it's back.
 - **Each run happens once.** Your linked computers pick one to run each scheduled time and each
   event (see What still has one runner). When that one sleeps, the next one takes over, and a slot
   that already ran is never run again.
+- **You choose the order.** **Where my whales run**, at the end of the Pod page, lists your computers and
+  the factories you are in. The first one that is on runs them. Drag a row, use the arrow keys on its
+  handle, or **Move Up** and **Move Down** in its **•••**. Until you change the list, Beluga picks by itself.
+  A computer that was off takes its place again after a minute. Every computer that keeps the whale needs
+  this version of Beluga; until then Beluga picks as before.
+- **One whale can differ.** Under **Where I live** on its page, **Runs on** has your list, another place
+  first, or one place only. An older Beluga ignores that.
+- **Why one can't run somewhere.** Each place says how many of your whales can run there. Click **Fix…** to
+  see the others: the reason, the whales it is about, and a button that helps when something does. "May need"
+  is a guess: it never stops a whale.
 - **Its project, there.** A whale's project is found on the other computer by its git origin,
   else by its name. When the project isn't there, the whale still shows there and says **Its
   project … isn't on the Mac: your other computers run it**. It never runs there until you add
@@ -487,6 +553,39 @@ and nobody picks one: friends see one of you, whichever of your computers is awa
   as it did, and the account's address from before stays with it until it's updated; your updated
   computers run beside it at their own addresses.
 
+### One board on all your computers
+
+A repository on two of your computers is one board, with a team-up or without one (BLG-1901,
+`src/core/team/board-sync.ts` and `own-board.ts`).
+
+- **What is shared.** Every task of the project: its title, status, brief, comments and number, and if
+  it is private, archived or deleted. A change on one computer shows on the others at once.
+- **Which projects.** Projects match by their git origin, on any host, or by their Plastic repository.
+  A project with no origin is not matched: two folders with the same name can be different projects.
+  Its tasks on another computer still show under the board, in **Tasks on your computers**. When two
+  projects on one computer have the same repository, one of them carries the shared board.
+- **A project that only another computer has.** Its board is in the board switcher and in Work's
+  sidebar, with that computer's mark, and it opens on that computer (BLG-1908). While the computer is
+  offline, you see the board as it last was. A board that can't open says why
+  (`packages/mac/src/tasks/board-page.ts`).
+- **Where a task runs.** A card, its row and its page say it: "On Mac mini", or "Working on Mac mini"
+  while its agent works there. A task that computer started on a factory says the factory's name.
+  Worktrees, branches, pull requests and proof files stay on their own computer.
+- **A computer that was off.** Your computers compare their boards when they link up. A task deleted
+  while the network was off is deleted on the others too.
+- **Tasks from before.** All tasks from both computers are kept. When two have the same number, the
+  older task keeps it, and the other gets the next free number.
+- **Private tasks.** They go to your own computers only. Their words are kept in a separate file
+  (`own-board.json`), never in the copy that teammates get.
+- **Teaming up later.** Teammates get the open board. They don't get private tasks, or tasks that you
+  archived or deleted before the team-up. One limit: if you make a task private while
+  another computer of yours is off, that computer still has the open version until the two link up. When you leave a team, your tasks stay, and your computers
+  keep the board in step.
+- **An older Beluga.** A computer of yours on an older version shares only the boards of teamed
+  projects, as before. Update it to share the rest.
+- **A factory is not one of your computers.** It has its own board. Its tasks for the same project show
+  in **Tasks on your computers**, with the factory's name.
+
 ### Team-ups on all your computers
 
 A team-up belongs to your account, not to one computer (BLG-1484). Every computer of yours with the
@@ -498,8 +597,8 @@ charge of the others.
   without it knows the team-up, and shows nothing for it.
 - **Your computers keep it in step.** Who you teamed up with, offers, Not Now, who left, who's on
   each team, and what your friends' Macs said they have, stay the same on every computer of yours
-  (the `team` store, `src/core/team/account.ts`). Each repository's board does too (a store per
-  repository, `src/core/team/board-sync.ts`): a task changed on one computer reaches your teammates
+  (the `team` store, `src/core/team/account.ts`). Each repository's board does too (see
+  [One board on all your computers](#one-board-on-all-your-computers)): a task changed on one computer reaches your teammates
   from it, and your other computers from it as well. Your computers compare when they link up, so
   one that was asleep catches up.
 - **A friend's message finds the right computer.** A friend's Mac sends to whichever computer of
@@ -545,7 +644,8 @@ itself, terminals included; nothing to reload.
 
 - **Messages wait for it.** A message you send to its conversation while it's offline waits above
   the message box as **Waiting for <computer>**, with **Cancel**. It sends itself, in order, when the
-  computer is back, also after this Mac restarts. Up to 50 messages wait for each computer. Other
+  computer is back, also after this Mac restarts. If the link drops as it goes, it is sent again, and
+  the chat there shows it once. Up to 50 messages wait for each computer. Other
   actions (stop, approve, git) say at once that the computer can't be reached.
 - **Waking it.** When a computer on the same network doesn't answer, Beluga sends it a Wake-on-LAN
   packet, then asks again. A Mac wakes for it with **Wake for network access** on (System Settings ›

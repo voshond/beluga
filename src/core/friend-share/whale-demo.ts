@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import type { Mesh } from '../../net/mesh/mesh.js';
 import { type WhaleDef, readDef, wireDef } from '../sentinel/whale-def.js';
+import { lackedAfter } from './whale-give.js';
 import { type WhaleMsg, isWhaleMsg, parseShareFrame } from './protocol.js';
 
 /**
  * The demo's friends with a whale to share: each accepts yours after a moment, and with `offers` one of
- * theirs waits for your yes. Once you accept, it brings back what it found on their computer.
+ * theirs waits for your yes: one for both of you, or (`clone`) one to be yours alone. Once you accept, it brings back what it found on their computer.
  */
 
 const DEF: WhaleDef = readDef({
@@ -23,13 +24,25 @@ const DEF: WhaleDef = readDef({
   paused: false,
 });
 
+/** One to be yours alone, with a place to fill in. */
+const CLONE: WhaleDef = readDef({
+  name: 'Morning mail',
+  icon: 'eye',
+  look: { name: 'Mellow Fitz', species: 'narwhal', tint: 'lilac', manner: 'careful' },
+  trigger: { kind: 'schedule', every: 'day', at: '08:00', missed: 'catch-up' },
+  steps: [{ kind: 'claude', id: 'st-read', name: 'Read the mail', prompt: 'Read the new mail of [your email address]. List only what I must act on, most urgent first.', where: 'mac' }],
+  access: 'look',
+  limits: { minutes: 30, pauseAfter: 3 },
+  paused: true,
+});
+
 const REPORT = `Two changes went live since yesterday, and one waits
 
 - **Refunds in one step.** Support no longer needs the second screen.
 - **Faster checkout.** The payment page opens in half the time.
 - *Invoices as PDF* is merged and goes out with the next deploy.`;
 
-export function demoWhaleFriend(mesh: Mesh, you: string, pace: number, offers: boolean): () => void {
+export function demoWhaleFriend(mesh: Mesh, you: string, pace: number, offers: false | 'mirror' | 'clone'): () => void {
   const timers = new Set<NodeJS.Timeout>();
   const later = (ms: number, fn: () => void): void => {
     const t = setTimeout(() => (timers.delete(t), fn()), ms * pace);
@@ -37,7 +50,7 @@ export function demoWhaleFriend(mesh: Mesh, you: string, pace: number, offers: b
     t.unref();
   };
   const send = (m: WhaleMsg): void => void mesh.sendShare(you, { f: randomBytes(9).toString('base64url'), m });
-  const here = (id: string, more: object = {}): void => send({ k: 'whale_here', id, n: Date.now(), state: 'here', saw: Date.now(), can: true, ...more });
+  const here = (id: string, more: object = {}): void => send({ k: 'whale_here', id, n: Date.now(), state: 'here', saw: Date.now(), can: true, answers: true, lacks: [...lacks], ...more });
   const mine = `wh_demo${mesh.peerId.slice(0, 12)}`;
   const report = (id: string): void => {
     const at = Date.now();
@@ -45,6 +58,8 @@ export function demoWhaleFriend(mesh: Mesh, you: string, pace: number, offers: b
     const files = { 'report.md': REPORT, 'step-3.txt': REPORT };
     send({ k: 'whale_part', id, pack: randomBytes(9).toString('base64url'), i: 0, of: 1, data: JSON.stringify({ v: 1, history: false, run: { run, files, documents: {}, without: [], said: [] }, numbers: [] }) });
   };
+  /** What of a whale of yours it lacks here, until you share it. */
+  let lacks: readonly string[] = [];
   const offered = randomBytes(9).toString('base64url');
   let taken = false;
   const onShare = (from: string, raw: unknown): void => {
@@ -53,6 +68,11 @@ export function demoWhaleFriend(mesh: Mesh, you: string, pace: number, offers: b
     if (!frame || !('m' in frame) || !isWhaleMsg(frame.m)) return;
     mesh.sendShare(you, { ack: frame.f });
     const { m } = frame;
+    if (m.k === 'whale_offer') lacks = lackedAfter(readDef(m.def), m.gives ?? []);
+    if (m.k === 'whale_gives') {
+      lacks = lacks.filter((n) => !m.vars.some((v) => v.name === n));
+      here(m.id);
+    }
     if (m.k === 'whale_offer') later(1_200, () => (send({ k: 'whale_answer', id: m.id, yes: true }), later(300, () => here(m.id))));
     else if (m.k === 'whale_def') send({ k: 'whale_def', id: m.id, def: m.def, stamps: m.stamps, uses: true });
     else if (m.k === 'whale_part') send({ k: 'whale_got', id: m.id, pack: m.pack });
@@ -68,14 +88,18 @@ export function demoWhaleFriend(mesh: Mesh, you: string, pace: number, offers: b
       const says = (): void => (send({ k: 'whale_here', id: m.id, n: Date.now(), state: 'here', alone: true, tz: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' }), later(30_000 / pace, says));
       says();
       later(1_500, () => report(m.id));
-    } else if (m.k === 'whale_run') later(1_500, () => report(m.id));
+    } else if (m.k === 'whale_run') {
+      const says = (going: boolean): void => send({ k: 'whale_here', id: m.id, n: Date.now(), state: 'here', alone: true, going, answers: true });
+      says(true);
+      later(6_000, () => (says(false), report(m.id)));
+    }
   };
   mesh.on('share', onShare);
   if (offers) {
     // Said again until it is taken, as a real one is.
     const offer = (): void => {
       if (taken) return;
-      mesh.sendShare(you, { f: offered, m: { k: 'whale_offer', id: mine, def: wireDef(DEF), stamps: {}, at: Date.now() } });
+      mesh.sendShare(you, { f: offered, m: offers === 'clone' ? { k: 'whale_clone', id: mine, def: wireDef(CLONE), at: Date.now() } : { k: 'whale_offer', id: mine, def: wireDef(DEF), stamps: {}, at: Date.now() } });
       later(1_000, offer);
     };
     later(2_500, offer);

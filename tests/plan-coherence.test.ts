@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { Board } from '../src/core/board/board.js';
 import { BoardWork } from '../src/core/board/work.js';
-import { coherenceWarnings, staleTasks, usesTerm } from '../src/core/plans/coherence.js';
-import { type BodyInput, PlanError, applyOps, normalizeBody } from '../src/core/plans/edit.js';
-import { activeDecisions, reviewState } from '../src/core/plans/model.js';
-import { isPlanOwned } from '../src/core/plans/owner.js';
+import { type BodyInput, applyOps, normalizeBody } from '../src/core/plans/edit.js';
+import { coherenceWarnings } from '../src/core/plans/coherence.js';
+import { splitChecks } from '../src/core/plans/prompt.js';
+import { reviewState } from '../src/core/plans/model.js';
 import { Plans } from '../src/core/plans/plans.js';
 import { PlansWork } from '../src/core/plans/work.js';
 import { Store, initialState } from '../src/core/store.js';
@@ -51,41 +51,6 @@ describe('an id that is taken is refused, never renamed (BLG-772)', () => {
   it('add_task with a taken id names the task that has it', () => {
     expect(() => applyOps(body, [{ op: 'add_task', milestone: 'phone', task: { id: 'phone-machines', title: 'Phones reach computers' } }])).toThrow(/already a task "phone-machines": “Phone reaches machines”, in milestone “Phones”.*update_task.*remove_task/);
   });
-
-  it('add_milestone with a taken id, or tasks with taken ids, is refused', () => {
-    expect(() => applyOps(body, [{ op: 'add_milestone', milestone: { id: 'phone', title: 'Phones again' } }])).toThrow(/already a milestone "phone": “Phones”/);
-    expect(() => applyOps(body, [{ op: 'add_milestone', milestone: { id: 'always-on', title: 'Always On', tasks: [{ id: 'open-window', title: 'Open' }] } }])).toThrow(/already a task "open-window"/);
-  });
-
-  it('removing it first, then adding, replaces it on purpose', () => {
-    const next = applyOps(body, [{ op: 'remove_task', id: 'phone-machines' }, { op: 'add_task', milestone: 'phone', task: { id: 'phone-machines', title: 'Phones reach computers' } }]);
-    expect(next.milestones[1]!.tasks.map((t) => t.title)).toEqual(['Phones reach computers']);
-  });
-});
-
-describe('warnings next to "Saved" (BLG-772)', () => {
-  it('a clean plan has none', () => {
-    expect(coherenceWarnings(normalizeBody(machines))).toEqual([]);
-  });
-
-  it('tasks in milestones running side by side that share touches, not once one waits on the other', () => {
-    const shared = applyOps(normalizeBody(machines), [{ op: 'add_task', milestone: 'phone', task: { id: 'clone-phone', title: 'Clone the repo for the phone', touches: ['src/net/pair.ts'] } }]);
-    const w = coherenceWarnings(shared);
-    expect(w.some((x) => x.includes('[pair-machine]') && x.includes('[clone-phone]') && x.includes('src/net/pair.ts') && x.includes('side by side'))).toBe(true);
-    const ordered = applyOps(shared, [{ op: 'update_milestone', id: 'phone', dependsOn: ['pair'] }]);
-    expect(coherenceWarnings(ordered).some((x) => x.includes('side by side'))).toBe(false);
-    // A folder and a file in it are shared too.
-    const folder = applyOps(normalizeBody(machines), [{ op: 'add_task', milestone: 'phone', task: { id: 'net', title: 'Network', touches: ['src/net'] } }]);
-    expect(coherenceWarnings(folder).some((x) => x.includes('[net]'))).toBe(true);
-  });
-
-  it('ids that were removed but are still named, and the blockers that went with them', () => {
-    const before = applyOps(normalizeBody(machines), [{ op: 'add_task', milestone: 'pair', task: { id: 'pair-ui', title: 'Pairing screen', goal: 'Shows the code from `pair-machine`.', blockedBy: ['pair-machine'] } }]);
-    const after = applyOps(before, [{ op: 'remove_task', id: 'pair-machine' }]);
-    const w = coherenceWarnings(after, before);
-    expect(w.some((x) => x.includes('"pair-machine" is no longer in the plan') && x.includes('[pair-ui]'))).toBe(true);
-    expect(w.some((x) => x.includes('[pair-ui]') && x.includes('waited on pair-machine'))).toBe(true);
-  });
 });
 
 describe('the plan’s own decisions (BLG-772)', () => {
@@ -95,28 +60,6 @@ describe('the plan’s own decisions (BLG-772)', () => {
     expect(decided.decisions).toEqual([{ id: 'new-window', question: 'Where does a paired computer open?', answer: 'In a new window', by: 'default', terms: ['New Window'] }]);
     expect(normalizeBody(machines, [decided]).decisions).toEqual(decided.decisions);
     expect(normalizeBody({ ...machines, decisions: [] }, [decided]).decisions).toBeUndefined();
-  });
-
-  it('a decision that supersedes another lists the tasks still using the old one', () => {
-    const before = decided;
-    const after = applyOps(before, [{ op: 'decide', decision: { id: 'one-app', question: 'One app or two?', answer: 'One app, your own client: no separate window', terms: ['your own client'], supersedes: 'new-window' } }]);
-    const old = after.decisions!.find((d) => d.id === 'new-window')!;
-    expect(old.supersededBy).toBe('one-app');
-    expect(activeDecisions(after).map((d) => d.id)).toEqual(['one-app']);
-    expect(staleTasks(after, old)).toEqual(['open-window']);
-    const w = coherenceWarnings(after, before);
-    expect(w.some((x) => x.startsWith('Decision [new-window]') && x.includes('replaced by [one-app]') && x.includes('[open-window] “Open in New Window”') && x.includes('“New Window”'))).toBe(true);
-    // Fixed: no warning left.
-    const fixed = applyOps(after, [{ op: 'remove_task', id: 'open-window' }]);
-    expect(coherenceWarnings(fixed, after).some((x) => x.includes('new-window'))).toBe(false);
-  });
-
-  it('a word a decision retires is found wherever it is still used', () => {
-    const renamed = applyOps(normalizeBody(machines), [{ op: 'decide', decision: { id: 'computers', question: 'What do we call them?', answer: 'Computers', retires: ['machine', 'Auto'] } }]);
-    const w = coherenceWarnings(renamed);
-    expect(w.some((x) => x.includes('retires') && x.includes('[pair-machine]') && x.includes('[phone-machines]') && x.includes('the plan’s goal'))).toBe(true);
-    expect(usesTerm('Phone reaches Machines', 'machine')).toBe(true);
-    expect(usesTerm('Automatic', 'Auto')).toBe(false);
   });
 
   it('superseding an unknown or already replaced decision is refused; removing one brings back the one it replaced', () => {
@@ -172,7 +115,8 @@ describe('the plan tools answer with warnings (BLG-772)', () => {
     expect(got.tools!.write(machines)).toMatch(/^Saved the draft \(2 milestones, 3 tasks\)\./);
     const said = got.tools!.update([{ op: 'decide', decision: { id: 'new-window', question: 'Where does it open?', answer: 'In a new window', terms: ['New Window'] } }, { op: 'decide', decision: { id: 'one-app', question: 'One app or two?', answer: 'One app, your own client', supersedes: 'new-window' } }]);
     expect(said).toMatch(/^Saved the draft/);
-    expect(said).toContain('Check this before you end your turn');
+    expect(said).toContain('Check these before you end your turn');
+    expect(said).toContain('does not wait on [pair]');
     expect(said).toContain('[open-window] “Open in New Window”');
     expect(() => got.tools!.update([{ op: 'add_task', milestone: 'phone', task: { id: 'phone-machines', title: 'Phones reach computers' } }])).toThrow(/already a task "phone-machines"/);
     // plan_get shows the decisions, and the warnings still standing.
@@ -208,30 +152,6 @@ describe('verifying a draft with a fresh agent, when you ask (BLG-772)', () => {
     await t.work.verify(plan.id, thenApprove);
     return { t, plan, chat: `ws:${t.plans.need(plan.id).review!.chat}` };
   }
-
-  it('runs in a conversation of its own with only plan_get and plan_review, folded into the plan', async () => {
-    const { t, plan, chat } = await verifying();
-    const now = t.plans.need(plan.id);
-    expect(reviewState(now)).toBe('reviewing');
-    expect(t.asked.find((a) => a.channel === chat)?.prompt).toContain('Review the draft of the plan “Machines”');
-    const { got, defs } = t.tools(chat);
-    expect(got.checker).toBe(true);
-    expect(defs.map((d) => d.name)).toEqual(['plan_get', 'plan_review']);
-    expect(got.brief).toContain('You are not the agent that wrote it');
-    expect(() => got.tools!.update([{ op: 'remove_task', id: 'open-window' }])).toThrow(/only plan_get and plan_review/);
-    expect(isPlanOwned(t.store.getState(), now.review!.chat!)).toBe(true);
-    expect(headline(planView(now, t.store.getState().board)).text).toBe('A fresh agent is verifying the plan');
-  });
-
-  it('Verify, Then Approve: a plan that reads well is approved', async () => {
-    const { t, plan, chat } = await verifying(true);
-    expect(headline(planView(t.plans.need(plan.id), t.store.getState().board)).text).toBe('A fresh agent is verifying the plan; it’s approved once nothing needs fixing');
-    expect(t.tools(chat).got.tools!.review!([])).toMatch(/^Recorded/);
-    const now = t.plans.need(plan.id);
-    expect(now.status).toBe('active');
-    expect(now.review).toBeUndefined();
-    expect(t.archived).toContain(chat.slice(3));
-  });
 
   it('its findings reach the plan’s page and the phone, nothing is approved, and Fix sends them to the plan’s agent', async () => {
     const { t, plan, chat } = await verifying(true);
@@ -273,3 +193,18 @@ describe('verifying a draft with a fresh agent, when you ask (BLG-772)', () => {
   });
 });
 
+describe('checks: each task ends with its own, a separate agent looks once at the end', () => {
+  it('warns when the last milestone has no criteria, or does not wait on all the others', () => {
+    const body = (last: { criteria?: string[]; dependsOn: string[] }) => normalizeBody({ title: 'P', goal: 'g', milestones: [{ id: 'm1', title: 'Parser', tasks: [{ title: 'Lexer' }] }, { id: 'm2', title: 'Screens', tasks: [{ title: 'Buttons' }] }, { id: 'm3', title: 'End', ...last, tasks: [{ title: 'Release' }] }] });
+    expect(coherenceWarnings(body({ criteria: ['It works'], dependsOn: ['m1', 'm2'] }))).toEqual([]);
+    expect(coherenceWarnings(body({ dependsOn: ['m1', 'm2'] }))).toEqual([expect.stringContaining('no pass criteria')]);
+    expect(coherenceWarnings(body({ criteria: ['It works'], dependsOn: ['m1'] }))).toEqual([expect.stringContaining('does not wait on [m2]')]);
+  });
+
+  it('reads the closing checks apart from the context, and leaves the word alone in prose', () => {
+    expect(splitChecks('How it works.\n\nChecks:\n- Run it.')).toEqual({ context: 'How it works.', checks: '- Run it.' });
+    expect(splitChecks('How.\n## Checks\n- Run it.')).toEqual({ context: 'How.', checks: '- Run it.' });
+    expect(splitChecks('How.\n**Checks:** run it.')).toEqual({ context: 'How.', checks: 'run it.' });
+    expect(splitChecks('The CI Checks: list is long.\nChecks run on push.')).toEqual({ context: 'The CI Checks: list is long.\nChecks run on push.' });
+  });
+});

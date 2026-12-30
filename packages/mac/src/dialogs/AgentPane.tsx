@@ -16,6 +16,7 @@ import { AutopilotWaitSettings } from './AutopilotWaitSettings.js';
 import { BackgroundModelsSettings } from './BackgroundModelsSettings.js';
 import { BuildWithSettings } from './BuildWithSettings.js';
 import { LocalModelsSettings } from './LocalModelsSettings.js';
+import { MacPermissions } from './MacPermissions.js';
 import { McpSettings } from './McpSettings.js';
 import { PlanDefaultsSettings } from './PlanDefaultsSettings.js';
 import { SubscriptionsSettings } from './SubscriptionsSettings.js';
@@ -135,6 +136,7 @@ export function AgentPane() {
       </Group>
       {runtime === 'claude' ? <BackgroundModelsSettings /> : null}
       <BuildWithSettings />
+      <MacPermissions />
       <AutopilotWaitSettings />
       <PlanDefaultsSettings />
       <UsageLimitSettings />

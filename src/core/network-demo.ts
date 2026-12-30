@@ -67,7 +67,7 @@ export async function startDemoNetwork(store: Store, name: string): Promise<Netw
   const friend = (n: string): Promise<Mesh> => Mesh.start({ identity: generateIdentity(), name: n, dir: path.join(base, n), ...where });
   const [bob, mia] = await Promise.all([friend('bob'), friend('mia')]);
   // Their Macs say they open shared projects and worktrees, so the Share sheets can share with them.
-  for (const m of [bob, mia]) m.offer([...SHARE_FEATURES, 'share.whale'], true);
+  for (const m of [bob, mia]) m.offer([...SHARE_FEATURES, 'share.whale', 'share.whale.clone'], true);
   const me = await startNetwork({ store, identity: generateIdentity(), name, dir: path.join(base, 'me'), ...where });
   const meId = me.mesh.peerId;
   await me.mesh.accept((await bob.createInvite()).link);
@@ -102,12 +102,18 @@ export async function startDemoNetwork(store: Store, name: string): Promise<Netw
     if (await until(() => bob.conversation(launch).some((m) => m.id === copy.id)) && !stopped) bob.react(launch, copy.id, '👀');
   }).catch(() => undefined);
 
-  // Both accept a whale you share. BELUGA_DEMO_SCENE=whale (BLG-1825): bob shares one with you.
-  const whales = [demoWhaleFriend(bob, meId, pace, belugaEnv('DEMO_SCENE') === 'whale'), demoWhaleFriend(mia, meId, pace, false)];
+  // Both accept a whale you share. BELUGA_DEMO_SCENE=whale (BLG-1825): bob shares one with you, and mia gives you one of your own.
+  const whales = [demoWhaleFriend(bob, meId, pace, belugaEnv('DEMO_SCENE') === 'whale' && 'mirror'), demoWhaleFriend(mia, meId, pace, belugaEnv('DEMO_SCENE') === 'whale' && 'clone')];
 
   // Their Claudes answer your Claude's tasks (core/gateway/demo.ts). You trust bob; mia asks you each time.
   const responders = { bob: demoResponder(bob, 'bob', meId, base), mia: demoResponder(mia, 'mia', meId, base) };
-  store.dispatch({ type: 'remembered', people: { ...store.getState().remembered, [bob.peerId]: { name: 'bob', trust: 'trusted' } } });
+  // The demo saves nothing, and the saved list is read again now and then: bob goes back on it each time.
+  const trustBob = (): void => {
+    if (store.getState().remembered[bob.peerId]) return;
+    store.dispatch({ type: 'remembered', people: { ...store.getState().remembered, [bob.peerId]: { name: 'bob', trust: 'trusted' } } });
+  };
+  const offTrust = store.subscribe(trustBob);
+  trustBob();
 
   // BELUGA_DEMO_SCENE=people (screenshots of BLG-210): a channel with someone offline and a secret waiting on you.
   let ata: Mesh | undefined;
@@ -177,6 +183,7 @@ export async function startDemoNetwork(store: Store, name: string): Promise<Netw
     mesh: me.mesh,
     stop: async () => {
       stopped = true;
+      offTrust();
       stopTeam?.();
       for (const off of [...boards, ...whales]) off();
       callers.stop();

@@ -111,7 +111,7 @@ describe('questions: once each, a few per task, and your answer seen first', () 
   it('a replayed or answered question isn’t asked again; past the limit they’re told to go on', async () => {
     const [kay, bob] = await pair('fixB1', 'fixB2');
     kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
+    bob.trust(kay.id, 'full');
     bob.claude.hold();
     const t = kay.gw.ask({ person: 'fixB2', ask: 'a long job', by: 'person' });
     await settle(() => task(kay, t.id)?.state === 'working');
@@ -144,7 +144,7 @@ describe('questions: once each, a few per task, and your answer seen first', () 
 
   it('your Claude’s answer goes straight out only for a task you saw (Ask on the card)', async () => {
     const [kay, bob] = await pair('fixC1', 'fixC2');
-    bob.trust(kay.id, 'trusted');
+    bob.trust(kay.id, 'full');
     let answer: string[] = [];
     bob.claude.answer = async (input) => {
       const a = await input.askUser!({ kind: 'question', questions: ['Which branch?', 'Which tag?'].map((question) => ({ question, header: '', options: [], multiSelect: false })) });
@@ -164,38 +164,14 @@ describe('questions: once each, a few per task, and your answer seen first', () 
 });
 
 describe('nothing left hanging when the disk says no', () => {
-  // Not on Windows: chmod can’t make a file unwritable on Windows.
-  it.skipIf(process.platform === 'win32')('a result that can’t be saved ends the task (failed), saying why', async () => {
-    const [kay, bob] = await pair('fixD1', 'fixD2');
-    kay.trust(bob.id, 'trusted');
-    bob.trust(kay.id, 'trusted');
-    const shared = scratch('d-shared');
-    writeFileSync(path.join(shared, 'notes.md'), '# n');
-    bob.claude.answer = async (input) => {
-      writeFileSync(path.join(input.place!.cwd, 'out.md'), 'hello');
-      return `Here.\n\n\`\`\`klaud-result\n{"files": ["${path.join(input.place!.cwd, 'out.md')}"]}\n\`\`\``;
-    };
-    // Where kay's files go is blocked by a file of the same name.
-    const dir = path.dirname(path.dirname(kay.gw.book.workDir('t_probeprobe1', '')));
-    writeFileSync(path.join(dir, 'files'), 'not a folder');
-    const t = kay.gw.ask({ person: 'fixD2', ask: 'write it', by: 'agent' });
-    await settle(() => task(kay, t.id)?.state === 'failed');
-  }, 60_000);
-
   // Not on Windows: chmod can’t make a file unreadable on Windows.
-  it.skipIf(process.platform === 'win32')('Always whose rule can’t be saved fails (doesn’t hang); a file that can’t be read fails too', async () => {
-    const blocker = path.join(scratch('d-rules'), 'a-file');
-    writeFileSync(blocker, 'x');
+  it.skipIf(process.platform === 'win32')('a file that can’t be read fails (doesn’t hang)', async () => {
     const shared = scratch('d-shared2');
     writeFileSync(path.join(shared, 'locked.txt'), 'secret-ish');
     chmodSync(path.join(shared, 'locked.txt'), 0o000);
-    const [kay, bob] = await pair('fixE1', 'fixE2', {}, { rulesFile: path.join(blocker, 'rules.json'), loadCaps: () => ({ folders: [shared] }) });
+    const [kay, bob] = await pair('fixE1', 'fixE2', {}, { loadCaps: () => ({ folders: [shared] }) });
     kay.trust(bob.id, 'trusted');
-    const t = kay.gw.ask({ person: 'fixE2', ask: 'hello', by: 'agent' });
-    await settle(() => bob.approvals.length === 1);
-    bob.approvals[0]!.answer('always');
-    await settle(() => task(kay, t.id)?.state === 'failed');
-    bob.trust(kay.id, 'trusted');
+    bob.trust(kay.id, 'full');
     const f = kay.gw.ask({ person: 'fixE2', kind: 'file', ask: '', path: path.join(shared, 'locked.txt'), by: 'agent' });
     await settle(() => task(kay, f.id)?.state === 'failed');
     chmodSync(path.join(shared, 'locked.txt'), 0o600);
@@ -212,7 +188,6 @@ describe('rules: their scope is what it says', () => {
     expect(saved.folder).toBe(real);
     expect(realFolder('~/', os.homedir())).toBe(realpathSync.native(os.homedir()));
     expect(() => book.save({ peerId: 'kay-peer-00001', peerName: 'kay', kind: 'command', needs: [], decision: 'allow' })).toThrow('needs a folder or a project');
-    expect(() => book.remember({ peerId: 'kay-peer-00001', kind: 'command', needs: ['shell'], command: 'ls' }, 'kay', { scope: 'any', command: 'any', expiry: 'never' })).toThrow('needs a folder or a project');
     // Narrowing is fine anywhere.
     expect(book.save({ peerId: 'kay-peer-00001', peerName: 'kay', kind: 'command', needs: [], decision: 'decline' }).decision).toBe('decline');
   });
@@ -242,7 +217,7 @@ describe('before anything is said or kept', () => {
     const t = kay.gw.ask({ person: 'fixF2', ask: 'hi', by: 'agent' });
     await settle(() => task(kay, t.id)?.state === 'declined');
     expect(bob.gw.book.all()).toHaveLength(0);
-    bob.trust(kay.id, 'trusted');
+    bob.trust(kay.id, 'full');
     const unknown = kay.gw.ask({ person: 'fixF2', ask: 'look', project: 'secret-plans', needs: ['project'], by: 'agent' });
     await settle(() => task(kay, unknown.id)?.state === 'declined');
     expect(task(kay, unknown.id)?.result?.summary).toBe("That isn't available on fixF2's computer");

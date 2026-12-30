@@ -28,14 +28,10 @@ describe('buildCommitAppend', () => {
 });
 
 describe('runInstructions: a worktree run carries its open PR', () => {
-  const input = (place: Partial<AgentPlace> = {}, more: Partial<AgentRunInput> = {}): AgentRunInput =>
-    ({ prompt: 'hi', requesterName: 'kay', viaAgent: false, context: [], scope: 'full', env: { KLAUD_WORKTREE: '/wt' }, place: { cwd: '/wt', additionalDirectories: [], autoEdit: true, onSession: () => undefined, ...place }, ...more }) as unknown as AgentRunInput;
-
-  it('pushes to the open PR in a worktree, and not without one', () => {
-    expect(runInstructions(input({ openPr: open() }), 'kay')).toContain('git push origin beluga/inline-component-preview');
-    expect(runInstructions(input(), 'kay')).toContain('not on a pull request yet');
-    expect(runInstructions(input(), 'kay')).not.toContain('git push');
-  });
+  const input = (): AgentRunInput => {
+    const place: AgentPlace = { cwd: '/wt', additionalDirectories: [], autoEdit: true, onSession: () => undefined };
+    return { prompt: 'hi', requesterName: 'kay', viaAgent: false, context: [], scope: 'full', env: { KLAUD_WORKTREE: '/wt' }, place } as unknown as AgentRunInput;
+  };
 
   it('with no pull request, the owner’s standing instructions count as asking for a push, never for a force or a merge', () => {
     const text = runInstructions(input(), 'kay');
@@ -43,9 +39,5 @@ describe('runInstructions: a worktree run carries its open PR', () => {
     expect(text).toContain('count as asking');
     expect(text).toContain('Never force a push');
     expect(text).toContain('Merge or rebase only when the owner asks');
-  });
-
-  it('a plan’s task follows its brief instead', () => {
-    expect(runInstructions(input({ openPr: open() }, { planBrief: '\nThe plan merges this.' }), 'kay')).not.toContain('git push');
   });
 });

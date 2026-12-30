@@ -1,8 +1,9 @@
 import type { AskOwner } from '../external/adapters/mcp-tools.js';
 import { externalOf } from '../external/registry.js';
 import { TransferRegistry } from './transfer/registry.js';
-import { execFile } from 'node:child_process';
-import { removeSubscriptionHome, shareSignIns, subscriptionEnv } from '../agent/runtime/subscription-home.js';
+import { execFile } from './proc.js';
+import { watchSetupModel } from '../agent/runtime/claude/default-model.js';
+import { removeSubscriptionHome, shareSignIns, subscriptionEnv, takeBackSignIns } from '../agent/runtime/subscription-home.js';
 import { onSignIn } from '../agent/runtime/routing-env.js';
 import type { SignInEnv } from '../agent/runtime/types.js';
 import type { SubscriptionRuntime } from '../shared/subscriptions.js';
@@ -11,6 +12,7 @@ import { switchAgent } from './agent-switch.js';
 import { runtimeChoices } from '../shared/agent-runtimes.js';
 import type { SessionOptions, Session } from './session.js';
 import { appContextsOf } from '../mcp-apps/contexts.js';
+import { mcpGatewayOf, mcpOf } from '../capabilities/launch.js';
 import { threadsOf } from './threads/launch.js';
 import { selfControlFor } from './chat-links/self-control.js';
 import { factoryChatsThere } from '../factory/chats-there.js';
@@ -142,7 +144,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
           signOut: async (runtime: SubscriptionRuntime, env: Readonly<Record<string, string>>) => runsWell((await import('../agent/runtime/registry.js')).signOutCommand(runtime, env), onSignIn(runtime, process.env, env)),
         }
       : { status: async () => ({ state: 'ready' as const, models: [] }), signIn: async () => true, signOut: async () => true }),
-    home: { env: subscriptionEnv, remove: removeSubscriptionHome, share: shareSignIns },
+    home: { env: subscriptionEnv, remove: removeSubscriptionHome, share: shareSignIns, takeBack: takeBackSignIns },
   });
   // Database views find the project's connection string (its variables, its .env).
   useViewEnv({ database: (dir) => env.viewEnv(dir), commands: (dir) => env.envFor({ dir }) });
@@ -163,7 +165,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
         // Your default agent's runtime: a place that picked none resumes only its sessions.
         defaultRuntime: () => opts.runtime?.agent ?? 'claude',
         defaultAgent: (project) => session.agentFor(project),
-        toast: (text, level) => session.toast(text, level),
+        toast: (text, level, undo) => session.toast(text, level, undo),
         // A kept scratch project moved: its notes on the board go with it.
         onProjectMoved: (from, to) => boardOf(session)?.projectMoved(from, to),
         intend: (intent) => session.intend(intent),
@@ -218,9 +220,10 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
         setChatModel: (channel, model) => assistantOf(session)?.setModel(channel, model) ?? false,
         setInitiativeChatModel: (channel, model) => initiativesOf(session)?.chats.setModel(channel, model) ?? false,
         setPrefs: (prefs) => session.setPrefs(prefs),
-        confirm: (title, detail, channel, more) => session.host.ask('request', title, detail, undefined, channel, more ? { why: more.why, ...(more.whole ? { whole: true } : {}), onExpired: more.onUnanswered, onFull: more.onUnanswered } : {}),
+        confirm: (title, detail, channel, more) => session.host.ask('request', title, detail, undefined, channel, more ? { why: more.why, ...(more.whole ? { whole: true } : {}), ...(more.ownSetup ? { ownSetup: more.ownSetup } : {}), ...(more.signal ? { signal: more.signal } : {}), onExpired: more.onUnanswered, onFull: more.onUnanswered } : {}),
         open: opts.open,
         listModels: async () => (await session.backend?.listModels?.()) as readonly ModelChoice[] | undefined,
+        ...(opts.runtime ? { watchDefaultModel: watchSetupModel } : {}),
         ...(opts.updateAgent ? { updateAgent: opts.updateAgent } : {}),
         switchAgent: (channel, agent, mode) =>
           switchAgent(
@@ -247,11 +250,11 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
         // Your agents (Claude Code signed in? Codex installed and signed in?): only with the real runtimes (never the demo's or a test's).
         ...(opts.runtime
           ? {
-              runtimeStatus: async () => (await import('../agent/runtime/registry.js')).runtimeStatuses({ signInEnv: (id) => subscriptions.defaultEnv(id) }),
+              runtimeStatus: async (only?: readonly string[]) => (await import('../agent/runtime/registry.js')).runtimeStatuses({ signInEnv: (id) => subscriptions.defaultEnv(id), ...(only ? { only } : {}) }),
               signInCommand: async (id: string, its?: Readonly<Record<string, string>>) => (await import('../agent/runtime/registry.js')).signInCommand(id, its),
             }
           : opts.alsoRuntimes?.some((r) => r.status)
-            ? { runtimeStatus: () => Promise.all(opts.alsoRuntimes!.filter((r) => r.status).map(async (r) => ({ id: r.id, ...(await r.status!()) }))) }
+            ? { runtimeStatus: (only?: readonly string[]) => Promise.all(opts.alsoRuntimes!.filter((r) => r.status && (!only || only.includes(r.id))).map(async (r) => ({ id: r.id, ...(await r.status!()) }))) }
             : {}),
         findPr: opts.findPr,
         hasGh: opts.hasGh,
@@ -321,6 +324,7 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       selfId: () => session.selfId,
       send: (body, o) => session.send(body, o),
       agent: () => session.backend,
+      summarize: (ask) => session.briefRequest(ask),
       ...(opts.openPage ? { openPage: opts.openPage } : opts.open ? { openPage: async (url: string) => opts.open?.(url) } : {}),
       ...(opts.drawPreview ? { drawPreview: opts.drawPreview } : {}),
       runsAs: (channel, agent) => subscriptions.runsAs(channel, agent),
@@ -361,6 +365,8 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       keptRunning: (dir) => keptRunningIn(dir),
       nameTask: (prompt, rule, project) => session.nameTask(prompt, rule, project),
       steps: new StepBook(opts.stepsDir),
+      mcpGateway: () => mcpGatewayOf(session),
+      mcpOf: (agent) => mcpOf(session, agent),
       commandTimes: new CommandTimes(opts.commandTimesFile ? { file: opts.commandTimesFile } : {}),
       isGuest: (peerId) => invites.isRestricted(peerId),
       board: (channel, from, o) => boardOf(session)?.forRun(channel, from, o),
@@ -534,7 +540,8 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       shares: opts.shares,
       controller: workspaces,
       sharing,
-      approve: (title, detail, peer) => session.ask('request', title, detail, peer).then((a) => a !== 'no'),
+      approve: (title, detail, peer, brief) => session.ask('request', title, detail, peer, undefined, brief).then((a) => a !== 'no'),
+      summarize: (ask) => session.briefRequest(ask),
       approveOrExpire: (title, detail, peer) => {
         let expired = false;
         return session.host.ask('request', title, detail, peer, 'room', { onExpired: () => (expired = true) }).then((a) => (a !== 'no' ? 'yes' : expired ? 'expired' : 'no'));
@@ -557,7 +564,8 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       shares: opts.shares,
       controller: workspaces,
       agentCwd: opts.agentCwd,
-      approve: (title, detail, peer) => session.ask('request', title, detail, peer),
+      approve: (title, detail, peer, brief) => session.ask('request', title, detail, peer, undefined, brief).then((a) => a !== 'no'),
+      summarize: (ask) => session.briefRequest(ask),
       ...(opts.runShell ? { runShell: opts.runShell } : {}),
     });
     const invites: ProjectInvites = new ProjectInvites({

@@ -67,6 +67,7 @@ export const INSTRUCTION_PIECES: readonly InstructionPiece[] = [
   { id: 'orchestrate', label: 'Chat that runs work', when: 'A chat that starts worktrees and gets their reports back', source: 'src/core/agent-host.ts', text: (c) => c.input.orchestrateBrief ?? '' },
   { id: 'shared', label: 'A friend’s worktree', when: 'Your agent in a worktree a friend shared with you', source: 'src/core/shared-guest.ts', text: (c) => c.input.sharedBrief ?? '' },
   { id: 'phone', label: 'Your phone', when: 'Your own runs, with a phone set up', source: 'src/core/phone', text: (c) => c.input.phoneBrief ?? '' },
+  { id: 'tools-here', label: 'Tools of this computer', when: 'Runs on a factory or with MCP servers Beluga signed in to', source: 'src/agent/types.ts', text: (c) => (c.input.lean ? '' : (c.input.toolsHere?.brief ?? '')) },
   { id: 'preview', label: 'Live previews', when: 'Your own runs, with Live previews on (Settings › Experimental)', source: 'src/core/previews', text: (c) => (c.input.terminal ? '' : (c.input.previewBrief ?? '')) },
   { id: 'initiative', label: 'Initiative', when: 'An initiative’s chats', source: 'src/core/initiatives/prompt.ts', text: (c) => c.input.initiativeBrief ?? '' },
   { id: 'sentinel', label: 'Sentinel', when: 'Your own runs (a sentinel run gets its brief)', source: 'src/core/sentinel/prompt.ts', text: (c) => c.input.sentinelBrief ?? '' },

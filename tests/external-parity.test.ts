@@ -89,6 +89,8 @@ const NOT_YET: readonly Method[] = [
   'workspaces.copyPack', 'workspaces.moveCheck',
   'workspaces.moveChunk',
   'workspaces.moveDone',
+  'workspaces.moveProject',
+  'workspaces.moveProjectLand',
   'workspaces.moveLand',
   'workspaces.movePack',
   'workspaces.moveReceive',
@@ -131,7 +133,7 @@ const NOT_YET: readonly Method[] = [
   'toolbox.sshHosts',
   'toolbox.update',
   'workspaces.followPort',
-  'workspaces.moveProject',
+  'workspaces.moveFolder',
   'workspaces.stopPort',
   'workspaces.usageBreakdown',
 ];

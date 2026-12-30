@@ -58,7 +58,7 @@ function host(servedTo?: string) {
     servedTo: () => servedTo,
   });
   const ask = (from: string): Promise<void> => h.onAgentRequest(from, { kind: 'agent_request', requestId: `r-${Math.random()}`, prompt: 'start the dev server', viaAgent: false, channel: 'room', urgent: false, plan: false });
-  return { ask, inputs };
+  return { ask, inputs, host: h };
 }
 
 describe('your agent on a computer that serves others', () => {
@@ -78,7 +78,9 @@ describe('your agent on a computer that serves others', () => {
     await waitFor(() => off.inputs.length === 1);
     expect(runInstructions(off.inputs[0]!, 'Kay')).not.toContain('serves Beluga to other computers');
     const friend = host('i9arch');
-    await friend.ask('friend');
+    // A friend's request runs once you allow it.
+    void friend.ask('friend');
+    await waitFor(() => friend.host.answerApproval('yes'));
     await waitFor(() => friend.inputs.length === 1);
     expect(friend.inputs[0]?.servedTo).toBeUndefined();
   });

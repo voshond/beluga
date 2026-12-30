@@ -50,6 +50,7 @@ import { TeamAssign } from '../team/assign.js';
 import { TeamContext } from '../team/context-share.js';
 import { TeamKnocks } from '../team/knock.js';
 import { TeamPlans } from '../team/plan-share.js';
+import { attachTeamEnv } from '../team/env-registry.js';
 import { TeamEnv } from '../team/env-share.js';
 import { envRecord } from '../../shared/env-vars.js';
 import { blackbox } from '../blackbox/recorder.js';
@@ -257,6 +258,7 @@ export function launchBoard(host: BoardHost): () => void {
     ask: ({ prompt, system, plan, channel }) => session.standIn({ prompt, system }, plan ? roleAgent(plan, 'planner') : undefined, { channel }),
     answerQuestion: (qid, answer) => session.questions.answer(qid, answer),
     answerApproval: (id, answer) => void session.answerApproval(answer, id),
+    allowSetup: (id) => session.host.allowSetupAsStandIn(id),
     approvePlan: (planId) => void planWork.approve(planId),
     tell: (channel, text) => void session.askOwnClaude(text, channel, false, false),
   });
@@ -311,6 +313,7 @@ export function launchBoard(host: BoardHost): () => void {
         dir: teamDir,
         log: (line) => blackbox.record('log', line),
       });
+      attachTeamEnv(session, teamEnv);
       return [teamSync, new TeamAssign(team, { board, sync: teamSync, dir: teamDir }), teamPlans, new TeamContext(team, board), knocks, teamEnv];
     },
   });

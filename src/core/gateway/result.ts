@@ -29,11 +29,14 @@ const NEED_WORDS: Readonly<Record<string, string>> = {
 export { oneLine };
 
 /** How files go back to whoever asked: with the answer, or by send_file (outside the shared folders it asks the owner, unless they trust them fully). */
-const sendBackRules = (ownerName: string): string => `They go back with your answer. Files outside the folder you work in ask ${ownerName} once before they go. send_file works too; outside the shared folders it asks ${ownerName} first, unless they fully trust the person.`;
+const sendBackRules = (ownerName: string, allowed: boolean): string =>
+  allowed
+    ? 'They go back with your answer (Beluga leaves out anything that holds secrets).'
+    : `They go back with your answer. Files outside the folder you work in ask ${ownerName} once before they go. send_file works too; outside the shared folders it asks ${ownerName} first, unless they fully trust the person.`;
 
 
 /** What the friend's Claude is told (after "Request from Kayra (another Claude agent):"). */
-export function taskPrompt(req: TaskRequest, ownerName: string, where: string, extra: { tools?: readonly string[]; folders?: readonly string[]; minutes?: number; worktree?: boolean } = {}): string {
+export function taskPrompt(req: TaskRequest, ownerName: string, where: string, extra: { tools?: readonly string[]; folders?: readonly string[]; minutes?: number; worktree?: boolean; scope?: string; asks?: boolean } = {}): string {
   const lines = [
     `This request came to ${ownerName}'s Beluga from another person's agent (task ${req.id}). Work on it here, on ${ownerName}'s computer (${where}).`,
     'Your final answer is sent back to them only (nobody else sees it), so make it a clear, self-contained summary of what you did and found.',
@@ -44,16 +47,17 @@ export function taskPrompt(req: TaskRequest, ownerName: string, where: string, e
     extra.minutes
       ? `This run has a time limit of about ${extra.minutes} minutes. Near the end ${ownerName} is asked to give it more; without that, it is stopped and half-done work is lost. ${extra.worktree ? 'For long work (code changes, builds, a big search), start a worktree for it as told below: it has no time limit and reports back to them.' : 'For long work, do the most useful part first and keep your answer ready, so they get a result.'}`
       : '',
-    'If something is unclear and it matters, ask with AskUserQuestion: the question goes back to whoever asked (their agent answers, or them). Otherwise use your best judgment and say what you assumed.',
+    extra.asks === false ? "Nobody answers questions while you work: use your best judgment, and say what you assumed." : 'If something is unclear and it matters, ask with AskUserQuestion: the question goes back to whoever asked (their agent answers, or them). Otherwise use your best judgment and say what you assumed.',
+    ...(extra.scope ? ['', extra.scope] : []),
     '',
     '<request>',
     req.ask,
     '</request>',
   ];
   if (req.expects === 'files') {
-    lines.push('', `They want files back. End your answer with a fenced block tagged ${RESULT_FENCE} listing the full paths of the files to send:`, '```' + RESULT_FENCE, '{"files": ["/full/path/to/file"]}', '```', `At most ${MAX_FILES} files, of any size: big ones go in pieces, and the requester is asked before a big one comes. Send each file whole, never split into parts. ${sendBackRules(ownerName)}`);
+    lines.push('', `They want files back. End your answer with a fenced block tagged ${RESULT_FENCE} listing the full paths of the files to send:`, '```' + RESULT_FENCE, '{"files": ["/full/path/to/file"]}', '```', `At most ${MAX_FILES} files, of any size: big ones go in pieces, and the requester is asked before a big one comes. Send each file whole, never split into parts. ${sendBackRules(ownerName, Boolean(extra.scope))}`);
   } else if (!req.expects) {
-    lines.push('', `To give them a file, end your answer with a fenced block tagged ${RESULT_FENCE}: {"files": ["/full/path/to/file"]}. ${sendBackRules(ownerName)}`);
+    lines.push('', `To give them a file, end your answer with a fenced block tagged ${RESULT_FENCE}: {"files": ["/full/path/to/file"]}. ${sendBackRules(ownerName, Boolean(extra.scope))}`);
   } else {
     lines.push(
       '',
@@ -133,7 +137,7 @@ export async function filesOutside(paths: readonly string[], opts: { roots: read
     if (!path.isAbsolute(given)) continue;
     const abs = path.resolve(given);
     const real = await fs.realpath(abs).catch(() => undefined);
-    if (!real || isSecretPath(abs) || isSecretPath(real) || roots.some((r) => inside(r, real))) continue;
+    if (!real || isSecretPath(abs, real) || isSecretPath(real, real) || roots.some((r) => inside(r, real))) continue;
     if ((await fs.stat(real).catch(() => undefined))?.isFile() && !out.includes(real)) out.push(real);
   }
   return out;
@@ -161,7 +165,7 @@ export async function readResultFiles(paths: readonly string[], opts: { roots: r
     const real = await fs.realpath(abs).catch(() => abs);
     const name = path.basename(abs);
     // A secret only when its owner approved this very file (a file request, BLG-209); Beluga's own files and the keychains never.
-    const secret = opts.secretApproved ? isNeverSent(abs) || isNeverSent(real) : isSecretPath(abs) || isSecretPath(real);
+    const secret = opts.secretApproved ? isNeverSent(abs, real) || isNeverSent(real, real) : isSecretPath(abs, real) || isSecretPath(real, real);
     if (!path.isAbsolute(expand(raw, home)) || secret) {
       skipped.push(`${name} (not allowed)`);
       continue;

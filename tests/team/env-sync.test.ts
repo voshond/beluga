@@ -110,22 +110,15 @@ describe('a teamed project’s env, in step', () => {
     expect(readFileSync(path.join(t.kayRoot, '.env'), 'utf8')).toBe('A=2\nB=mine\n');
   });
 
-  it('Use Theirs replaces yours on purpose; a value the team shared goes to a teammate without asking', async () => {
-    const t = await teamOfTwo('KEY=ata\n', 'KEY=kay\n');
-    await settle(() => t.stateOf(t.k, 'pk', 'KEY') === 'differs' || undefined);
-    // Nobody shared ata's: ata is asked.
-    await t.env(t.k).fetch('pk', [{ path: '.env', key: 'KEY' }]);
-    const ask = await settle(() => t.a.store.getState().team.envAsks?.[0]);
-    await t.env(t.a).decide(ask.id, 'once');
-    await settle(() => (readFileSync(path.join(t.kayRoot, '.env'), 'utf8') === 'KEY=ata\n' ? true : undefined));
-    await settle(() => t.stateOf(t.k, 'pk', 'KEY') === 'same' || undefined);
-
-    // Ata shares a new one; kay's Mac then asks ata for it, and ata isn't asked: the team has it.
-    await t.edit(t.a, t.ataRoot, 'KEY=ata2\n', 'pa', t.k);
-    await t.env(t.a).share('pa', [{ path: '.env', key: 'KEY' }]);
-    const share = await settle(() => t.k.store.getState().team.envShares?.[0]);
-    await t.env(t.k).use(share.id);
-    await settle(() => (readFileSync(path.join(t.kayRoot, '.env'), 'utf8') === 'KEY=ata2\n' ? true : undefined));
-    expect(t.a.store.getState().team.envAsks).toEqual([]);
+  it('a whale’s variables: a teammate has without asking what was shared with the team, as it is now', async () => {
+    const t = await teamOfTwo('SHARED="v 1"\nMINE=x\n', 'SHARED=1\n');
+    const has = (peer = t.k.id, vars: Record<string, string> = { SHARED: 'v 1', MINE: 'x' }) => t.env(t.a).has('pa', peer, vars);
+    expect(await has()).toEqual([]);
+    await t.env(t.a).share('pa', [{ path: '.env', key: 'SHARED' }]);
+    expect(await has()).toEqual(['SHARED']);
+    // Another value under that name, or someone who isn't in the team.
+    expect([await has(t.k.id, { SHARED: 'other' }), await has('nobody')]).toEqual([[], []]);
+    t.a.store.dispatch({ type: 'trust_level', peerId: t.k.id, level: 'full' });
+    expect(await has()).toEqual(['SHARED', 'MINE']);
   });
 });

@@ -1,10 +1,11 @@
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { type Dirent, existsSync, readdirSync, statSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { isChatFile, isOwnImageFile, isHomeScratchFile, isProofFile, isStepFile, realPaste } from '../core/attachments.js';
-import { isDotenvPath, isNeverSent, isOnlyBelugaPrivate, isReceivedTaskFile, isSecretPath, realOf } from '../core/shares.js';
+import { isDotenvPath, isNeverSent, isOnlyBelugaPrivate, isReceivedTaskFile, isSecretPath, lookAhead, placeOf as realOf, realOfAside } from '../core/shares.js';
 import { expandHome } from '../core/home-path.js';
 import { type MainWrites, mayWrite, runsApproved, runsOnlyApproved } from './main-writes.js';
-import { isReadOnlyCommand } from './read-only.js';
+import { isReadOnlyCommand, whyNotReadOnly } from './read-only.js';
 import { withoutSearchPatterns } from './search-pattern.js';
 import { SourceSchema } from '../shared/view-spec.js';
 import { type ScriptPlan, planScript } from '../core/views/scripts.js';
@@ -63,7 +64,7 @@ const ALWAYS_OK = new Set([
   // and a change to what one can do from a sentinel run pauses it. Deleting one, or its runs, just runs.
   // sentinel_test and sentinel_try_source only read: a database read-only, a file, an address without your
   // variables; a command (or an address carrying a $VAR) waits for your yes.
-  ...['sentinel_stop', 'sentinel_tell_user', 'sentinel_ask_user', 'sentinel_conclude', 'sentinel_think_again', 'sentinel_list', 'sentinel_get', 'sentinel_create', 'sentinel_update', 'sentinel_run', 'sentinel_test', 'sentinel_try_source', 'sentinel_pause', 'sentinel_resume', 'sentinel_variables', 'sentinel_runs', 'sentinel_remove', 'sentinel_delete_runs'].map((n) => `mcp__beluga_sentinel__${n}`),
+  ...['sentinel_stop', 'sentinel_tell_user', 'sentinel_ask_user', 'sentinel_conclude', 'sentinel_think_again', 'sentinel_place_check', 'sentinel_place_fix', 'sentinel_list', 'sentinel_get', 'sentinel_create', 'sentinel_update', 'sentinel_run', 'sentinel_test', 'sentinel_try_source', 'sentinel_pause', 'sentinel_resume', 'sentinel_variables', 'sentinel_runs', 'sentinel_remove', 'sentinel_delete_runs'].map((n) => `mcp__beluga_sentinel__${n}`),
   // Beluga itself, for a sentinel (external/domain/inside.ts): each tool it calls has its own rule and its own card.
   ...['beluga_find', 'beluga_call'].map((n) => `mcp__beluga_app__${n}`),
   // Dashboards and numbers (core/sentinel, §10): only your own runs have them; they arrange your
@@ -137,7 +138,7 @@ export const SECRET_IN_COMMAND = new RegExp(`${DOTENV_IN_COMMAND.source}|${CREDE
  * whole API). Only there: a project's .beluga holds reports and scratch, and worktrees live under
  * ~/.beluga/workspaces. In any case, as the Mac's file system ignores it. Not a fence: see docs/security.md.
  */
-const BELUGA_FILE_IN_COMMAND = /(?<![\w.-])\.(beluga|klaude?)[\\/]+(\.[\\/]+)*(?:(daemon|identity|env|devices|web-sessions|cli-grant)\.json|subscriptions[\\/][\w./\\-]*(auth|\.claude)\.json)(?![\w-])/i;
+const BELUGA_FILE_IN_COMMAND = /(?<![\w.-])\.(beluga|klaude?)[\\/]+(\.[\\/]+)*(?:(daemon|identity|env|devices|web-sessions|cli-grant|mcp-sign-ins)\.json|subscriptions[\\/][\w./\\-]*(auth|\.claude)\.json)(?![\w-])/i;
 
 /** The name `re` finds in a command, as written or with its quotes and backslashes out. */
 const nameIn = (re: RegExp, command: string): string | undefined => (re.exec(command) ?? re.exec(command.replace(/['"\\]/g, '')))?.[0];
@@ -370,8 +371,8 @@ export function credentialFileOf(toolName: string, input: Record<string, unknown
   const target = resolveTarget(ctx.cwd, raw);
   const both = [target, realOf(target)];
   // A secret a friend sent you (isReceivedTaskFile) has its own ask below.
-  if (both.some(isNeverSent) || both.every(isDotenvPath) || isReceivedTaskFile(target)) return undefined;
-  return both.some(isSecretPath) ? target : undefined;
+  if (both.some((p) => isNeverSent(p)) || both.every((p) => isDotenvPath(p)) || isReceivedTaskFile(target)) return undefined;
+  return both.some((p) => isSecretPath(p)) ? target : undefined;
 }
 
 /**
@@ -484,18 +485,16 @@ interface SearchHit {
   readonly kind: 'hard' | 'dotenv';
 }
 
-const secretKindAt = (p: string): SearchHit['kind'] | undefined => {
-  if (!isSecretPath(p)) return undefined;
-  return isDotenvPath(p) ? 'dotenv' : 'hard';
+const secretKindAt = (p: string, real: string): SearchHit['kind'] | undefined => {
+  if (!isSecretPath(p, real)) return undefined;
+  return isDotenvPath(p, real) ? 'dotenv' : 'hard';
 };
 
 /** A file's own name, or where a link really points (a harmless name for a key is still the key). */
-function hitKind(abs: string, link: boolean): SearchHit['kind'] | undefined {
-  const named = secretKindAt(abs);
-  if (named === 'hard' || !link) return named;
-  const real = realOf(abs);
-  if (real === abs) return named;
-  const linked = secretKindAt(real);
+function hitKind(abs: string, real: string, link: boolean): SearchHit['kind'] | undefined {
+  const named = secretKindAt(abs, real);
+  if (named === 'hard' || !link || real === abs) return named;
+  const linked = secretKindAt(real, real);
   if (linked === 'hard') return 'hard';
   return linked ?? named;
 }
@@ -521,13 +520,30 @@ export function limitSearchScanForTest(n: number): () => void {
 }
 
 /**
- * {@link walkSearch}, kept for {@link SEARCH_SCAN_TTL_MS} per folder (the newest
+ * {@link walkNow}, kept for {@link SEARCH_SCAN_TTL_MS} per folder (the newest
  * {@link SEARCH_SCAN_KEEP} folders). `now` is passed in by tests.
  */
 export function scanSearch(root: string, now: number = Date.now()): SearchScan | undefined {
   const kept = scans.get(root);
   if (kept && now >= kept.at && now - kept.at < SEARCH_SCAN_TTL_MS) return kept.scan;
-  const scan = walkSearch(root);
+  return keepScan(root, walkNow(root), now);
+}
+
+/**
+ * What a check of this call will ask the disk, asked before it and off the thread: where the paths it names and
+ * the folders of its run lead, and for a directory search its walk. Await it right before the check.
+ */
+export async function lookAtCall(toolName: string, input: Record<string, unknown>, ctx: Pick<PolicyContext, 'cwd' | 'roots' | 'alsoEdit' | 'plans' | 'fixup' | 'whaleFolder' | 'movesFor'>): Promise<void> {
+  const field = READ_TOOLS[toolName];
+  if (SEARCH_TOOLS.has(toolName) && field) {
+    const root = resolveTarget(ctx.cwd, input[field]);
+    keepScan(root, await walkAside(root), Date.now());
+  }
+  // Last: a long walk would outlast these answers.
+  await lookAhead(ctx.cwd, [input.file_path, input.notebook_path, input.path, ...namesOf(toolName, input), ctx.cwd, ...ctx.roots, ...(ctx.alsoEdit ?? []), ...(ctx.movesFor ?? []), ctx.plans, ctx.fixup, ctx.whaleFolder]);
+}
+
+function keepScan(root: string, scan: SearchScan | undefined, now: number): SearchScan | undefined {
   scans.delete(root);
   scans.set(root, { at: now, scan });
   for (const [key, entry] of scans) {
@@ -542,41 +558,65 @@ export function scanSearch(root: string, now: number = Date.now()): SearchScan |
  * entries (a whole checkout still searches; named secrets are excluded either way). Symlink
  * directories are not descended: ripgrep doesn't follow them unless asked.
  */
-function walkSearch(root: string): SearchScan | undefined {
-  try {
-    if (!statSync(root).isDirectory()) return undefined;
-  } catch {
-    return undefined;
-  }
+function* walkSearch(root: string): Generator<{ readonly list: string } | { readonly real: string }, SearchScan | undefined, Dirent[] | string | undefined> {
   const hits: SearchHit[] = [];
   const seen = new Set<string>();
-  const stack = [root];
+  const stack = [{ dir: root, realDir: (yield { real: root }) as string }];
   let n = 0;
   while (stack.length) {
-    const dir = stack.pop()!;
-    const realDir = realOf(dir);
+    const { dir, realDir } = stack.pop()!;
     if (seen.has(realDir)) continue;
     seen.add(realDir);
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
+    const entries = (yield { list: dir }) as Dirent[] | undefined;
+    // A file, or not there: no directory to search.
+    if (!entries && dir === root) return undefined;
+    if (!entries) continue;
     for (const ent of entries) {
       if (ent.name === 'node_modules' || ent.name === '.git') continue;
       if (++n > scanLimit) return { hits, truncated: true };
       const abs = path.join(dir, ent.name);
       const rel = path.relative(root, abs).split(path.sep).join('/');
-      const kind = hitKind(abs, ent.isSymbolicLink());
+      const real = ent.isSymbolicLink() ? ((yield { real: abs }) as string) : path.join(realDir, ent.name);
+      const kind = hitKind(abs, real, ent.isSymbolicLink());
       if (kind) {
         hits.push({ rel, kind });
         continue;
       }
-      if (!ent.isSymbolicLink() && ent.isDirectory()) stack.push(abs);
+      if (!ent.isSymbolicLink() && ent.isDirectory()) stack.push({ dir: abs, realDir: real });
     }
   }
   return { hits, truncated: false };
+}
+
+/** The walk, on this thread. */
+function walkNow(root: string): SearchScan | undefined {
+  const walk = walkSearch(root);
+  let step = walk.next();
+  while (!step.done) {
+    const ask = step.value;
+    let answer: Dirent[] | string | undefined;
+    if ('real' in ask) answer = realOf(ask.real);
+    else {
+      try {
+        answer = readdirSync(ask.list, { withFileTypes: true });
+      } catch {
+        // Not a folder, or not ours to read.
+      }
+    }
+    step = walk.next(answer);
+  }
+  return step.value;
+}
+
+/** The walk, off the thread. */
+async function walkAside(root: string): Promise<SearchScan | undefined> {
+  const walk = walkSearch(root);
+  let step = walk.next();
+  while (!step.done) {
+    const ask = step.value;
+    step = walk.next('real' in ask ? await realOfAside(ask.real) : await readdir(ask.list, { withFileTypes: true }).catch(() => undefined));
+  }
+  return step.value;
 }
 
 /** Ripgrep brace expansion, one level deep, so one exclusion of several names is one glob per name. */
@@ -760,7 +800,7 @@ function touchesDotenv(toolName: string, input: Record<string, unknown>, ctx: Po
   if (SHELL_TOOLS.has(toolName)) return typeof input.command === 'string' && mentionsAskableSecret(input.command);
   const field = READ_TOOLS[toolName] ?? WRITE_TOOLS[toolName];
   if (field !== undefined && isDotenvPath(resolveTarget(ctx.cwd, input[field]))) return true;
-  if (READ_TOOLS[toolName] !== undefined && namesOf(toolName, input).some(isDotenvPath)) return true;
+  if (READ_TOOLS[toolName] !== undefined && namesOf(toolName, input).some((p) => isDotenvPath(p))) return true;
   return Boolean(opened?.dotenv && !opened.hard);
 }
 
@@ -841,9 +881,9 @@ function decideToolPlain(toolName: string, input: Record<string, unknown>, ctx: 
     // An earlier step's output of the whale run this conversation is: its prompt says to read that file.
     if ((toolName === 'Read' || toolName === 'Grep') && ctx.yourRun && ctx.stepFolder && isStepFile(target, ctx.stepFolder)) return 'allow';
     // A secret a friend approved sending you (BLG-209) is your user's file now: your own Claude may read it, once you say so.
-    if (ctx.dotenv && isReceivedTaskFile(target) && !namesOf(toolName, input).some(isSecretPath)) return 'ask';
+    if (ctx.dotenv && isReceivedTaskFile(target) && !namesOf(toolName, input).some((p) => isSecretPath(p))) return 'ask';
     const real = realOf(target);
-    if (!dotenv && (isSecretPath(target) || isSecretPath(real) || namesOf(toolName, input).some(isSecretPath))) return 'deny';
+    if (!dotenv && (isSecretPath(target) || isSecretPath(real) || namesOf(toolName, input).some((p) => isSecretPath(p)))) return 'deny';
     if ([target, real, ...namesOf(toolName, input)].some((n) => isSecretPath(n) && !isDotenvPath(n))) return 'deny';
     // A directory Grep, Glob or LS opens credential files it finds, not only the path it was given.
     if (opened?.hard || (opened?.dotenv && !ctx.dotenv)) return 'deny';
@@ -928,6 +968,12 @@ const scriptIn = (source: unknown, cwd: string): ScriptPlan | undefined => {
   }
 };
 
+/** In a main folder: why this shell command isn't plainly a read (undefined: it is, or an approved one). */
+const whyShellChanges = (toolName: string, input: Record<string, unknown>, ctx: PolicyContext): string | undefined => {
+  if (typeof input.command !== 'string') return 'it is empty';
+  return whyNotReadOnly(input.command, toolName === 'PowerShell' ? 'PowerShell' : 'Bash', ctx.mainWrites ? (part) => runsApproved(ctx.mainWrites!, part) : undefined);
+};
+
 /** In a main folder (ask-only): would this tool change something there? */
 function changesMain(toolName: string, input: Record<string, unknown>, ctx: PolicyContext): boolean {
   const writeField = WRITE_TOOLS[toolName];
@@ -938,7 +984,7 @@ function changesMain(toolName: string, input: Record<string, unknown>, ctx: Poli
     return ctx.syncMain === undefined && !(ctx.fixup && inside(path.resolve(ctx.fixup), target)) && !(ctx.mainWrites && mayWrite(ctx.mainWrites, target));
   }
   // Syncing main is your own run: any command (push, reset --hard, clean included).
-  if (SHELL_TOOLS.has(toolName)) return ctx.syncMain === undefined && !(typeof input.command === 'string' && isReadOnlyCommand(input.command, toolName === 'Bash' && ctx.mainWrites ? (part) => runsApproved(ctx.mainWrites!, part) : undefined));
+  if (SHELL_TOOLS.has(toolName)) return ctx.syncMain === undefined && whyShellChanges(toolName, input, ctx) !== undefined;
   // A view whose command could change something (so the refusal says why, not "credential files").
   if (toolName === 'mcp__beluga_view__show') {
     const view = input.view && typeof input.view === 'object' ? (input.view as Record<string, unknown>) : {};
@@ -959,6 +1005,8 @@ function writesInProject(toolName: string, input: Record<string, unknown>, ctx: 
   const raw = field ? input[field] : toolName === 'mcp__beluga__get_peer_file' && typeof input.save_to === 'string' ? expandHome(input.save_to) : undefined;
   if (raw === undefined) return false;
   const target = resolveTarget(ctx.cwd, raw);
+  // The places its owner approved in the main folder (changesMain lets them through too).
+  if (field && ctx.askOnly && ctx.mainWrites && mayWrite(ctx.mainWrites, target)) return false;
   return ctx.movesFor.some((root) => within(root, target));
 }
 
@@ -1028,6 +1076,9 @@ export const MAIN_WRITES_REASON =
   "Beluga blocked this: in this main folder you may change only the places your instructions list, and run only the commands they list, in Bash and word for word. Everything else here is read-only, git included. " +
   "Don't try another way to change it here. If other files must change, finish the work you may do here first, then call mcp__beluga__work_in_project with the rest, or tell the user when you do not have it.";
 
+/** Which part of a shell command stopped it, before the reason: a read written another way may run, a change may not. */
+const stoppedBy = (why: string, reason: string): string => `Beluga did not run this command: ${why}. If you only want to read, run it again without that part, as plain commands. If it changes something: ${reason}`;
+
 /** A write outside the folders this request may change (not a credential file): say so, and what to do (BLG-348). */
 export const OUTSIDE_REASON =
   'Beluga blocked this: that file is outside the shared folders this request may change, and the machine owner lets no request edit there. ' +
@@ -1069,7 +1120,12 @@ export function denyReason(toolName: string, input: Record<string, unknown>, ctx
   if (ctx.plasticTask && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' && runsTaskCm(input.command, false, ctx.cwd)) return PLASTIC_TASK_REASON;
   const paired = ctx.plasticTask && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' ? unpairedMeta(input.command, ctx.cwd) : undefined;
   if (paired) return `Beluga blocked this: in a Unity project an asset's .meta file goes with it, or teammates get a stale GUID. Run \`${paired}\` instead.`;
-  if (ctx.askOnly && changesMain(toolName, input, ctx)) return ctx.syncMain ? (ctx.syncMain.native ? PLASTIC_MAIN_REASON : SYNC_MAIN_REASON) : ctx.mainWrites ? MAIN_WRITES_REASON : ASK_ONLY_REASON;
+  if (ctx.askOnly && changesMain(toolName, input, ctx)) {
+    if (ctx.syncMain) return ctx.syncMain.native ? PLASTIC_MAIN_REASON : SYNC_MAIN_REASON;
+    const reason = ctx.mainWrites ? MAIN_WRITES_REASON : ASK_ONLY_REASON;
+    const why = SHELL_TOOLS.has(toolName) ? whyShellChanges(toolName, input, ctx) : undefined;
+    return why ? stoppedBy(why, reason) : reason;
+  }
   if (writesInProject(toolName, input, ctx)) return MOVE_REASON;
   if (ctx.guest && toolName.startsWith('mcp__beluga__')) return GUEST_TOOL_REASON;
   const named = secretNameIn(commandOf(toolName, input, ctx.cwd) ?? '');
@@ -1085,13 +1141,13 @@ export function denyReason(toolName: string, input: Record<string, unknown>, ctx
     const target = resolveTarget(ctx.cwd, input[readField]);
     const real = realOf(target);
     const names = namesOf(toolName, input);
-    if (!names.some(isSecretPath) && onlyBelugaPrivate([target, real])) return BELUGA_FOLDER_REASON;
+    if (!names.some((p) => isSecretPath(p)) && onlyBelugaPrivate([target, real])) return BELUGA_FOLDER_REASON;
   }
   return DENY_REASON;
 }
 
 /** A file refused only for being in Beluga's own folder: one of its forms is there, and none is a credential by itself. */
-const onlyBelugaPrivate = (forms: readonly string[]): boolean => forms.some(isOnlyBelugaPrivate) && !forms.some((p) => isSecretPath(p) && !isOnlyBelugaPrivate(p));
+const onlyBelugaPrivate = (forms: readonly string[]): boolean => forms.some((p) => isOnlyBelugaPrivate(p)) && !forms.some((p) => isSecretPath(p) && !isOnlyBelugaPrivate(p));
 
 /** The command or script a tool call runs, here, on a friend's computer or for a view. */
 function commandOf(toolName: string, input: Record<string, unknown>, cwd: string): string | undefined {

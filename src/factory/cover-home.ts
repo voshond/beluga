@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { NoticeEvent } from '../core/notify.js';
 import { safeFileName } from '../core/sentinel/columns.js';
-import { COVER_ACK_MAX, COVER_ITEMS_MAX, COVER_LINES, COVER_RUNS_MAX, type CoverBack, type CoverHeardOf, CoverItem, type CoverItemOf, type CoverMind, type CoverNumbers, type CoverPackageOf, type CoverRun, type CoverSaid, type CoverSayOf, heardIn, packageIn } from '../core/sentinel/cover-model.js';
+import { COVER_ACK_MAX, COVER_FILES_MAX, type CoverFile, COVER_ITEMS_MAX, COVER_LINES, COVER_RUNS_MAX, type CoverBack, type CoverHeardOf, CoverItem, type CoverItemOf, type CoverMind, type CoverNumbers, type CoverPackageOf, type CoverRun, type CoverSaid, type CoverSayOf, heardIn, packageIn } from '../core/sentinel/cover-model.js';
 import type { CoverPort } from '../core/sentinel/cover-port.js';
 import { COVER_BRIEF_MS, COVER_GRACE_MS, COVER_FORGOTTEN_MS, COVER_HOLD_MS, COVER_LEASE_MS, COVER_OVER_MS, COVER_SAY_MS, COVER_SKEW_MS, COVER_WAKE_MS, type CoverContext, type CoverView, cantCover, mindWith, sameWork, waitsHere, whatIsCovered } from '../core/sentinel/cover.js';
 import { failedOnModel } from '../core/sentinel/fallback.js';
@@ -10,6 +10,8 @@ import { portable } from '../core/sentinel/account-sync.js';
 import type { MetricLine } from '../core/sentinel/metrics.js';
 import { type MetricSeries, type RunSummary, type Sentinel, firstLine, isLive } from '../core/sentinel/model.js';
 import { variablesOf } from '../core/sentinel/move.js';
+import { defOf, whaleNeeds } from '../core/sentinel/whale-def.js';
+import { awayLine } from '../shared/factory-away.js';
 import { canonical, writeJson } from '../net/mesh/files.js';
 import { MOVE_CHUNK } from '../core/move-transfer.js';
 import { THIS_COMPUTER } from '../shared/assistant.js';
@@ -48,6 +50,8 @@ const DAY = 24 * 60 * 60_000;
 const FILE = /^(?:step-\d{1,3}\.(?:txt|json)|report\.md|trigger\.json)$/;
 /** How often a computer that doesn't tell the factory is written down again. */
 const SEEN_EVERY_MS = 60 * 60_000;
+/** The factory comes first for one and doesn't run it (it lacks something, or another computer of yours has it): asked again after this long. */
+const GIVE_AGAIN_MS = 30 * 60_000;
 
 export interface CoverHomeDeps extends Omit<CoverContext, 'items' | 'elsewhere'> {
   readonly port: CoverPort;
@@ -66,6 +70,8 @@ export interface CoverHomeDeps extends Omit<CoverContext, 'items' | 'elsewhere'>
   readonly tz: () => string;
   /** Your other computers linked now: the sentinels each keeps, and whether it tells the factory when it is on (an older Beluga doesn't). */
   readonly others?: () => ReadonlyArray<{ readonly id: string; readonly sentinels: readonly string[]; readonly tells: boolean }>;
+  /** The factory comes before this computer for it (shared/whale-places.ts). */
+  readonly factoryFirst?: (s: Sentinel) => boolean;
   readonly notify: (e: NoticeEvent) => void;
   readonly now?: () => number;
   /** 0: only when asked (the tests). */
@@ -107,6 +113,14 @@ export class CoverHome {
   private taking = false;
   /** Copies the factory didn't take, by their stamp. */
   private readonly refused = new Map<string, string>();
+  /** Those it gives: since when the factory hasn't said that it has them. */
+  private readonly unsure = new Map<string, number>();
+  /** Those it doesn't give for now, and until when. */
+  private readonly notNow = new Map<string, number>();
+  /** The factory's Beluga, when it takes nothing while this computer is on. */
+  private older: string | undefined;
+  /** Those it had as the last word went out: what happened there since counts, given on or taken back. */
+  private hadGiven: ReadonlySet<string> = new Set();
   /** It said it goes: nothing it asked before counts any more. */
   private leaves = false;
   private talking: Promise<void> | undefined;
@@ -153,9 +167,54 @@ export class CoverHome {
 
   private waits(s: Sentinel): boolean {
     const now = this.now();
-    const { known, gaveAt } = this.kept;
+    const { known, gaveAt, given, givenAt } = this.kept;
+    if (given.includes(s.id)) {
+      // One that changes something only comes back with the factory's word; one that looks also when nothing is heard any more.
+      if (s.access !== 'look') return givenAt !== undefined && now < givenAt + COVER_OVER_MS;
+      return now < this.until || now - this.lastHeard < COVER_GRACE_MS || this.going.has(s.id);
+    }
     if (!known.includes(s.id)) return false;
     return waitsHere({ access: s.access, heard: this.heard, gave: gaveAt !== undefined && now < gaveAt + COVER_OVER_MS, going: this.going.has(s.id), lapsed: this.leased && now - this.lastHeard > COVER_LEASE_MS, until: this.until, now });
+  }
+
+  /** The factory runs it now, though this computer is on. */
+  gone(id: string): boolean {
+    const s = this.deps.port.items().find((x) => x.id === id);
+    return Boolean(s && this.kept.given.includes(id) && this.waits(s));
+  }
+
+  /** Of what the factory has a copy of, what it is to run now. */
+  private toGive(items: readonly CoverItemOf[]): string[] {
+    const now = this.now();
+    if (this.older !== undefined && this.older !== this.version()) this.older = undefined;
+    if (this.older !== undefined || !this.deps.factoryFirst) return [];
+    return items.map((x) => x.sentinel).filter((s) => (this.notNow.get(s.id) ?? 0) <= now && (this.kept.known.includes(s.id) || this.kept.given.includes(s.id)) && this.deps.factoryFirst!(s)).map((s) => s.id);
+  }
+
+  private version = (): string => this.view(this.kept.factory)?.version ?? '';
+
+  /** What the factory answered about those: what it doesn't take, or can't run, is this computer's again (from the next word on). */
+  private took(asked: readonly string[], heard: CoverHeardOf): void {
+    const now = this.now();
+    if (!heard.gives) {
+      if (asked.length) this.older = this.version();
+      this.keep({ given: [] });
+      return;
+    }
+    const has = new Set(heard.gives);
+    const lacks = new Set(heard.back.filter((b) => b.waits).map((b) => b.id));
+    for (const id of [...this.unsure.keys()]) if (!asked.includes(id) || has.has(id)) this.unsure.delete(id);
+    for (const id of asked) {
+      if (has.has(id)) continue;
+      const since = this.unsure.get(id) ?? now;
+      this.unsure.set(id, since);
+      if (!lacks.has(id) && now - since < COVER_GRACE_MS) continue;
+      this.notNow.set(id, now + GIVE_AGAIN_MS);
+      this.unsure.delete(id);
+      this.news = true;
+    }
+    // What isn't given any more was let go of with this answer; a run still going there is waited for (going).
+    this.keep({ given: [...asked] });
   }
 
   /** A long gap since the last look: the computer slept, and the factory may have what is due. */
@@ -208,7 +267,7 @@ export class CoverHome {
     if (id === last) return;
     const now = this.now();
     const holds = this.deps.port.items().filter((s) => s.access !== 'look' && this.waits(s)).map((s) => s.id);
-    const ended = last ? [{ factory: last, known: [...known], holds, until: (gaveAt ?? now) + COVER_OVER_MS }] : [];
+    const ended = last ? [{ factory: last, known: [...new Set([...known, ...this.kept.given])], holds, until: (gaveAt ?? now) + COVER_OVER_MS }] : [];
     // Back to one from before: it goes on from what it had.
     const again = before.find((b) => b.factory === id);
     this.keep({
@@ -216,8 +275,13 @@ export class CoverHome {
       known: again?.known ?? [],
       gaveAt: again?.holds.length ? again.until - COVER_OVER_MS : undefined,
       since: id ? now : undefined,
+      given: [],
+      givenAt: undefined,
       before: [...before.filter((b) => b.factory !== id && b.factory !== last), ...ended],
     });
+    this.older = undefined;
+    this.unsure.clear();
+    this.notNow.clear();
     this.heard = false;
     this.leased = false;
     this.lastHeard = Number.NEGATIVE_INFINITY;
@@ -278,6 +342,8 @@ export class CoverHome {
     if (this.leaves) return;
     const wanted = new Set(heard.want);
     this.news ||= this.toPut(items, heard.want).length > 0;
+    // The factory has its copy from now on: said in a moment that it is to run it.
+    this.news ||= items.some((x) => !wanted.has(x.sentinel.id) && !this.kept.given.includes(x.sentinel.id) && (this.notNow.get(x.sentinel.id) ?? 0) <= this.now() && this.older === undefined && this.deps.factoryFirst?.(x.sentinel) === true);
     this.problem = heard.why;
     const there = heard.back.map((b) => b.id).filter((x) => this.kept.known.includes(x));
     this.keep({ known: [...new Set([...there, ...(heard.why ? [] : items.map((x) => x.sentinel.id).filter((x) => !wanted.has(x)))])] });
@@ -323,19 +389,26 @@ export class CoverHome {
     const tookLeft = this.kept.tookLeft.slice(0, COVER_ACK_MAX);
     const leased = state === 'here' && this.now() - this.wokeAt < COVER_BRIEF_MS;
     const { id: device, name } = this.deps.computer();
-    const msg: CoverSayOf = { v: 1, computer: { id: device, name: name.trim().slice(0, 80) || 'Computer' }, state, ...(leased ? { leased } : {}), items: items.map((x) => [x.sentinel.id, x.stamp]), ...(put.length ? { put } : {}), ...(took.length ? { took } : {}), ...(tookLeft.length ? { tookLeft } : {}) };
+    const current = id === this.kept.factory;
+    const gives = current && state === 'here' ? this.toGive(items) : [];
+    // It may run them from the moment this goes out, whatever comes of the call.
+    if (current && (gives.length || this.kept.given.length)) this.keep({ given: [...new Set([...this.kept.given, ...gives])], givenAt: this.now() });
+    const msg: CoverSayOf = { v: 1, computer: { id: device, name: name.trim().slice(0, 80) || 'Computer' }, state, ...(leased ? { leased } : {}), items: items.map((x) => [x.sentinel.id, x.stamp]), ...(gives.length ? { gives } : {}), ...(put.length ? { put } : {}), ...(took.length ? { took } : {}), ...(tookLeft.length ? { tookLeft } : {}) };
     const sent = this.now();
     const waited = new Set(this.deps.port.items().filter((s) => this.held(s)).map((s) => s.id));
     const heard = heardIn(await this.deps.call(id, 'sentinel.coverSay', [msg]));
     // It slept while this was on its way: what the factory said then isn't how it is now.
     if (this.now() - sent > COVER_LEASE_MS) throw new Error('The answer came too late');
     this.waited = waited;
-    const current = id === this.kept.factory;
     // The factory takes nothing over in less: what it did, it did while this computer was away from it.
     this.away = !current || !this.heard || sent - this.lastHeard >= COVER_LEASE_MS;
     if (current) {
       this.lastHeard = sent;
       this.leased = leased;
+      if (state === 'here') {
+        this.hadGiven = new Set(this.kept.given);
+        this.took(gives, heard);
+      }
     }
     const [had, hadLeft] = [new Set(took), new Set(tookLeft)];
     this.keep({ took: this.kept.took.filter((x) => !had.has(x)), tookLeft: this.kept.tookLeft.filter((x) => !hadLeft.has(x)) });
@@ -392,9 +465,9 @@ export class CoverHome {
   // ---- what the factory keeps
 
   private context(): CoverContext {
-    const { pick, plastic } = this.deps;
+    const { pick, plastic, lacks, missing, elsewhereOnly } = this.deps;
     const silent = new Set(Object.values(this.kept.silent).flatMap((o) => o.ids));
-    return { items: this.deps.port.items(), pick, elsewhere: (id) => silent.has(id), ...(plastic ? { plastic } : {}) };
+    return { items: this.deps.port.items(), pick, elsewhere: (id) => silent.has(id), ...(plastic ? { plastic } : {}), ...(lacks ? { lacks } : {}), ...(missing ? { missing } : {}), ...(elsewhereOnly ? { elsewhereOnly } : {}) };
   }
 
   /**
@@ -443,19 +516,21 @@ export class CoverHome {
     const mind = port.chats.mindOf(s.id);
     const thoughts = mind.thoughts.filter((t) => this.now() - t.at < DAY || mind.thoughts.indexOf(t) >= mind.thoughts.length - 6);
     const asks = port.chats.askOf(s.id)?.at;
+    const files = workFiles(port, s.id);
     const ran = s.limits.perDay ? port.ranToday(s.id) : undefined;
     const item: Omit<CoverItemOf, 'stamp'> = {
       sentinel: { ...portable(s), failures: s.failures } as Sentinel,
       ...(project ? { project } : {}),
       ...(s.lastScheduledAt !== undefined ? { slot: s.lastScheduledAt } : {}),
       ...(cursor !== undefined ? { cursor } : {}),
-      needs: [...new Set([...variablesOf(s).filter((n) => env[n] !== undefined), ...port.ownVars(s.id)])].slice(0, 200),
+      needs: [...new Set([...[...variablesOf(s), ...namedInCode(s)].filter((n) => env[n] !== undefined), ...port.ownVars(s.id)])].slice(0, 200),
       pick: port.pick(s.id) ?? this.deps.pick(s),
       tz: this.deps.tz(),
       ...(ran?.n ? { ran } : {}),
       ...(numbers.length ? { numbers } : {}),
       ...(thinks ? { mind: { moments: mind.moments, thoughts } } : {}),
       ...(thinks && asks !== undefined ? { asks } : {}),
+      ...(files.length ? { files } : {}),
     };
     return { ...item, stamp: createHash('sha256').update(canonical(item)).digest('base64url').slice(0, 24) };
   }
@@ -475,7 +550,8 @@ export class CoverHome {
     const place = this.view(id)?.name ?? 'the factory';
     const known = new Set(current ? this.kept.known : (this.kept.before.find((b) => b.factory === id)?.known ?? []));
     const back = heard.back.filter((b) => known.has(b.id));
-    const happened = back.filter((b) => this.away || this.going.has(b.id));
+    const given = current ? this.hadGiven : new Set<string>();
+    const happened = back.filter((b) => this.away || this.going.has(b.id) || given.has(b.id));
     for (const b of happened) this.settle(b);
     const going = new Set(back.filter((b) => b.going).map((b) => b.id));
     if (current) {
@@ -486,7 +562,7 @@ export class CoverHome {
     } else this.keep({ before: this.kept.before.map((b) => (b.factory === id ? { ...b, holds: b.holds.filter((x) => going.has(x)) } : b)) });
     port.heldChanged();
     // What it left for this computer, or what waited its turn there: done here now. A slot is the clock's.
-    for (const b of happened) for (const l of b.left) if (l.at <= this.now() + COVER_SKEW_MS) this.once(l.id, () => l.trigger.slot === undefined && this.doLeft(b.id, l));
+    for (const b of happened) for (const l of b.left) if (l.at <= this.now() + COVER_SKEW_MS) this.once(l.id, () => (given.has(b.id) ? this.doHere(b.id, l) : l.trigger.slot === undefined && this.doLeft(b.id, l)));
     this.settled(happened.flatMap((b) => [...b.left.map((l) => l.id), ...(b.mind ? [b.mind.id] : [])]));
     await this.takeRuns(id, back, known, place);
   }
@@ -562,6 +638,14 @@ export class CoverHome {
     }
   }
 
+  /** What a factory that comes first left for this computer, while it is on: also a slot, as the clock here passed it. */
+  private doHere(id: string, l: CoverBack['left'][number]): void {
+    const s = this.deps.port.items().find((x) => x.id === id);
+    const { slot } = l.trigger;
+    if (s && slot !== undefined && slot > (s.lastScheduledAt ?? 0)) this.deps.port.put({ ...s, lastScheduledAt: slot });
+    this.doLeft(id, l);
+  }
+
   private async fetch(id: string, ids: readonly string[]): Promise<CoverPackageOf> {
     const { token, chunks } = z.object({ token: z.string().uuid(), chunks: z.number().int().min(1).max(1000) }).parse(await this.deps.call(id, 'sentinel.coverTake', [ids]));
     const parts: string[] = [];
@@ -586,12 +670,19 @@ export class CoverHome {
       for (const n of numbers) this.keepNumber(id, { ...n, lines: n.lines.filter((l) => l.at <= till) }, ids);
       port.numbersCame(id);
     }
+    for (const { id, files } of pkg.files ?? []) if (mine.has(id)) for (const f of files) this.keepFile(id, f, till);
     for (const r of fresh) this.said.set(r.run.id, r.said);
     return runs.map((run) => ({ s: mine.get(run.sentinelId)!, run }));
   }
 
   /** What each run said, until its sentinel has said it here. */
   private readonly said = new Map<string, readonly CoverSaid[]>();
+
+  /** A file a whale made or changed there, unless the one here is newer. */
+  private keepFile(id: string, f: CoverFile, till: number): void {
+    const { files } = this.deps.port;
+    if (f.at <= till && (files.read(id, f.name)?.at ?? 0) <= f.at) files.write(id, f.name, new Uint8Array(Buffer.from(f.data, 'base64')));
+  }
 
   private keepFiles({ run, files, documents }: CoverRun): void {
     const { folders } = this.deps.port;
@@ -684,7 +775,7 @@ export class CoverHome {
     const waits = new Set(came.filter(({ s, run }) => run.state === 'needs-you' || this.deps.port.chats.askOf(s.id)?.runId === run.id).map(({ s }) => s.name));
     const names = [...new Set((failed.length ? failed : said).map(({ s }) => s.name))];
     const body = `${said.length === 1 ? '1 run' : `${said.length} runs`}${failed.length ? `, ${failed.length} failed` : ''}: ${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}${waits.size ? `. ${[...waits].slice(0, 2).join(' and ')} ${waits.size === 1 ? 'waits' : 'wait'} for your answer` : ''}`;
-    this.deps.notify({ kind: waits.size ? 'needsYou' : failed.length ? 'problems' : 'done', tag: 'sentinel', title: `Your whales went on while ${THIS_COMPUTER} was off`, body, key: `sentinel-cover:${said.at(-1)!.run.id}`, ...(failed.length || waits.size ? {} : { quiet: true }) });
+    this.deps.notify({ kind: waits.size ? 'needsYou' : failed.length ? 'problems' : 'done', tag: 'sentinel', title: came.every(({ s }) => this.kept.given.includes(s.id)) ? `Your whales ran on ${this.view(this.kept.factory)?.name ?? 'the factory'}` : `Your whales went on while ${THIS_COMPUTER} was off`, body, key: `sentinel-cover:${said.at(-1)!.run.id}`, ...(failed.length || waits.size ? {} : { quiet: true }) });
   }
 
   // ---- shown and kept
@@ -703,10 +794,10 @@ export class CoverHome {
     const base = { factory: f?.name ?? 'The factory', id, ...(this.kept.since !== undefined ? { since: this.kept.since } : {}), ...(ending ? { ending: ending.words } : {}) };
     const here = whatIsCovered(this.context()).waits;
     const waits = [...here, ...[...this.waitsThere].filter(([x]) => !here.some((w) => w.id === x)).map(([x, why]) => ({ id: x, why }))];
-    const more = waits.length ? { waits } : {};
+    const more = { ...(waits.length ? { waits } : {}), ...(this.older !== undefined ? { older: true as const } : {}) };
     // Something of it may be running there, and changes things: it waits for the factory's word.
     const stuck = this.kept.gaveAt !== undefined && !this.heard && this.deps.port.items().some((s) => s.access !== 'look' && this.waits(s));
-    const why = !this.deps.joined(id) ? 'You are not in that factory any more' : !f ? 'It can’t be reached now' : !f.online ? `${f.name} can’t be reached now${stuck ? '. What may change something waits until it can. Run Now works' : ''}` : (cantCover(f) ?? this.problem);
+    const why = !this.deps.joined(id) ? 'You are not in that factory any more' : !f ? 'It can’t be reached now' : !f.online ? `${awayLine(f, THIS_COMPUTER)}${stuck ? '. What may change something waits until it can. Run Now works' : ''}` : (cantCover(f) ?? this.problem);
     if (why) return { ...base, state: 'cant', why, ...more };
     return { ...base, state: this.going.size || this.taking ? 'covering' : 'ready', ...more };
   }
@@ -728,6 +819,22 @@ export class CoverHome {
     this.kept = next;
     if (this.deps.file) writeJson(this.deps.file, next);
   }
+}
+
+/** The variables a script reads in its code, by name. */
+function namedInCode(s: Sentinel): readonly string[] {
+  try {
+    return whaleNeeds(defOf(s)).variables;
+  } catch {
+    return [];
+  }
+}
+
+/** What it works with, to go along. Never one whose name looks like a secret's (whale-files.ts). */
+function workFiles(port: CoverPort, id: string): CoverFile[] {
+  const work = port.files.list(id).filter((f) => f.work);
+  if (work.reduce((n, f) => n + f.size, 0) > COVER_FILES_MAX) throw new Error('its files are too big to go along');
+  return work.flatMap(({ name }) => ((f) => (f ? [{ name, at: f.at, data: Buffer.from(f.bytes).toString('base64') }] : []))(port.files.read(id, name))).sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
 /** A number as an agent reads it: its last points, or its latest table, series or text when that is small. */
