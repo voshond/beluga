@@ -278,7 +278,7 @@ describe('who gets the memory', () => {
       memory: () => memory,
     });
     const ask = (from: string, requestId: string): Promise<void> => h.onAgentRequest(from, { kind: 'agent_request', requestId, prompt: 'hi', viaAgent: false, channel: 'room', urgent: false, plan: false });
-    return { ask, inputs };
+    return { ask, inputs, host: h };
   };
 
   it('your own run gets the brief and the tools', async () => {
@@ -291,7 +291,9 @@ describe('who gets the memory', () => {
 
   it('a run for a friend never gets either', async () => {
     const t = host();
-    await t.ask('bob', 'r1');
+    // A friend's request runs once you allow it.
+    void t.ask('bob', 'r1');
+    await waitFor(() => t.host.answerApproval('yes'));
     await waitFor(() => t.inputs.length === 1);
     expect(t.inputs[0]?.memoryBrief).toBeUndefined();
     expect(t.inputs[0]?.memoryTools).toBeUndefined();

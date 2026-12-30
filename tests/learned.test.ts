@@ -234,7 +234,9 @@ describe('your own run marks its card', () => {
     store.dispatch({ type: 'identity', selfId: SELF, isHost: true });
     let tools: AgentRunInput['memoryTools'];
     const h = host(store, (input) => void (tools = input.memoryTools));
-    await h.onAgentRequest('bob', { kind: 'agent_request', requestId: 'r2', prompt: 'hi', viaAgent: false, channel: 'room', urgent: false, plan: false });
+    // A friend's request runs once you allow it.
+    void h.onAgentRequest('bob', { kind: 'agent_request', requestId: 'r2', prompt: 'hi', viaAgent: false, channel: 'room', urgent: false, plan: false });
+    await waitFor(() => h.answerApproval('yes'));
     await waitFor(() => store.getState().log.some((l) => l.type === 'agent' && l.status === 'done'));
     expect(tools).toBeUndefined();
     expect(cardOf(store)?.learned).toBeUndefined();

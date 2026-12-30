@@ -8,7 +8,7 @@ import { THIS_COMPUTER } from '../../shared/assistant.js';
 const RUNTIME_LABELS: Readonly<Record<string, string>> = { codex: 'Codex', opencode: 'OpenCode', copilot: 'Copilot', antigravity: 'Antigravity' };
 
 /** The side calls a backend may offer (agent/side-calls.ts). */
-export type SideCallBackend = Pick<AgentBackend, 'nameTask' | 'titlePlan' | 'titleChat' | 'answerChat' | 'fixSetup' | 'fixRun' | 'workOutScripts' | 'draftTask' | 'describeProject' | 'reviewPr' | 'standIn' | 'refineGoal' | 'defineSuccess' | 'enrichPeople' | 'slackSummary'>;
+export type SideCallBackend = Pick<AgentBackend, 'nameTask' | 'titlePlan' | 'titleChat' | 'answerChat' | 'fixSetup' | 'fixRun' | 'workOutScripts' | 'draftTask' | 'describeProject' | 'reviewPr' | 'standIn' | 'refineGoal' | 'defineSuccess' | 'enrichPeople' | 'slackSummary' | 'briefRequest'>;
 
 /**
  * Where a side call goes (BLG-503): `own`, your default agent's runtime's one-shot call (Codex's),
@@ -96,6 +96,7 @@ export function routedBackend(fallback: AgentBackend, fallbackRuntime: RuntimeId
       return fallback.refreshUsage?.();
     },
     // MCP servers (Settings, BLG-518): the asked runtime's own (Codex's from its config.toml), else the default's.
+    mcpEntries: async (folder: string, runtime?: RuntimeId) => (await pick(runtime ?? fallbackRuntime)?.mcpEntries?.(folder)) ?? [],
     mcpServers: async (projects: readonly string[], runtime?: RuntimeId) => (await pick(runtime ?? fallbackRuntime)?.mcpServers?.(projects)) ?? [],
     mcpSignIn: async (projects: readonly string[], name: string, runtime?: RuntimeId) => (await pick(runtime ?? fallbackRuntime)?.mcpSignIn?.(projects, name)) ?? { error: `${(runtime && RUNTIME_LABELS[runtime]) ?? 'Your agent'} isn’t running here.` },
     mcpSignedIn: (name: string, runtime?: RuntimeId) => pick(runtime ?? fallbackRuntime)?.mcpSignedIn?.(name) ?? Promise.resolve(undefined),

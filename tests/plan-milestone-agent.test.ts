@@ -147,7 +147,7 @@ describe('one Claude per milestone (BLG-7)', () => {
     expect(p.indexOf(`2. ${keys[1]}`)).toBeLessThan(p.indexOf(`3. ${keys[2]}`));
     expect(p).toContain(`after ${keys[1]}`);
     expect(p).toContain('Goal: Only signed-in users pay.');
-    expect(p).toContain('Context: Routes live in src/routes/pay.ts.');
+    expect(p).toContain('Context:\n   Routes live in src/routes/pay.ts.');
     expect(p).toContain('Files: src/webhooks');
     expect(p).toContain('- [ ] each event once');
     expect(p).toMatch(/don't survey the codebase/);

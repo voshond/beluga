@@ -8,6 +8,8 @@ import { runInstructions } from '../../run-instructions.js';
 import { runToolSuites } from '../../run-tools.js';
 import { ToolHost, type StdioServerConfig } from '../../tool-host.js';
 import { gateTool } from '../../tool-gate.js';
+import { toolName } from '../../tool-kit.js';
+import { normalizeServer } from '../../../mcp-apps/domain/tool-name.js';
 import { sideCalls } from '../../side-calls.js';
 import { syncProbes } from '../../sync-main.js';
 import type { AgentBackend, AgentRunInput, FollowUp, LiveStatus, RoomBridge, Steer } from '../../types.js';
@@ -25,7 +27,8 @@ import { approvalFor, codexConfinement, originOf, trustRow } from './sandbox.js'
 import { ELICITATION, mcpToolCallOf } from './tool-questions.js';
 import { CODEX_USAGE_AGENT, type CodexRateLimits, fromRateLimits } from './rate-limits.js';
 import { findCodex } from './app-server.js';
-import { CodexMcp } from './mcp.js';
+import { CodexMcp, serverEntries } from './mcp.js';
+import { type MountedGateway, PassedCalls, READ } from '../../mcp-gateway.js';
 import { type MappedPrompt, mapSlash } from './skills.js';
 import { claudeHome } from '../../../core/claude-code/launch.js';
 import { worktreeGitDirs } from '../../../workspaces/git.js';
@@ -160,6 +163,23 @@ export function toolsHereConfig(here: AgentRunInput['toolsHere'], factorys: read
 }
 
 /**
+ * Your Codex servers that Beluga reaches for this thread, over your own entry of each. What else you set
+ * there stays (its time limits, its tools' approvals).
+ */
+export function gatewayConfig(gateway: Pick<MountedGateway, 'servers'> | undefined, entries: readonly { readonly name: string; readonly config: Readonly<Record<string, unknown>> }[]): Record<string, unknown> {
+  // Those of your other computers, which Codex here doesn't have.
+  const more = Object.entries(gateway?.servers ?? {}).filter(([name]) => !entries.some((e) => e.name === name));
+  return Object.fromEntries([
+    ...more.map(([name, served]) => [`mcp_servers.${name}`, { url: served.url, http_headers: { ...served.headers } }]),
+    ...entries.flatMap(({ name }) => {
+      const served = gateway?.servers[name];
+      if (!served) return [];
+      return [[`mcp_servers.${name}`, { url: served.url, http_headers: { ...served.headers } }]];
+    }),
+  ]);
+}
+
+/**
  * Codex's own features a side call (complete.ts) never uses: its multi-agent (a one-shot answer
  * spawns no helpers).
  */
@@ -181,6 +201,15 @@ export function toCodexModelChoices(models: readonly Model[]) {
   return models
     .filter((m) => !m.hidden)
     .map((m) => ({ value: m.isDefault ? '' : m.id, label: m.displayName, description: m.description, efforts: m.supportedReasoningEfforts.map((e) => e.reasoningEffort) }));
+}
+
+/** Codex says a call to a server when it starts it and when it ends. In between it may ask about it (ELICITATION). */
+function notePassed(passed: PassedCalls, method: string, params: Record<string, unknown>): void {
+  const item = params.item as { readonly type?: string; readonly id?: string; readonly server?: string; readonly tool?: string; readonly arguments?: unknown } | undefined;
+  if (item?.type !== 'mcpToolCall' || !item.id) return;
+  if (method === 'item/started' && item.tool === 'read_mcp_resource') passed.pass(item.id, READ, { server: item.server, uri: (item.arguments as { readonly uri?: unknown } | undefined)?.uri });
+  else if (method === 'item/started') passed.pass(item.id, toolName(normalizeServer(String(item.server)), normalizeServer(String(item.tool))), item.arguments);
+  else if (method === 'item/completed') passed.drop(item.id);
 }
 
 const deferred = <T>() => {
@@ -224,7 +253,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
       const extraDirs = place ? place.additionalDirectories : opts.additionalDirectories;
       const askOnly = place?.askOnly;
       // A talk dialogue's turn only looks: Codex's sandbox writes nowhere (talkReadOnly gates only Beluga's tools).
-      const autoEdit = !askOnly && !input.dialogue?.readOnly && (place?.autoEdit ?? opts.autoEdit);
+      const autoEdit = !askOnly && !input.dialogue?.readOnly && !input.onlyLooks && (place?.autoEdit ?? opts.autoEdit);
       const fixup = place?.fixup;
       const syncMain = askOnly ? place?.syncMain : undefined;
       const policy = { cwd, roots: [cwd, ...extraDirs, ...(fixup ? [fixup] : [])], autoEdit, scope: input.scope, outsideAsks: input.outsideEdits === 'ask', guest: input.guest, boardAsks: input.boardAsks, dotenv: Boolean(input.canUseSecret) && !input.guest, yourRun: isYourRun(input), ...(input.pastes ? { pastes: input.pastes } : {}), ...(input.stepFolder ? { stepFolder: input.stepFolder } : {}), ...(input.whaleFolder ? { whaleFolder: input.whaleFolder } : {}), askOnly: Boolean(askOnly), ...(syncMain ? { syncMain: syncProbes(cwd, syncMain) } : {}), ...(place?.plasticTask ? { plasticTask: place.plasticTask.pending ? ('pending' as const) : true } : {}), ...(fixup ? { fixup } : {}), ...(place?.alsoEdit?.length ? { alsoEdit: place.alsoEdit } : {}), ...(place?.movesFor?.length ? { movesFor: place.movesFor } : {}) };
@@ -263,6 +292,11 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
       const suites = runToolSuites(input, bridge, shelf, cwd);
       const mounted = await host().mount(suites, (name, args) => gateTool(name, args, input, policy));
       let conn: CodexConnection | undefined;
+      // Your servers through Beluga (agent/mcp-gateway.ts): Codex says each call before it makes it, and asks about some.
+      const passed = new PassedCalls(async (name, args) => !(await gateTool(name, args, input, policy)));
+      input.toolsHere?.check?.(passed);
+      let gateway: MountedGateway | undefined;
+      let served: Record<string, unknown> | undefined;
       // Codex's sub-agents (BLG-519): rows and steps on the request's card, as Claude's are.
       const subAgents = new CodexSubAgents(cwd, { onSub: (e) => input.onEvent('sub', JSON.stringify(e)), ...(input.onStep ? { onStep: input.onStep } : {}), onFileTouched: input.onFileTouched });
       const events = new CodexEvents(cwd, { onEvent: input.onEvent, ...(input.onStep ? { onStep: input.onStep } : {}) }, { onFileTouched: input.onFileTouched, expand: (t) => shelf.expand(t), onTokens, model: () => model ?? threadModel, subAgents });
@@ -293,6 +327,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
           stopped = gone;
           rpc.onNotification((method, params) => {
             events.handle(method, params);
+            notePassed(passed, method, params);
             // Codex's plan windows as they move (BLG-474): filed under Codex, never Claude.
             if (method === 'account/rateLimits/updated') reportLimits(bridge, params.rateLimits as CodexRateLimits);
             // A sub-agent's turns are its own (subagents.ts), never the run's.
@@ -334,7 +369,12 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
             // a plan's approval policy is never, so it asks nothing): the same gate, so you decide. Beluga's
             // own servers never ask here: Codex approves their calls, and ToolHost's gate judges each one.
             const call = method === ELICITATION && trustRow(origin, input.scope).yourTools ? mcpToolCallOf(params) : undefined;
-            if (call) return (await gateTool(call.name, call.args, input, policy)) ? { action: 'decline' } : { action: 'accept', content: {} };
+            if (call) {
+              const answer = passed.hold(toolName(normalizeServer(call.server), normalizeServer(call.tool)), call.args);
+              const denied = await gateTool(call.name, call.args, input, policy);
+              answer(!denied);
+              return denied ? { action: 'decline' } : { action: 'accept', content: {} };
+            }
             // Anything else (more permissions, questions, other elicitations) isn't Beluga's to grant.
             throw new Error(`${method} isn’t supported in Beluga`);
           });
@@ -343,7 +383,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
           const writableRoots = planning || !autoEdit ? (fixup ? [fixup] : []) : [cwd, ...extraDirs, ...(fixup ? [fixup] : [])];
           const gitDirs = writableRoots.includes(cwd) ? await worktreeGitDirs(cwd) : undefined;
           const launch = codexLaunch(input.launchArgs?.codex ?? []);
-          const confined = codexConfinement(origin, input.scope, { cwd, folders: [...extraDirs, ...(fixup ? [fixup] : [])], writable: writableRoots, ...(place?.ownFolder && !planning && !askOnly && !input.dialogue?.readOnly ? { ownFolder: place.ownFolder } : {}), yourServers, handed: isYourRun(input), ...(gitDirs ? { gitDirs } : {}), ...(launch.fullAccess ? { fullAccess: true } : {}) });
+          const confined = codexConfinement(origin, input.scope, { cwd, folders: [...extraDirs, ...(fixup ? [fixup] : [])], writable: writableRoots, ...(place?.ownFolder && !planning && !askOnly && !input.dialogue?.readOnly && !input.onlyLooks ? { ownFolder: place.ownFolder } : {}), yourServers, handed: isYourRun(input), ...(gitDirs ? { gitDirs } : {}), ...(launch.fullAccess ? { fullAccess: true } : {}) });
           approval = approvalFor(confined.row, { planning, ...(input.askBeforeCommands ? { askBeforeCommands: true } : {}), ...(launch.neverAsks ? { neverAsks: true } : {}) });
           const routing = input.routing && confined.row.yourTools ? input.routing : undefined;
           if (!settled) {
@@ -353,16 +393,28 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
           }
           const roles = routing ? await codexRoleConfig(routing, await listOf(rpc), path.join(belugaHome(), 'codex-roles')) : {};
           // On another subscription, its commands see what they would on your first one.
+          if (!served && input.mcpGateway && confined.row.yourTools) {
+            // Unknown isn't none: a server of another computer could take the place of one here.
+            const entries = await serverEntries(rpc, cwd).catch(() => undefined);
+            const vars = { ...process.env, ...input.env };
+            gateway = entries ? await input.mcpGateway({ runtime: 'codex', cwd, vars, entries }, passed).catch(() => undefined) : undefined;
+            served = gatewayConfig(gateway, entries ?? []);
+            if (closed || input.signal.aborted) gateway?.close();
+          }
           const commands = link.moved ? commandEnv(link.moved.from, link.moved.to, { ...(await configOf(rpc)).shell_environment_policy, ...(confined.row.yourTools ? {} : { inherit: 'core' }) }) : {};
           const provider = await providerHere(rpc);
-          const params = { cwd, ...(model ? { model } : {}), developerInstructions: runInstructions(input, opts.bridge.selfName(), CODEX_AGENT), config: { ...confined.config, ...PROJECT_DOCS, ...runFeatures(confined.row.yourTools), ...(input.lean ? {} : toolsHereConfig(input.toolsHere, yourServers)), ...mcpConfig(mounted.servers), ...commands, ...roles }, approvalPolicy: approval, ...(confined.sandbox ? { sandbox: confined.sandbox } : {}) };
+          const params = { cwd, ...(model ? { model } : {}), developerInstructions: runInstructions(input, opts.bridge.selfName(), CODEX_AGENT), config: { ...confined.config, ...PROJECT_DOCS, ...runFeatures(confined.row.yourTools), ...(input.lean ? {} : toolsHereConfig(input.toolsHere, yourServers)), ...served, ...mcpConfig(mounted.servers), ...commands, ...roles }, approvalPolicy: approval, ...(confined.sandbox ? { sandbox: confined.sandbox } : {}) };
+          // Codex opens its servers with each thread it starts or opens again.
+          const agentStarts = (): void => (gateway?.agentStarts(), input.toolsHere?.agentStarts?.());
           let thread: ThreadStartResponse | undefined;
+          agentStarts();
           if (resume) {
             thread = await rpc.request<ThreadStartResponse>('thread/resume', { threadId: resume, ...params }).catch(() => undefined);
             // A conversation keeps the model provider it began with, and Codex won't change it: a copy of it goes on here instead.
-            if (thread && provider && thread.modelProvider && thread.modelProvider !== provider) thread = await rpc.request<ThreadStartResponse>('thread/fork', { threadId: resume, ...params, modelProvider: provider }).catch(() => undefined);
+            if (thread && provider && thread.modelProvider && thread.modelProvider !== provider) agentStarts(), (thread = await rpc.request<ThreadStartResponse>('thread/fork', { threadId: resume, ...params, modelProvider: provider }).catch(() => undefined));
             if (!thread) input.onEvent('progress', 'Started a new Codex conversation (the last one couldn’t be opened)');
           }
+          if (!thread) agentStarts();
           thread ??= await rpc.request<ThreadStartResponse>('thread/start', params);
           subAgents.lead = thread.thread.id;
           threadModel = thread.model || threadModel;
@@ -669,6 +721,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
         // Sub-agents still working end with the run (its app-server goes with it).
         subAgents.finish(failed || input.signal.aborted);
         mounted.close();
+        gateway?.close();
         await conn?.proc.kill();
       }
     },
@@ -691,6 +744,7 @@ export function createCodexBackend(opts: CodexBackendOptions): AgentBackend {
 
     // Your Codex MCP servers (codex/mcp.ts): what your own Codex runs get from ~/.codex/config.toml.
     mcpServers: (projects) => mcp.list(mcpCwd(projects)),
+    mcpEntries: (folder) => mcp.entries(folder),
     mcpSignIn: (projects, name) => mcp.signIn(mcpCwd(projects), name),
     mcpSignedIn: (name) => mcp.signedIn(name),
     mcpSigningIn: (name) => mcp.signingIn(name),

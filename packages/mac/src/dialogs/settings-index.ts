@@ -2,6 +2,8 @@ import type { IconName } from '../components/Icon.js';
 import { EDITABLE_PROMPTS } from '@beluga/shared/editable-prompts.js';
 import { ASSISTANT_TITLE } from '../../../../src/shared/assistant.js';
 import { takeTurnsLabel, thisComputer, trayName } from '../lib/os-words.js';
+import { keyPlatform } from '../lib/shortcuts-model.js';
+import { MAC_PERMISSIONS, PERMISSIONS_GROUP } from './mac-permissions-copy.js';
 import type { PaneInfo, SettingEntry, SettingsPane } from '../lib/settings-search.js';
 // Relative, not @beluga/ui: the root's tests and typecheck read this file too.
 import { HIDEABLE_BUTTONS } from '../../../../src/ui/settings-menus.js';
@@ -193,6 +195,7 @@ export const SETTINGS: readonly Entry[] = [
     ['When a chat needs to change files', 'The chat gets a worktree of the project right away, or asks you first.', 'move worktree chat change files ask project'],
     ['Let your agents start threads', 'Child chats, each with its own agent, for parallel work.', 'threads child sub-agent family orchestrate parallel'],
   ]),
+  ...(keyPlatform() === 'mac' ? rows('claude', PERMISSIONS_GROUP, MAC_PERMISSIONS.map((p) => [p.name, p.why, 'macos permission permissions privacy security allow screenshot system settings'] as const)) : []),
   ...rows('claude', 'Autopilot', [['Wait for your answer', 'How long Autopilot waits for your answer to a question or plan before your agent carries on without it.', 'autopilot question plan timeout unanswered skip wait minutes step by step check-ins']]),
   ...rows('claude', 'Plans', [
     ['How new plans run', 'Every new plan starts this way.', 'plan autonomy autopilot step by step check-ins full'],
@@ -248,6 +251,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Working at once on this computer', 'Threads working in all your chats.', 'thread running mac computer limit'],
   ]),
   ...rows('advanced', 'Chats', [['A chat can run its own plan', 'The chat writes and runs a plan in its Plan tab.', 'plan chat close earlier plans tab']]),
+  ...rows('advanced', 'MCP servers', [['Use MCP Sign-Ins Through Beluga', 'A server you signed in to in Beluga works in all your agents.', 'mcp sign in oauth servers through beluga own']]),
   ...rows('advanced', 'Chats', [
     ['Model for chat names', 'Which model writes the name of a new chat.', 'chat title name naming model haiku agent'],
   ]),
@@ -470,7 +474,7 @@ export const SETTINGS: readonly Entry[] = [
   group('computers', 'What factories take without asking', 'Files and commands a factory’s agent may use here.', 'factory factories always files commands ask again allow'),
   ...rows('computers', 'Your settings', [['Your settings on every computer', 'They follow you by themselves; a conflict is said here.', 'sync settings conflicts same everywhere secrets keep in sync']]),
   group('computers', 'Your computers', 'Add one over SSH or with a code; rename, icon, Update It, Forget, Be Me While My Devices Sleep.', 'add ssh link code fingerprint rename icon forget update health friends network be me while my devices sleep server mac mini identity friends'),
-  ...rows('computers', 'Your computers', [['Keep the Same .env Files and Variables', 'Your Macs and PCs with the app keep .env files and your variables in step, with no ask.', 'env dotenv variables secrets sync same devices']]),
+  ...rows('computers', 'Your computers', [['Keep the Same .env Files and Variables', 'Your Macs and PCs with the app keep .env files and your variables in step, with no ask.', 'env dotenv variables secrets sync same devices'], ['Share MCP Sign-Ins', 'Sign in to an MCP server once, and it works on all of your computers.', 'mcp sign in oauth login share sync computers']]),
   group('phone', 'On the cable', 'A phone plugged into this computer.', 'usb cable adb plugged'),
   group('phone', 'Your phones', 'Paired phones, and Remove.', 'devices paired remove'),
   ...rows('phone', undefined, [

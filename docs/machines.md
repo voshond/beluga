@@ -292,6 +292,28 @@ its top, after you say yes once. Every other line of it stays as it was.
 To open a computer's folder in an editor, see [Open in Editor](#files) above. A factory is
 reached the same way. See [Factories](factory.md#ssh).
 
+## MCP sign-ins
+
+Sign in to an MCP server from Beluga once, and it works in Claude and Codex on all of your computers. Click **Sign
+In…** beside it (Settings › Agent › **MCP servers**, or the plug under the message box), or let your agent ask.
+
+- **A server that already works stays as it is.** To use one sign-in for it everywhere, choose **••• › Sign In
+  Through Beluga…**.
+- **Your Macs and PCs with the app** share the sign-ins with no ask. A computer without the app gets them only
+  when you say **Keep My Secrets in Sync With …** for it. A factory, a phone and a friend never do.
+- **A server that only one computer has** is there for the same agent on the others too, when it is a web server
+  with no key in its settings. A program stays where it is, and so does a project's server. What a computer has
+  or refuses in its own settings comes first there.
+- **When Beluga can't reach a server,** your agent uses its own sign-in, and the list says so.
+- **••• › Sign Out** signs you out in all your agents and on all your computers, also on one that was off.
+- **Before a computer renews a sign-in,** it asks the others that are on, as many services take a refresh token
+  only once. If a computer renews one and goes to sleep before another hears of it, the others may need you to
+  sign in. They work again by themselves when that computer is back.
+- **Settings › Devices › Share MCP Sign-Ins** turns the sharing off on all of them. Each then keeps the ones made
+  on it. **Settings › Advanced › Use MCP Sign-Ins Through Beluga** turns all of this off.
+
+Beluga never changes the settings or sign-ins of Claude Code and Codex, so they work as before outside Beluga.
+
 ## .env files
 
 ### Your devices with the app
@@ -542,6 +564,10 @@ A repository on two of your computers is one board, with a team-up or without on
   A project with no origin is not matched: two folders with the same name can be different projects.
   Its tasks on another computer still show under the board, in **Tasks on your computers**. When two
   projects on one computer have the same repository, one of them carries the shared board.
+- **A project that only another computer has.** Its board is in the board switcher and in Work's
+  sidebar, with that computer's mark, and it opens on that computer (BLG-1908). While the computer is
+  offline, you see the board as it last was. A board that can't open says why
+  (`packages/mac/src/tasks/board-page.ts`).
 - **Where a task runs.** A card, its row and its page say it: "On Mac mini", or "Working on Mac mini"
   while its agent works there. A task that computer started on a factory says the factory's name.
   Worktrees, branches, pull requests and proof files stay on their own computer.

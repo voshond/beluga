@@ -5,7 +5,7 @@ import { isChatFile, isOwnImageFile, isHomeScratchFile, isProofFile, isStepFile,
 import { isDotenvPath, isNeverSent, isOnlyBelugaPrivate, isReceivedTaskFile, isSecretPath, lookAhead, placeOf as realOf, realOfAside } from '../core/shares.js';
 import { expandHome } from '../core/home-path.js';
 import { type MainWrites, mayWrite, runsApproved, runsOnlyApproved } from './main-writes.js';
-import { isReadOnlyCommand } from './read-only.js';
+import { isReadOnlyCommand, whyNotReadOnly } from './read-only.js';
 import { withoutSearchPatterns } from './search-pattern.js';
 import { SourceSchema } from '../shared/view-spec.js';
 import { type ScriptPlan, planScript } from '../core/views/scripts.js';
@@ -138,7 +138,7 @@ export const SECRET_IN_COMMAND = new RegExp(`${DOTENV_IN_COMMAND.source}|${CREDE
  * whole API). Only there: a project's .beluga holds reports and scratch, and worktrees live under
  * ~/.beluga/workspaces. In any case, as the Mac's file system ignores it. Not a fence: see docs/security.md.
  */
-const BELUGA_FILE_IN_COMMAND = /(?<![\w.-])\.(beluga|klaude?)[\\/]+(\.[\\/]+)*(?:(daemon|identity|env|devices|web-sessions|cli-grant)\.json|subscriptions[\\/][\w./\\-]*(auth|\.claude)\.json)(?![\w-])/i;
+const BELUGA_FILE_IN_COMMAND = /(?<![\w.-])\.(beluga|klaude?)[\\/]+(\.[\\/]+)*(?:(daemon|identity|env|devices|web-sessions|cli-grant|mcp-sign-ins)\.json|subscriptions[\\/][\w./\\-]*(auth|\.claude)\.json)(?![\w-])/i;
 
 /** The name `re` finds in a command, as written or with its quotes and backslashes out. */
 const nameIn = (re: RegExp, command: string): string | undefined => (re.exec(command) ?? re.exec(command.replace(/['"\\]/g, '')))?.[0];
@@ -968,6 +968,12 @@ const scriptIn = (source: unknown, cwd: string): ScriptPlan | undefined => {
   }
 };
 
+/** In a main folder: why this shell command isn't plainly a read (undefined: it is, or an approved one). */
+const whyShellChanges = (toolName: string, input: Record<string, unknown>, ctx: PolicyContext): string | undefined => {
+  if (typeof input.command !== 'string') return 'it is empty';
+  return whyNotReadOnly(input.command, toolName === 'PowerShell' ? 'PowerShell' : 'Bash', ctx.mainWrites ? (part) => runsApproved(ctx.mainWrites!, part) : undefined);
+};
+
 /** In a main folder (ask-only): would this tool change something there? */
 function changesMain(toolName: string, input: Record<string, unknown>, ctx: PolicyContext): boolean {
   const writeField = WRITE_TOOLS[toolName];
@@ -978,7 +984,7 @@ function changesMain(toolName: string, input: Record<string, unknown>, ctx: Poli
     return ctx.syncMain === undefined && !(ctx.fixup && inside(path.resolve(ctx.fixup), target)) && !(ctx.mainWrites && mayWrite(ctx.mainWrites, target));
   }
   // Syncing main is your own run: any command (push, reset --hard, clean included).
-  if (SHELL_TOOLS.has(toolName)) return ctx.syncMain === undefined && !(typeof input.command === 'string' && isReadOnlyCommand(input.command, toolName === 'Bash' && ctx.mainWrites ? (part) => runsApproved(ctx.mainWrites!, part) : undefined));
+  if (SHELL_TOOLS.has(toolName)) return ctx.syncMain === undefined && whyShellChanges(toolName, input, ctx) !== undefined;
   // A view whose command could change something (so the refusal says why, not "credential files").
   if (toolName === 'mcp__beluga_view__show') {
     const view = input.view && typeof input.view === 'object' ? (input.view as Record<string, unknown>) : {};
@@ -1070,6 +1076,9 @@ export const MAIN_WRITES_REASON =
   "Beluga blocked this: in this main folder you may change only the places your instructions list, and run only the commands they list, in Bash and word for word. Everything else here is read-only, git included. " +
   "Don't try another way to change it here. If other files must change, finish the work you may do here first, then call mcp__beluga__work_in_project with the rest, or tell the user when you do not have it.";
 
+/** Which part of a shell command stopped it, before the reason: a read written another way may run, a change may not. */
+const stoppedBy = (why: string, reason: string): string => `Beluga did not run this command: ${why}. If you only want to read, run it again without that part, as plain commands. If it changes something: ${reason}`;
+
 /** A write outside the folders this request may change (not a credential file): say so, and what to do (BLG-348). */
 export const OUTSIDE_REASON =
   'Beluga blocked this: that file is outside the shared folders this request may change, and the machine owner lets no request edit there. ' +
@@ -1111,7 +1120,12 @@ export function denyReason(toolName: string, input: Record<string, unknown>, ctx
   if (ctx.plasticTask && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' && runsTaskCm(input.command, false, ctx.cwd)) return PLASTIC_TASK_REASON;
   const paired = ctx.plasticTask && SHELL_TOOLS.has(toolName) && typeof input.command === 'string' ? unpairedMeta(input.command, ctx.cwd) : undefined;
   if (paired) return `Beluga blocked this: in a Unity project an asset's .meta file goes with it, or teammates get a stale GUID. Run \`${paired}\` instead.`;
-  if (ctx.askOnly && changesMain(toolName, input, ctx)) return ctx.syncMain ? (ctx.syncMain.native ? PLASTIC_MAIN_REASON : SYNC_MAIN_REASON) : ctx.mainWrites ? MAIN_WRITES_REASON : ASK_ONLY_REASON;
+  if (ctx.askOnly && changesMain(toolName, input, ctx)) {
+    if (ctx.syncMain) return ctx.syncMain.native ? PLASTIC_MAIN_REASON : SYNC_MAIN_REASON;
+    const reason = ctx.mainWrites ? MAIN_WRITES_REASON : ASK_ONLY_REASON;
+    const why = SHELL_TOOLS.has(toolName) ? whyShellChanges(toolName, input, ctx) : undefined;
+    return why ? stoppedBy(why, reason) : reason;
+  }
   if (writesInProject(toolName, input, ctx)) return MOVE_REASON;
   if (ctx.guest && toolName.startsWith('mcp__beluga__')) return GUEST_TOOL_REASON;
   const named = secretNameIn(commandOf(toolName, input, ctx.cwd) ?? '');

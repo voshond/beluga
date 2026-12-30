@@ -618,6 +618,8 @@ export const MEMBER: Record<Method, MemberSide> = {
   'initiatives.acceptSuccess': 'refuse',
   'initiatives.discoveryStep': 'refuse',
   'initiatives.promote': 'refuse',
+  // ---- the owner's own connections to MCP servers: their sign-ins, never a factory's
+  'capabilities.signOut': 'refuse',
   // ---- diagnostics
   'diagnostics.report': 'all',
   'diagnostics.windowProblem': 'admin',
@@ -767,6 +769,8 @@ export const MEMBER: Record<Method, MemberSide> = {
   'sentinel.shareStepIn': 'refuse',
   'sentinel.shareAsk': 'refuse',
   'sentinel.shareSend': 'refuse',
+  'sentinel.shareGive': 'refuse',
+  'sentinel.shareVars': 'refuse',
   'sentinel.chatNew': 'owner',
   'sentinel.chatOpen': 'owner',
   'sentinel.chatClear': 'owner',

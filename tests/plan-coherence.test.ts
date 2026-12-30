@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { Board } from '../src/core/board/board.js';
 import { BoardWork } from '../src/core/board/work.js';
 import { type BodyInput, applyOps, normalizeBody } from '../src/core/plans/edit.js';
+import { coherenceWarnings } from '../src/core/plans/coherence.js';
+import { splitChecks } from '../src/core/plans/prompt.js';
 import { reviewState } from '../src/core/plans/model.js';
 import { Plans } from '../src/core/plans/plans.js';
 import { PlansWork } from '../src/core/plans/work.js';
@@ -113,7 +115,8 @@ describe('the plan tools answer with warnings (BLG-772)', () => {
     expect(got.tools!.write(machines)).toMatch(/^Saved the draft \(2 milestones, 3 tasks\)\./);
     const said = got.tools!.update([{ op: 'decide', decision: { id: 'new-window', question: 'Where does it open?', answer: 'In a new window', terms: ['New Window'] } }, { op: 'decide', decision: { id: 'one-app', question: 'One app or two?', answer: 'One app, your own client', supersedes: 'new-window' } }]);
     expect(said).toMatch(/^Saved the draft/);
-    expect(said).toContain('Check this before you end your turn');
+    expect(said).toContain('Check these before you end your turn');
+    expect(said).toContain('does not wait on [pair]');
     expect(said).toContain('[open-window] “Open in New Window”');
     expect(() => got.tools!.update([{ op: 'add_task', milestone: 'phone', task: { id: 'phone-machines', title: 'Phones reach computers' } }])).toThrow(/already a task "phone-machines"/);
     // plan_get shows the decisions, and the warnings still standing.
@@ -190,3 +193,18 @@ describe('verifying a draft with a fresh agent, when you ask (BLG-772)', () => {
   });
 });
 
+describe('checks: each task ends with its own, a separate agent looks once at the end', () => {
+  it('warns when the last milestone has no criteria, or does not wait on all the others', () => {
+    const body = (last: { criteria?: string[]; dependsOn: string[] }) => normalizeBody({ title: 'P', goal: 'g', milestones: [{ id: 'm1', title: 'Parser', tasks: [{ title: 'Lexer' }] }, { id: 'm2', title: 'Screens', tasks: [{ title: 'Buttons' }] }, { id: 'm3', title: 'End', ...last, tasks: [{ title: 'Release' }] }] });
+    expect(coherenceWarnings(body({ criteria: ['It works'], dependsOn: ['m1', 'm2'] }))).toEqual([]);
+    expect(coherenceWarnings(body({ dependsOn: ['m1', 'm2'] }))).toEqual([expect.stringContaining('no pass criteria')]);
+    expect(coherenceWarnings(body({ criteria: ['It works'], dependsOn: ['m1'] }))).toEqual([expect.stringContaining('does not wait on [m2]')]);
+  });
+
+  it('reads the closing checks apart from the context, and leaves the word alone in prose', () => {
+    expect(splitChecks('How it works.\n\nChecks:\n- Run it.')).toEqual({ context: 'How it works.', checks: '- Run it.' });
+    expect(splitChecks('How.\n## Checks\n- Run it.')).toEqual({ context: 'How.', checks: '- Run it.' });
+    expect(splitChecks('How.\n**Checks:** run it.')).toEqual({ context: 'How.', checks: 'run it.' });
+    expect(splitChecks('The CI Checks: list is long.\nChecks run on push.')).toEqual({ context: 'The CI Checks: list is long.\nChecks run on push.' });
+  });
+});

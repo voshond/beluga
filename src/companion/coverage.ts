@@ -541,6 +541,8 @@ export const PHONE: Record<Method, Side> = {
   'stats.leaderboard': 'mac',
   'stats.note': 'mac',
   'stats.saveImage': 'mac',
+  // ---- Beluga's own connections to your MCP servers: settings
+  'capabilities.signOut': 'mac',
   'diagnostics.report': 'mac',
   'diagnostics.windowProblem': 'mac',
   'diagnostics.windowCrash': 'mac',
@@ -1125,6 +1127,8 @@ export const PHONE: Record<Method, Side> = {
   'sentinel.shareAnswer': 'phone',
   'sentinel.shareUse': 'phone',
   'sentinel.shareSend': 'phone',
+  'sentinel.shareGive': 'phone',
+  'sentinel.shareVars': 'mac',
   'sentinel.shareWith': 'mac',
   'sentinel.shareStop': 'mac',
   'sentinel.shareStepIn': 'mac',

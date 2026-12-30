@@ -1,3 +1,4 @@
+import { mockBrief } from './mock-brief.js';
 import type { AgentBackend, AgentRunInput, FollowUp, MacTools, RoomBridge, ThreadTools } from './types.js';
 import { demoEnrichment } from '../core/initiatives/demo-enrichment.js';
 import { demoSuccessProposal } from '../core/initiatives/demo-success.js';
@@ -439,31 +440,30 @@ async function mockPlanning(input: AgentRunInput, plan: NonNullable<AgentRunInpu
           id: 'groundwork',
           title: 'Groundwork',
           goal: 'The pieces everything else builds on.',
-          criteria: ['The new data model is migrated and tested', 'CI is green'],
           tasks: [
-            { id: 'model', title: 'Data model and migration', goal: 'Store what the feature needs.', context: 'Postgres via `src/db.ts`.', acceptance: ['Migration runs up and down', 'Model has tests'], estimate: 2, touches: ['src/db', 'migrations'] },
-            { id: 'api-shape', title: 'API shape', goal: 'Agree the endpoints and their errors.', acceptance: ['Routes and payloads written down in docs/api.md'], estimate: 1, touches: ['docs/api.md'] },
+            { id: 'model', title: 'Data model and migration', goal: 'Store what the feature needs, so the API and the screens read it from one place.', context: 'The app talks to Postgres through `src/db.ts`, and each table has a file in `migrations`. Add the table there first, then its model beside the others.\n\nChecks:\n- Run the migration up, then down, then up again.\n- Run the model’s own tests.', estimate: 2, touches: ['src/db', 'migrations'] },
+            { id: 'api-shape', title: 'API shape', goal: 'Agree the endpoints and their errors before anyone builds on them.', context: '`docs/api.md` lists every route today. Add the new ones in the same form, with their payloads and errors.\n\nChecks:\n- Read each new route against the data model: every field has a place.', estimate: 1, touches: ['docs/api.md'] },
           ],
         },
         {
           id: 'build',
           title: 'Build it',
           goal: 'The feature works end to end.',
-          criteria: ['The happy path works end to end in the demo', 'Errors are handled and tested'],
           tasks: [
-            { id: 'endpoints', title: 'Endpoints', goal: 'The API from the agreed shape.', acceptance: ['Every route has tests', 'Errors match docs/api.md'], blockedBy: ['model', 'api-shape'], estimate: 3, touches: ['src/routes'] },
-            { id: 'ui', title: 'Screens', goal: 'The admin screens for it.', acceptance: ['Works on narrow windows', 'Empty and error states'], blockedBy: ['api-shape'], estimate: 3, touches: ['admin'] },
-            { id: 'e2e', title: 'End-to-end test', acceptance: ['One test walks the whole flow'], blockedBy: ['endpoints', 'ui'], estimate: 2, touches: ['e2e'] },
+            { id: 'endpoints', title: 'Endpoints', goal: 'Build the API in the shape `docs/api.md` agreed.', context: 'Routes live in `src/routes`, one file for each resource. Follow the ones there for validation and errors.\n\nChecks:\n- Run the route tests.\n- Call one route with a bad payload: the error matches `docs/api.md`.', blockedBy: ['model', 'api-shape'], estimate: 3, touches: ['src/routes'] },
+            { id: 'ui', title: 'Screens', goal: 'Build the admin screens for it.', context: 'The admin is in `admin`. Reuse its list and form components.\n\nChecks:\n- Open each screen in a narrow window.\n- Look at the empty state and the error state.', blockedBy: ['api-shape'], estimate: 3, touches: ['admin'] },
+            { id: 'e2e', title: 'End-to-end test', goal: 'One test that walks the whole flow, from the screens to the data.', context: 'The other flows are in `e2e`.\n\nChecks:\n- Run the new test.\n- Go through the milestone once by hand: it does what its goal says.', blockedBy: ['endpoints', 'ui'], estimate: 2, touches: ['e2e'] },
           ],
         },
         {
           id: 'ship',
           title: 'Ship',
           goal: 'Out to everyone, safely.',
-          criteria: ['Docs updated', 'Released behind no flag'],
+          criteria: ['The happy path works end to end', 'Errors are handled and tested', 'Docs say what changed'],
+          dependsOn: ['build'],
           tasks: [
-            { id: 'docs', title: 'Docs and changelog', acceptance: ['README and CHANGELOG say what changed'], estimate: 1, touches: ['README.md', 'CHANGELOG.md'] },
-            { id: 'release', title: 'Release', goal: 'Tag and deploy.', acceptance: ['Deployed', 'Smoke test passes'], assignee: 'me', estimate: 1 },
+            { id: 'docs', title: 'Docs and changelog', goal: 'README and CHANGELOG say what changed and how to use it.', context: 'Checks:\n- Follow the README’s new steps once, as written.', estimate: 1, touches: ['README.md', 'CHANGELOG.md'] },
+            { id: 'release', title: 'Release', goal: 'Tag and deploy.', assignee: 'me', estimate: 1 },
           ],
         },
       ],
@@ -506,7 +506,7 @@ async function mockPlanning(input: AgentRunInput, plan: NonNullable<AgentRunInpu
   const milestone = /\[id ([\w-]+)\][^\n]*(?:in progress|not started|draft)/.exec(plan.get())?.[1] ?? /\[id ([\w-]+)\]/.exec(plan.get())?.[1] ?? 'build';
   let result: string;
   try {
-    result = plan.update([{ op: 'add_task', milestone, task: { title: added.charAt(0).toUpperCase() + added.slice(1), goal: input.prompt.trim().slice(0, 400), acceptance: ['Covered by a test'], estimate: 2 } }], 'what you asked for');
+    result = plan.update([{ op: 'add_task', milestone, task: { title: added.charAt(0).toUpperCase() + added.slice(1), goal: input.prompt.trim().slice(0, 400), context: 'Checks:\n- Run the test that covers it.', estimate: 2 } }], 'what you asked for');
   } catch (err) {
     return `I couldn’t change the plan: ${err instanceof Error ? err.message : String(err)}`;
   }
@@ -551,6 +551,8 @@ async function mockDevice(input: AgentRunInput, bridge: RoomBridge, target: Devi
 
 /** "run the tests on bob's computer" / "check my machine": whose computer, and which command. */
 export function peerRunTarget(prompt: string, requester: string): { peer: string; command: string } | undefined {
+  // A friend's request: only their words, not what Beluga says around them ("on kay's computer").
+  prompt = /<request>\n([\s\S]*?)\n<\/request>/.exec(prompt)?.[1] ?? prompt;
   const named = /\bon (\w[\w.-]*)'s (computer|machine|laptop)\b/i.exec(prompt);
   const mine = /\b(on|check) my (computer|machine|laptop)\b/i.test(prompt);
   if (!named && !mine) return undefined;
@@ -1082,6 +1084,9 @@ function mockPlanTitle(goal: string): string | undefined {
 const DEMO_MCP: readonly McpServerRow[] = [
   { name: 'figma', label: 'figma', from: 'user', status: 'needs-auth', canSignIn: true },
   { name: 'plugin:context7:context7', label: 'context7', from: 'plugin', where: 'context7', status: 'connected', canSignIn: false },
+  { name: 'notion', label: 'notion', from: 'user', status: 'connected', tools: 12, canSignIn: false, beluga: { account: { id: 'demo-notion', name: 'you@example.com' } } },
+  { name: 'sentry', label: 'sentry', from: 'computer', where: 'Studio', status: 'connected', tools: 9, canSignIn: false, beluga: {} },
+  { name: 'intercom', label: 'intercom', from: 'user', status: 'connected', canSignIn: false, canShare: true },
   { name: 'linear', label: 'linear', from: 'project', where: 'bob-api', status: 'needs-auth', canSignIn: true },
   { name: 'plugin:ratel:ratel', label: 'ratel', from: 'plugin', where: 'ratel', status: 'failed', error: 'npx exited (code 1)', canSignIn: false },
   { name: 'claude.ai Gmail', label: 'Gmail', from: 'claude.ai', status: 'connected', canSignIn: false },
@@ -1153,11 +1158,11 @@ export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
     },
     // The sign-in page is a stand-in; you're "back from the browser" a moment later.
     mcpSignIn: async (_projects, name) => {
-      if (!mcp.some((m) => m.name === name && m.canSignIn)) return { error: `No MCP server named ${name}.` };
+      if (!mcp.some((m) => m.name === name && (m.canSignIn || m.canShare))) return { error: `No MCP server named ${name}.` };
       signing.set(
         name,
         new Promise((r) => setTimeout(r, 1200 * pace)).then(() => {
-          mcp = mcp.map((m) => (m.name === name ? { ...m, status: 'connected', canSignIn: false } : m));
+          mcp = mcp.map((m) => (m.name === name ? { ...m, status: 'connected', canSignIn: false, canShare: false, beluga: { account: { id: `demo-${name}`, name: 'you@example.com' } } } : m));
           signing.delete(name);
           return true;
         }),
@@ -1202,6 +1207,11 @@ export function createMockBackend(bridge: RoomBridge, pace = 1): AgentBackend {
     standIn: async (req) => {
       await sleep(700 * pace, req.signal ?? new AbortController().signal);
       return JSON.stringify({ approve: true, allow: true, answers: {}, why: 'It keeps to the goal you set and is what your agent recommended.' });
+    },
+    // A friend's request, summed up as your own Claude would: a moment, then plain words.
+    briefRequest: async (ask) => {
+      await new Promise((r) => setTimeout(r, 900 * pace));
+      return mockBrief(ask);
     },
     slackSummary: async (content) => {
       await new Promise((r) => setTimeout(r, 400 * pace));
