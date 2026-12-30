@@ -75,7 +75,10 @@ describe('MCP sign-in tools in a run', () => {
       const { host, runs } = setup([], { mcpGateway: () => open, ...deps });
       host.setExternalAgents((requester) => (requester === externalRequester('ext1') ? { name: 'Cursor', level: 'full' } : undefined));
       before(host);
-      await host.onAgentRequest(from, ask(from, more));
+      const asked = host.onAgentRequest(from, ask(from, more));
+      // Someone else's request runs once you allow it.
+      if (from !== ME) await waitFor(() => host.answerApproval('yes'));
+      await asked;
       await waitFor(() => runs.length > 0);
       return runs[0]!.mcpGateway !== undefined;
     };
