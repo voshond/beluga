@@ -5,7 +5,7 @@
  */
 
 /** What an idea only works with. Nothing: it works for everybody. */
-export type IdeaNeeds = 'github' | 'stripe';
+export type IdeaNeeds = 'github';
 
 export interface WhaleIdea {
   readonly id: string;
@@ -18,7 +18,7 @@ export const WHALE_IDEAS: readonly WhaleIdea[] = [
   { id: 'morning', label: 'Reads me the morning', say: 'Every weekday at 8, tell me what changed in my projects and what needs me first' },
   { id: 'site', label: 'Watches my site', say: 'When my website stops answering, tell me at once, and again when it is back' },
   { id: 'tests', label: 'Fixes failing tests', say: 'When the tests fail on GitHub, find out why, fix it and open a pull request for me', needs: 'github' },
-  { id: 'revenue', label: 'Counts my revenue', say: 'Every morning at 8, keep yesterday’s Stripe revenue and show it on my dashboard', needs: 'stripe' },
+  { id: 'revenue', label: 'Counts my revenue', say: 'Every morning at 8, keep yesterday’s revenue and show it on my dashboard' },
   { id: 'week', label: 'Sums up the week', say: 'Every Friday at 16:00, sum up the week: what shipped, what is stuck and what is next' },
   { id: 'downloads', label: 'Sorts my Downloads', say: 'When a PDF lands in Downloads, tell me in one line what it is and where it belongs' },
   { id: 'reviews', label: 'Reviews pull requests', say: 'When a pull request opens on GitHub, review it and tell me what I should look at', needs: 'github' },
@@ -32,7 +32,6 @@ export const WHALE_IDEAS: readonly WhaleIdea[] = [
   { id: 'dependencies', label: 'Updates dependencies', say: 'Every Monday at 7, update the dependencies that are safe to update, run the tests and open a pull request for me', needs: 'github' },
   { id: 'mail', label: 'Sums up my mail', say: 'Every weekday at 17:00, sum up today’s mail and tell me who still waits for an answer' },
   { id: 'docs', label: 'Finds stale docs', say: 'Every Monday at 10, compare the docs with last week’s changes and tell me which pages are out of date' },
-  { id: 'payments', label: 'Follows failed payments', say: 'When a payment fails on Stripe, tell me whose it was and draft a short note to them', needs: 'stripe' },
   { id: 'release', label: 'Drafts release notes', say: 'Every Friday at 15:00, draft release notes from what was merged this week' },
   { id: 'security', label: 'Looks for security holes', say: 'Every Wednesday at 6, look through the week’s code changes for security problems and tell me only the real ones' },
   { id: 'ci', label: 'Watches CI', say: 'Every weekday at 17:00, look at today’s GitHub Actions runs and tell me which tests are flaky or got slower', needs: 'github' },
