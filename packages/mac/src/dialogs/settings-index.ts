@@ -42,7 +42,7 @@ export const PAGE_GROUPS: ReadonlyArray<{ readonly title?: string; readonly page
     pages: [
       { label: 'People & access', icon: 'people', sections: ['people'] },
       { label: 'Devices', icon: 'server', sections: ['computers', 'phone', 'factory'] },
-      { label: 'Connections', icon: 'plug', sections: ['slack', 'external'] },
+      { label: 'Connections', icon: 'plug', sections: ['slack', 'outside', 'external'] },
     ],
   },
   {
@@ -82,6 +82,7 @@ const SECTIONS: Readonly<Record<SettingsPane, { readonly label: string; readonly
   phone: { label: 'Phone', keywords: 'devices android iphone mobile companion' },
   factory: { label: 'Factory', keywords: 'devices device lock tailscale company domain firewall harden unlock' },
   slack: { label: 'Slack', keywords: 'connections slack bot mention team workspace channel app' },
+  outside: { label: 'Whales elsewhere', tab: 'Whales', keywords: 'connections pod whale github linear discord telegram bot mention comment answer' },
   external: { label: 'External agents', tab: 'External Agents', keywords: 'connections mcp grokbot claude code codex pairing code token oauth remote' },
   advanced: { label: 'Advanced', tab: 'Options', keywords: 'web access browser claude code path flags honcho memory user model' },
   limits: { label: 'Limits', keywords: 'advanced parallel at once context threads tests builds' },
@@ -193,6 +194,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Writing style', 'How your agents write their answers, summaries and reports in English: Plain English, Strict or Off.', 'writing style voice tone plain english simplified technical english ste asd-ste100 concise readable prose'],
     ['Ask before running commands', 'Your own agent. Secrets stay blocked either way.', 'approval permission self approval bash'],
     ['When a chat needs to change files', 'The chat gets a worktree of the project right away, or asks you first.', 'move worktree chat change files ask project'],
+    ['Look for whales that would help you', 'Your agent’s quiet look for ideas on the Pod page.', 'pod whale sentinel offers suggestions ideas background weekly'],
     ['Let your agents start threads', 'Child chats, each with its own agent, for parallel work.', 'threads child sub-agent family orchestrate parallel'],
   ]),
   ...(keyPlatform() === 'mac' ? rows('claude', PERMISSIONS_GROUP, MAC_PERMISSIONS.map((p) => [p.name, p.why, 'macos permission permissions privacy security allow screenshot system settings'] as const)) : []),
@@ -452,6 +454,9 @@ export const SETTINGS: readonly Entry[] = [
   group('slack', 'Recent mentions', 'The last mentions this Beluga took.', 'slack mentions history recent'),
   group('slack', 'Connect to Slack?', 'Confirm a Connect link a teammate’s Beluga sent you.', 'slack connect confirm link teammate'),
 
+  // Whales elsewhere
+  group('outside', 'Where whales answer', 'Talk to a whale on GitHub, Linear, Discord or Telegram.', 'whale pod github linear discord telegram bot token botfather api key connect disconnect repository repositories link account code'),
+
   // Phone
   group('computers', 'Where new work runs', 'This computer, one of yours, or the least busy.', 'run new work machine best available'),
   ...rows('computers', 'Where new work runs', [
@@ -494,7 +499,7 @@ export const SETTINGS: readonly Entry[] = [
   // Voice
   ...rows('voice', 'Writing it down', [
     ['Microphone', 'The microphone you speak into.', 'microphone mic input device airpods headset usb'],
-    ['Model', 'The model that writes down what you say.', 'claude anthropic whisper parakeet speech model transcribe'],
+    ['Model', 'The model that writes down what you say.', 'claude anthropic tinyasr local offline speech model transcribe'],
     ['Language', 'The language you speak.', 'language english turkish auto'],
   ]),
   ...rows('voice', 'Talk shortcut', [

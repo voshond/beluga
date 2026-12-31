@@ -6,7 +6,7 @@ import { shellName } from '../shared/shells.js';
 import { chatLinkOf, formatChatRef, parseChatRef } from '../shared/chat-ref.js';
 import { THIS_COMPUTER } from '../shared/assistant.js';
 import { CM_TEXT_DIFF } from './policy.js';
-import { SHELL_LIMIT_MS } from './runtime/types.js';
+import { OPENCODE_SHELL_LIMIT_MS, SHELL_LIMIT_MS } from './runtime/types.js';
 
 /** A Plastic task: `cm diff` on a file opens a window, so the agent is told the text ways (B2-106). */
 /** A task whose work Beluga or the owner checks in (B22-111): its agent drafts that check-in's comment. */
@@ -174,7 +174,9 @@ export function buildScratchAppend(dir: string): string {
     'working but that is not the deliverable there: screenshots, rendered previews, logs, command output,',
     'JSON you fetched or produced, notes. Give files short descriptive names (e.g. 01-login-page.png,',
     'api-response.json) and prefer .png/.json/.md/.txt. The owner watches this folder live to follow what',
-    'you are doing, so write there as you go instead of only to /tmp. Never put secrets in it.',
+    'you are doing, so write there as you go. Never save screenshots, logs or output to /tmp or another temp',
+    'folder: the owner does not look there. A throwaway test app (its home, its daemon) may live in /tmp, but',
+    'its screenshots, logs and results go in this folder. Never put secrets in it.',
     `When you name a file or folder in your answer, write its whole path from your working folder (${dir}/pr-12/,`,
     `not scratch/pr-12/ or pr-12/): the app makes it a link that opens it. A file in a checkout you made in the`,
     `scratch folder (to land or review a pull request) too: ${dir}/land-12/src/app.ts, not src/app.ts.`,
@@ -205,13 +207,12 @@ export function buildServedAppend(host: string): string {
  */
 export function buildKeepAppend(agent: AgentRef = CLAUDE_AGENT): string {
   const other = agent.runtime === 'codex' || agent.runtime === 'opencode' || agent.runtime === 'copilot' || agent.runtime === 'antigravity';
-  const minutes = SHELL_LIMIT_MS / 60_000;
   // B2-161: what happens to a command left running when the turn ends, so the agent never promises a result that won't come.
   const waiting = agent.runtime === 'opencode'
-    ? `Work your tools start in the background (a background script, a sub-agent) goes on after your turn and its result wakes you in this chat, for up to ${minutes} minutes after your last turn. A command you detach yourself is stopped when your turn ends and its result never reaches you: never end your turn to wait for one.`
+    ? `Work your tools start in the background (a background script, a sub-agent) goes on after your turn and its result wakes you in this chat, for up to ${OPENCODE_SHELL_LIMIT_MS / 60_000} minutes after your last turn. A command you detach yourself is stopped when your turn ends and its result never reaches you: never end your turn to wait for one.`
     : other
     ? 'A command you leave running in the background is stopped when your turn ends and its result never reaches you: never end your turn to wait for one; run long checks in the foreground with a long enough timeout.'
-    : `A command you run with run_in_background (or one moved to the background when it times out) goes on after your turn and its result wakes you in this chat, for up to ${minutes} minutes after your last turn. After that Beluga stops it and says so in the chat: run anything longer in the foreground.`;
+    : `A command you run with run_in_background (or one moved to the background when it times out) goes on after your turn and its result wakes you in this chat. It is stopped after 30 minutes, or after the timeout you pass with run_in_background (in ms, at most ${SHELL_LIMIT_MS}, which is ${SHELL_LIMIT_MS / 3_600_000} hours): split anything longer into parts.`;
   const how = other
       ? [
           'BELUGA_KEEP=1 in front, detached with its output in a file, e.g.',
@@ -614,7 +615,7 @@ export function buildAgentScratchNote(dir: string): string {
     '',
     '',
     `${AGENT_SCRATCH_MARK} ${dir}/ (git-ignored, already created). Save what you make along the way there,`,
-    'not only to /tmp: screenshots, test and command output (e.g. `npm test 2>&1 | tee <folder>/tests.log`),',
+    'never to /tmp (only a throwaway test app itself may live there): screenshots, test and command output (e.g. `npm test 2>&1 | tee <folder>/tests.log`),',
     'logs, JSON you fetched, notes. Short descriptive names (01-login.png, tests.log). The owner follows',
     'this folder live. Never put secrets in it.',
   ].join('\n');

@@ -11,7 +11,7 @@ import { useApi, useApp } from '../lib/beluga.js';
 import { CopyCommand, LOCAL_MODELS_ID, useAgents } from '../onboarding/AgentsStep.js';
 import { fixLabel } from '../onboarding/agent-setup.js';
 import { AcpAgentsSettings } from './AcpAgentsSettings.js';
-import { ChangeFilesRow, StartThreadsRow } from './AgentThreadsSettings.js';
+import { ChangeFilesRow, PodLooksRow, StartThreadsRow } from './AgentThreadsSettings.js';
 import { AutopilotWaitSettings } from './AutopilotWaitSettings.js';
 import { BackgroundModelsSettings } from './BackgroundModelsSettings.js';
 import { BuildWithSettings } from './BuildWithSettings.js';
@@ -133,6 +133,7 @@ export function AgentPane() {
         </Row>
         <ChangeFilesRow />
         <StartThreadsRow />
+        <PodLooksRow />
       </Group>
       {runtime === 'claude' ? <BackgroundModelsSettings /> : null}
       <BuildWithSettings />

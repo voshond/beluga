@@ -1,3 +1,4 @@
+import { Ends } from '../../components/Ends';
 import { useLocalSearchParams } from 'expo-router';
 import { agentName } from '../../../../src/shared/agent-label';
 import { resetWords } from '../../../../src/shared/run-failure';
@@ -747,6 +748,7 @@ function ClaudeTurn({ t, all, onAgent, topic, runtime, chatLinks, chips, bot }: 
       ) : null}
       {t.prose.text ? <Prose prose={t.prose} at={{ topic, turn: t.id }} tasks chats={chats} /> : null}
       {t.mended ? <PutBack id={t.mended} /> : null}
+      {t.ends?.length ? <Ends ends={t.ends} bare /> : null}
       {chips}
       {t.learned?.length ? <LearnedChips items={t.learned} /> : null}
       {working ? <LivePanel t={t} /> : <StepsFold t={t} />}

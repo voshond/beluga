@@ -1,9 +1,11 @@
+import { CoverTalk } from '../core/sentinel/cover-talk.js';
 import { z } from 'zod';
 import { MAX_RUN_AT_ONCE } from '../core/sentinel/model.js';
-import { SentinelDraftSchema, SentinelPatchSchema } from '../core/sentinel/schema.js';
+import { OutsideReachSchema, SentinelDraftSchema, SentinelPatchSchema } from '../core/sentinel/schema.js';
 import { MAX_ENV_VALUE } from '../shared/env-vars.js';
 import { FactoryId, RunsWith } from '../shared/factory.js';
 import { PLACES_MAX, PlaceId } from '../shared/whale-places.js';
+import { AddressChoiceSchema } from '../core/sentinel/webhook-ways.js';
 import { SYNC_RUNS_MAX } from '../core/sentinel/sync-model.js';
 import { COVER_RUNS_MAX, CoverSay } from '../core/sentinel/cover-model.js';
 
@@ -33,6 +35,8 @@ export const SENTINEL_API = {
   'sentinel.stop': { args: z.tuple([id]) },
   // Pause it, or turn it on (Turn On, Resume).
   'sentinel.pause': { args: z.tuple([id, z.boolean()]) },
+  // Where one can be talked to outside Beluga (docs/sentinel-bots.md), and whether others there may ask what it found.
+  'sentinel.outside': { args: z.tuple([id, OutsideReachSchema]) },
   // Move To another computer (BLG-807), as your app runs it (src/machines/move-sentinel.ts). Here: whether
   // it runs now, whether it's paused, its project → SentinelMoveCheck.
   'sentinel.moveCheck': { args: z.tuple([id]) },
@@ -54,6 +58,16 @@ export const SENTINEL_API = {
   'sentinel.putBack': { args: z.tuple([id]) },
   // A moment it set itself to think again, taken back: its id, the moment's.
   'sentinel.momentDrop': { args: z.tuple([id, id]) },
+  // A loose end (docs/sentinel-bots.md): you tapped one of its options, said what became of it, or put it off until then.
+  'sentinel.endTap': { args: z.tuple([id, z.string().min(1).max(40)]) },
+  'sentinel.endSettle': { args: z.tuple([id, z.enum(['done', 'ignored', 'open'])]) },
+  'sentinel.endLater': { args: z.tuple([id, z.number().int().min(0)]) },
+  // A sort of fix it may do without asking, taken back (or given).
+  'sentinel.endAlone': { args: z.tuple([id, z.string().min(1).max(40), z.boolean()]) },
+  // What the pod page offers: you took one (its whale is made apart), or Not Now.
+  'sentinel.offerAnswer': { args: z.tuple([id, z.boolean()]) },
+  // One comes by to invite you, once ever: written down before it shows → whether it may.
+  'sentinel.podInvited': { args: z.tuple([]) },
   // A chat's schedules (BLG-399): the sentinels whose chat step wakes it (its channel, or its ref) → ChatSchedule[].
   'sentinel.forChat': { args: z.tuple([z.string().min(1).max(400)]) },
   // Its whole index (the last 200 runs), newest first, without outputs.
@@ -65,6 +79,12 @@ export const SENTINEL_API = {
   'sentinel.runGet': { args: z.tuple([id]) },
   // Your Claude changes it from your words (the page's box; Describe it is create, then this) → { channel }.
   'sentinel.ask': { args: z.tuple([id, z.string().trim().min(1).max(8000)]) },
+  // A bot of another app as a whale (core/sentinel/bring-over): folders found at their usual places → BroughtPlace[].
+  'sentinel.bringPlaces': { args: z.tuple([]) },
+  // What is in a folder, before anything is made: what comes along, what doesn't and why → BroughtFolder.
+  'sentinel.bringLook': { args: z.tuple([z.string().min(1).max(4096)]) },
+  // Make the picked ones, asleep and with Look access, from what was seen (its `version`): each picked time is a whale → their ids.
+  'sentinel.bringMake': { args: z.tuple([z.string().min(1).max(4096), z.string().max(64), z.array(z.object({ id: z.string().max(400), times: z.array(z.string().max(80)).max(50), facts: z.array(z.string().max(400)).max(40) })).min(1).max(20)]) },
   'sentinel.recipes': { args: z.tuple([]) },
   // A run waiting for you (a merge): Merge (once GitHub merged it) or Not Now → the run.
   'sentinel.decide': { args: z.tuple([id, z.enum(['merge', 'skip'])]) },
@@ -73,6 +93,12 @@ export const SENTINEL_API = {
   // A webhook sentinel's secret, new (the old URL stops at once); its URL with the secret, or why there's none now → { url?, why? }.
   'sentinel.rotateSecret': { args: z.tuple([id]) },
   'sentinel.webhookUrl': { args: z.tuple([id]) },
+  // You copied that URL: when the address changes after this, the whale says so once.
+  'sentinel.webhookCopied': { args: z.tuple([id]) },
+  // The address webhooks have on the computer this whale is on: the way in use, and whether Tailscale could be one → AddressWays. Never a secret.
+  'sentinel.webhookAddress': { args: z.tuple([id]) },
+  // Use another way there, for every webhook whale on that computer → AddressWays. Picking Tailscale runs `tailscale funnel`.
+  'sentinel.webhookAddressSet': { args: z.tuple([id, AddressChoiceSchema]) },
   // The variables a sentinel can use (docs/sentinel-bots.md): its own, its project's and yours, by name only → SentinelEnvNames. Never a value.
   'sentinel.envGet': { args: z.tuple([id]) },
   // Set one of its own variables, or (null) take it off → its names. The value stays on this computer, with your other variables.
@@ -133,6 +159,10 @@ export const SENTINEL_API = {
   'sentinel.setPlaces': { args: z.tuple([z.array(PlaceId).min(1).max(PLACES_MAX)]) },
   // On that factory, for a member's own computer: it is here, or goes, and the sentinels it keeps → CoverHeard (core/sentinel/cover-model.ts).
   'sentinel.coverSay': { args: z.tuple([CoverSay]) },
+  // On that factory too: the connections it posts and answers with while their computers are off, once they turned it on, and what was said there → TalkHeard (core/sentinel/cover-talk.ts).
+  'sentinel.coverTalk': { args: z.tuple([CoverTalk]) },
+  // Here: that factory posts and answers for your whales while your computers are off, or not. Your own click on a screen of your computer, nothing else.
+  'sentinel.setCoverTalk': { args: z.tuple([z.boolean()]) },
   // What they did there meanwhile, those runs by id, in one package → { token, chunks }.
   'sentinel.coverTake': { args: z.tuple([z.array(id).max(COVER_RUNS_MAX)]) },
   // One piece of it.
@@ -141,11 +171,17 @@ export const SENTINEL_API = {
   // a friend, by their id: nothing is theirs before they accept.
   // `vars`: the variables of yours that go along once they accept, by name.
   // `clone`: one like it that is theirs alone, nothing linked. What is yours in its steps is taken out, but for the texts in `keep`.
-  'sentinel.shareWith': { args: z.tuple([id, z.string().regex(/^[\w-]{32}$/), z.union([z.object({ clone: z.literal(true), keep: z.array(z.string().max(400)).max(200) }), z.object({ vars: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)).max(100) })]).optional()]) },
+  'sentinel.shareWith': { args: z.tuple([id, z.string().regex(/^[\w-]{32}$/), z.union([z.object({ clone: z.literal(true), keep: z.array(z.string().max(400)).max(200), files: z.array(z.string().max(300)).max(200).optional() }), z.object({ vars: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)).max(100), files: z.array(z.string().max(300)).max(200).optional() })]).optional()]) },
+  // `files`: of the files it needs, the ones that go along, by their name in the whale's folder (none given: all that sentinel.shareFiles says go).
+  // The files it needs from this computer, before you share it → CarryView (core/sentinel/carry-model.ts): never their content.
+  'sentinel.shareFiles': { args: z.tuple([id]) },
+  // What is in a file a friend's whale brings, before you say yes: by the offer's id, or your whale's when a change waits → { text? }.
+  'sentinel.shareFileText': { args: z.tuple([id, z.string().max(300)]) },
   // The variables it uses, before you share it with that friend → WhaleShareVar[]: names, whether you have each, never a value.
   'sentinel.shareVars': { args: z.tuple([id, z.string().regex(/^[\w-]{32}$/)]) },
   // The friend's copy lacks variables you have (WhaleShare.canGive): share these with it, or not. Values go over the live link, never through here.
-  'sentinel.shareGive': { args: z.tuple([id, z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)).min(1).max(100), z.boolean()]) },
+  // A file its steps use since then is named by its place here, always with a `/`.
+  'sentinel.shareGive': { args: z.tuple([id, z.array(z.string().min(1).max(600)).min(1).max(100), z.boolean()]) },
   // Your answer to a friend's offer, by the offer's id → { sentinelId? }, the whale here once you accepted.
   // `version`: the one the card showed (WhaleOffer.version); another one isn't taken.
   'sentinel.shareAnswer': { args: z.tuple([id, z.boolean(), z.string().max(40)]) },

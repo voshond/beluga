@@ -1,5 +1,7 @@
 import { execFile } from '../core/proc.js';
-import type { Topic } from './protocol.js';
+import { agentLabel } from '../shared/agent-label.js';
+import type { AgentWrote } from '../net/mesh/views.js';
+import type { NudgeNeed, Topic } from './protocol.js';
 
 /**
  * Telling your phone something (docs/companion.md, "Battery" and "Notifications"). While it's
@@ -11,6 +13,14 @@ import type { Topic } from './protocol.js';
 export type NudgeKind = 'needsYou' | 'done' | 'mentions';
 
 export interface Nudge {
+  /** 1.97: its own id, the same each time it's told, so the phone shows it once and says it has it. */
+  readonly id?: string;
+  /** When it happened. */
+  readonly at?: number;
+  /** 1.97: a `done` that is a problem, or a whale's (the phone has a switch for each). */
+  readonly sort?: 'problem' | 'pod';
+  /** What it's about that waits for you, and how to answer it on the notification. */
+  readonly need?: NudgeNeed;
   readonly kind: NudgeKind;
   readonly title: string;
   readonly body: string;
@@ -29,7 +39,7 @@ export interface Nudge {
 
 /** What `newMessages` reads of the friends network (DomainState['network']). */
 export interface FriendsMessages {
-  readonly messages: Readonly<Record<string, ReadonlyArray<{ readonly id: string; readonly name: string; readonly text: string; readonly ts: number; readonly mine: boolean; readonly status?: string }>>>;
+  readonly messages: Readonly<Record<string, ReadonlyArray<{ readonly id: string; readonly name: string; readonly text: string; readonly ts: number; readonly mine: boolean; readonly status?: string; readonly wrote?: AgentWrote }>>>;
   readonly friends: ReadonlyArray<{ readonly peerId: string; readonly name: string }>;
   readonly groups: ReadonlyArray<{ readonly id: string; readonly name: string }>;
 }
@@ -55,7 +65,7 @@ export function newMessages(prev: FriendsMessages, next: FriendsMessages, since:
     const more = fresh.length > 1 ? ` (+${fresh.length - 1})` : '';
     out.push({
       kind: 'mentions',
-      title: clipped(group?.name ?? friend?.name ?? last.name, 200),
+      title: clipped(group?.name ?? (last.wrote ? agentLabel(last.wrote.agent, friend?.name ?? last.name, false) : (friend?.name ?? last.name)), 200),
       body: clipped(`${group ? `${last.name}: ` : ''}${last.text.replace(/```[\s\S]*?(```|$)/g, '(code)')}${more}`, 300),
       ...(topic ? { topic } : {}),
       priority: 'normal',

@@ -97,7 +97,7 @@ to the blackbox log. A relayed link is retried directly now and then and replace
 `proto: 1`; unknown kinds are ignored): `hello`, `presence`, `dm`/`dm_ack`/`dm_seen`,
 `dm_sum`/`dm_have`/`dm_fill` (a friend fills your gaps, below), `acct` (only between your own computers),
 `av_get`/`av_data` (profile pictures), `g_heads`/`g_sync`/`g_entries`, `tun_open`/`tun_in`/`tun_data`/`tun_close`, `gw` (the gateway), `share`
-(sharing with friends), `team` (team boards: friends on the same GitHub repository, see docs/tasks-and-plans.md phase 3).
+(sharing with friends), `team` (team boards: friends on the same GitHub repository or tracker project, see docs/tasks-and-plans.md phase 3).
 
 **After a wake or a network change** (`net-watch.ts`, BLG-1594). The DHT node keeps what it learned
 about the network it started on (its public address, whether it sits behind a firewall), and dht-rpc
@@ -504,7 +504,14 @@ takeover). Its identity changes, and its friends would keep writing to an id nob
   new id's link (`planMove`: the link must be `to`'s, with the key on `to`'s card). Their Mac folds what
   it still keeps under the old id (the chat, its unread count, trust, team links and rosters) into the
   new id. A move never adds a friend.
-- **Limits.** Groups still list the old id until its members are added again. When the account's
+- **Everything under the old id follows** (BLG-1911, `core/moves.ts`): your rules about them and tasks
+  between you, projects, folders and whales shared either way, tasks given to them, shared plans, knocks,
+  `.env` shares, and what waits in each outbox. Each start goes over the moves taken before, so a word a
+  teammate still says about the old id ends up on the new one.
+- **On every computer of yours.** The computer that took the move passes the signed notice to the others
+  (the `moves` store, `move-log.ts`), and each checks both signatures again before it moves anything. Each
+  applies a move once. `~/.beluga/friend-moves.json` keeps them.
+- **Limits.** Moves taken before BLG-1911 weren't kept, so what stayed on an old id then stays there. Groups still list the old id until its members are added again. When the account's
   network runs on another computer, the move waits until this computer runs it. A friend's Mac from
   before BLG-1477 ignores `moved` and keeps the old id.
 
@@ -912,9 +919,10 @@ conversation, and it's the same chat.
   the phrase's WAV goes in parts (`clip`) to the soonest one, which sends the words back
   (`clip-text`). So someone with no model, or a slow or busy Mac, still gets notes.
   **The best model, one language** (BLG-738): each Mac also says which voice models it has, and a
-  phrase goes to the best one in the call for its language (Whisper Turbo over Parakeet, which
-  doesn't know Turkish; a lesser model only when the best is far behind), its own Mac when that's
-  among the best. Each Mac counts how many seconds of its phrases came out in which language and
+  phrase goes to the best one in the call for its language (TinyASR in English, Turkish and Italian; a computer with an
+  older Beluga may have Whisper or Parakeet; a lesser model only when the best is far behind), its own
+  computer when that's among the best. A language that no computer in the call can write down is said on
+  the Notes button and in the notes, in place of your words. Each Mac counts how many seconds of its phrases came out in which language and
   says so too (`langs`); once one language clearly leads across the call (8 s heard, 60% of it),
   every phrase is written down in it (`lang` on `clip`), so a short Turkish phrase can't come out
   as Russian, and the early phrases that came out in another language are written down again. A
@@ -1274,6 +1282,7 @@ offers no Files, Diff, copy or fork. They follow its conversation and Scratch an
 worktree. It has no project folder: their `fs_*` requests reach only its Scratch folders (`core/plain-chat-files.ts`,
 checked in `Session.handle`, so a person in your room it's shared with gets the same), and anything else (`fs_search`,
 `ws_diff`, a link out of Scratch) is answered "A chat has no project files: only its Scratch is shared".
+What your agent saved in the temp folder shows in your own Scratch tab only, never in a friend's.
 
 **What travels** (`protocol.ts`): each message rides in `{f, m}`, acknowledged with `{ack}`.
 
@@ -1440,7 +1449,8 @@ and `whale_got`: a run's package in 128 KB pieces, 160 at most, one package at a
 `q`; `whale_here` answers at once with `going`, or `wont` with that `q` and the reason, and `answers` says that it does so. An older Beluga sends none of
 these, so a press waits longer for it),
 `whale_ask` (a variable, by name), `whale_gives` (the variables the owner shares with it: `whale_offer` names them in `gives`; live link only), `whale_var` (its value: over the live link or not at all, never the outbox or a mailbox) and
-`whale_stop`. A friend's message about a share that another computer of yours keeps is passed to it (`share.whale` between your computers).
+`whale_stop`. `whale_file` (feature `share.whale.files`, for a clone too): a piece of a file that goes along, 96 KB each, named by the SHA-256 of the whole. It waits in the outbox like an offer, and may come before it.
+`def.carries` lists the files; an older Beluga leaves that out and is sent no files. A friend's message about a share that another computer of yours keeps is passed to it (`share.whale` between your computers).
 
 **A whale given to a friend** (feature `share.whale.clone`). `whale_clone`: the definition, without what is the giver's own. Nothing is answered and
 nothing is linked. An older Beluga doesn't say the feature and is never sent one.

@@ -31,7 +31,6 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.354",
-    "@fugood/whisper.node": "1.2.0-rc.1",
     "@hyperswarm/secret-stream": "^6.9.2",
     "@leeoniya/ufuzzy": "1.0.19",
     "@lydell/node-pty": "1.2.0-beta.15",
@@ -45,6 +44,8 @@
     "esbuild": "^0.28.2",
     "eventsource-parser": "^3.1.1",
     "hyperdht": "^6.35.1",
+    "ical.js": "^2.2.1",
+    "imapflow": "^2.15.3",
     "jpeg-js": "^0.4.4",
     "mathjax-full": "^3.2.2",
     "multicast-dns": "^7.2.5",

@@ -55,7 +55,7 @@ const name = z.string().max(200);
 
 export const peerId = z.string().regex(/^[\w-]{32}$/);
 const words = (max: number) => z.string().max(max);
-/** Linear or Jira writing a task, as sync does (core/board/sync): `sync:linear`, `sync:jira`. */
+/** A tracker writing a task, as sync does (core/board/sync): `sync:linear`, `sync:jira`, `sync:youtrack` (a Beluga without `team.tracker` gets that one as Beluga's, forOlder below). */
 const trackerActorId = z.enum(SYNC_PROVIDERS.map((p) => `sync:${p}`) as [string, ...string[]]);
 export const ActorSchema = z.union([
   // A person, or the tracker a task syncs with (additive: an older Mac turned these down, so tasks brought over from Linear never reached it).
@@ -109,7 +109,7 @@ export const FIELD_VALUES: Readonly<Record<string, z.ZodType>> = {
   related: ids,
   github: z.object({ repo: z.string().max(200), host: z.string().max(200).optional(), number: z.number().int().positive(), url: z.string().max(500), step: z.enum(['investigate', 'fix']).optional(), investigated: z.boolean().optional() }).nullable(),
   deleted: z.boolean(),
-  // The task in Linear or Jira, or which Mac is sending it there now (additive: an older Mac ignores it).
+  // The task in Linear, Jira or YouTrack, or which Mac is sending it there now (additive: an older Mac ignores it).
   tracker: z
     .union([
       z.object({ provider: z.enum(SYNC_PROVIDERS), team: z.string().max(200).optional(), id: z.string().min(1).max(200), key: z.string().max(100), url: z.string().max(500) }).strict(),
@@ -152,7 +152,7 @@ const envWants = z.array(z.object({ path: envPath, keys: z.array(envKey).max(MAX
 const envAskId = z.string().regex(/^[\w-]{8,40}$/);
 const envPrint = z.string().regex(/^[\w-]{1,44}$/);
 const envVersion = { l: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), a: z.union([peerId, z.literal('')]), at: z.number().int().min(0) };
-const envState = z.array(z.object({ path: envPath, keys: z.array(z.object({ k: envKey, h: envPrint, ...envVersion, c: z.literal(true).optional() })).max(MAX_TEAM_ENV_KEYS) })).max(MAX_TEAM_ENV_FILES);
+export const EnvStateFiles = z.array(z.object({ path: envPath, keys: z.array(z.object({ k: envKey, h: envPrint, ...envVersion, c: z.literal(true).optional() })).max(MAX_TEAM_ENV_KEYS) })).max(MAX_TEAM_ENV_FILES);
 
 export const TeamMsg = z.discriminatedUnion('k', [
   z.object({ k: z.literal('repos'), prints: z.array(hex32).max(500) }),
@@ -181,13 +181,24 @@ export const TeamMsg = z.discriminatedUnion('k', [
   z.object({ k: z.literal('knock'), link: linkId, id: knockId, task: taskId, note: words(500).optional() }),
   z.object({ k: z.literal('knock_answer'), link: linkId, id: knockId, answer: z.enum(['view', 'contribute', 'decline', 'gone']), ws: z.string().regex(/^[\w:.-]{1,80}$/).optional() }),
   z.object({ k: z.literal('knock_cancel'), link: linkId, id: knockId }),
-  z.object({ k: z.literal('env_state'), link: linkId, files: envState }),
+  z.object({ k: z.literal('env_state'), link: linkId, files: EnvStateFiles }),
   z.object({ k: z.literal('env_share'), link: linkId, id: envAskId, keys: z.array(z.object({ path: envPath, k: envKey, h: envPrint, ...envVersion })).max(MAX_TEAM_ENV_KEYS) }),
   z.object({ k: z.literal('env_ask'), link: linkId, id: envAskId, wants: envWants }),
   z.object({ k: z.literal('env_give'), link: linkId, id: envAskId, files: z.array(z.object({ path: envPath, vars: z.record(envKey, z.string().max(32_000)), v: z.record(envKey, z.object(envVersion)).optional() })).max(MAX_TEAM_ENV_FILES) }),
   z.object({ k: z.literal('env_no'), link: linkId, id: envAskId }),
 ]);
 export type TeamMsg = z.infer<typeof TeamMsg>;
+
+/**
+ * A message for a Beluga from before YouTrack: it drops a whole frame whose author it doesn't know,
+ * and would never get those tasks. YouTrack's lines go to it as Beluga's own.
+ */
+export function forOlder(m: TeamMsg): TeamMsg {
+  if (m.k !== 'ops') return m;
+  type By = z.infer<typeof ActorSchema>;
+  const known = (by: By): By => (by.kind === 'person' && by.id === 'sync:youtrack' ? { kind: 'beluga' } : by);
+  return { ...m, tasks: m.tasks.map((t) => ({ ...t, acts: t.acts.map((a) => ({ ...a, by: known(a.by) })), ...(t.born ? { born: { ...t.born, by: known(t.born.by) } } : {}) })) };
+}
 
 const frameId = z.string().regex(/^[\w-]{8,40}$/);
 export const TeamFrame = z.union([z.object({ f: frameId, m: TeamMsg }), z.object({ ack: frameId })]);

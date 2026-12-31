@@ -451,8 +451,9 @@ archive it there.
 Beluga looks for the project there by its git address. A project that has the same name and another
 address is never used. If the project is not there, that computer clones it.
 
-A project with no git remote is sent from the computer where it is, when you start work of it there or
-move work of it there. It is the same on a factory.
+Beluga sends the project from the computer where it is in two cases: it has no git remote, or the other
+computer can't clone it (a private repository with no sign-in there, for example). This happens when you
+start work of it there or move work of it there. It is the same on a factory.
 
 - **What goes.** Its branches and tags, with their history. From a factory, only the branch that its
   main folder is on, and the branch of your work.
@@ -460,10 +461,12 @@ move work of it there. It is the same on a factory.
   `.env` files. The changes of a worktree that moves go with that worktree.
 - **Again.** Each computer knows the project by an id, so it is sent once, and work comes back to the
   project it started from. If a branch has other work there, that work is kept under a second name.
+- **Nothing is pushed.** The copy there has no git remote. The branch of your work goes over the link in
+  both directions, and Beluga pushes nothing for it. The agent there can't push or open a pull request.
 - **Size.** Up to 64 MB. A project with no commit, a shallow clone and a Plastic project can't be sent.
 
-Both computers need a Beluga that has this. If a computer has no access to the project's git remote, the
-move stops and says so.
+Both computers need a Beluga that has this. If the project can't be cloned and can't be sent, the move stops
+and says why. A plan that moves needs access to the git remote on the other computer.
 
 ### Mention a project
 
@@ -489,7 +492,7 @@ show the same in a moment. A computer that was off catches up when it's back.
   this version of Beluga; until then Beluga picks as before.
 - **One whale can differ.** Under **Where I live** on its page, **Runs on** has your list, another place
   first, or one place only. An older Beluga ignores that.
-- **Why one can't run somewhere.** Each place says how many of your whales can run there. Click **Fix…** to
+- **Why one can't run somewhere.** A place says how many of your whales can’t run there. Click that to
   see the others: the reason, the whales it is about, and a button that helps when something does. "May need"
   is a guess: it never stops a whale.
 - **Its project, there.** A whale's project is found on the other computer by its git origin,
@@ -531,6 +534,10 @@ and nobody picks one: friends see one of you, whichever of your computers is awa
   link; your friends and chats follow it over the network. **Not Now** keeps it a computer that only
   does work. Its **•••** › **Be Me While My Devices Sleep** changes your answer; turned off, its copy
   goes and it leaves the network.
+- **Who you trust is the same everywhere** (BLG-1909, `src/core/trust-sync.ts`). A friend's request can reach any
+  computer of yours, so a level you choose for them, or a block, counts on all of them. The later choice
+  wins. Levels from before that differed settle to the stricter one. Your default for new people stays each
+  computer's own. A computer on an older Beluga keeps its own levels until you update it.
 - **What still has one runner.** A few things must happen once, not on every computer. Your
   computers that are linked pick one for each, and when that one sleeps or quits, the next one takes
   over in a moment, with nobody seeing it:
@@ -608,6 +615,10 @@ charge of the others.
   worktree does the task. The friend's Mac keeps the message until a computer that can take it
   has it, also while that computer sleeps. A request (a knock, an `.env` ask, a review) is handled
   once, never on two computers.
+- **What a teammate shares shows on all of them** (BLG-1910). A shared plan, the project's context and what
+  a teammate says of their `.env` keys (names and fingerprints, never a value) reach one computer of yours,
+  and your computers pass them on. The project's context follows you without a team-up too. An offer to ask
+  for `.env` keys, or a share of them to use, is shown on the computer it reached.
 - **You're one person to your team.** Your teammates see you once, whichever computers you use. You
   are working on a task while any computer of yours is. When two tasks get the same number, one
   computer of yours settles it (the first with the repository by its address), the same one

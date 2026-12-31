@@ -33,6 +33,7 @@ mod popup;
 #[cfg(target_os = "macos")]
 mod power;
 mod privacy;
+mod quiet;
 mod quit;
 mod remote;
 mod rename;

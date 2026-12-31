@@ -1,3 +1,4 @@
+import { shownEnds } from '../core/sentinel/ends.js';
 import { botOf } from '../core/sentinel/bot.js';
 import { isExternalRequester } from '../core/trust.js';
 import { isQuietPlan } from '../core/plans/owner.js';
@@ -8,8 +9,9 @@ import { alwaysChoices } from '../core/approval-choices.js';
 import { chatKnockSees, chatKnockWords } from '../core/friend-share-store.js';
 import { canGiveSees, canGiveWords, offerSees, offerWords, varAskSees, varAskWords, waitsWords } from '../core/friend-share/whale-model.js';
 import { changeWords } from '../core/sentinel/mend.js';
-import { OFFER_DETAIL, type TeamAssignment, givenNeedId, knockWords, offerWords as teamUpWords } from '../core/team/model.js';
+import { type TeamAssignment, givenNeedId, knockWords, offerDetail as teamUpDetail, offerWords as teamUpWords } from '../core/team/model.js';
 import { teamEnvDetail, teamEnvWords, teamOfferWords, teamShareDetail, teamShareWords, wantedKeys } from '../shared/team-env.js';
+import type { Notice } from '../core/work-store.js';
 import type { PendingQuestion } from '../core/collab-store.js';
 import { type TaskView as GwTask, originalOf } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
@@ -513,7 +515,7 @@ function callItems(state: DomainState): NeedsYou[] {
     });
 }
 
-/** A friend on the same GitHub repository: team up on it (BLG-221). Only offers waiting on you. */
+/** A friend on the same GitHub repository or tracker project: team up on it (BLG-221). Only offers waiting on you. */
 function teamOfferItems(state: DomainState): NeedsYou[] {
   return state.team.offers
     .filter((o) => o.state !== 'asked')
@@ -521,7 +523,7 @@ function teamOfferItems(state: DomainState): NeedsYou[] {
       id: `team:${o.peerId}:${o.projectId}`,
       kind: 'request' as const,
       title: clip(`${teamUpWords(o)}. ${o.state === 'invited' && o.team?.length ? 'Join?' : 'Team up?'}`, 500),
-      detail: OFFER_DETAIL,
+      detail: teamUpDetail(o),
       from: clip(o.name, 100),
       askedAt: o.at,
       actions: [
@@ -809,7 +811,25 @@ function sentinelItems(state: DomainState): NeedsYou[] {
       },
     ];
   });
-  return [...waiting, ...asked];
+  // What can't wait among their loose ends. The rest stays with its whale: a list of all of them would bury these.
+  const pressing = shownEnds(s.pod?.ends, Date.now()).flatMap((e): NeedsYou[] => {
+    const sn = e.urgency === 'now' && e.state === 'waiting' ? sentinelById(s, e.sentinelId) : undefined;
+    const topic = sn && sentinelTopic(sn.id);
+    if (!sn) return [];
+    return [
+      {
+        id: `sentinel-end:${e.id}`,
+        kind: 'decision',
+        title: clip(e.title, 500),
+        detail: clip(e.why, 64_000),
+        from: clip(botOf(sn).name, 100),
+        ...(topic ? { topic } : {}),
+        askedAt: Math.round(e.at),
+        actions: [...e.options.slice(0, 3).map((o) => ({ label: clip(o.label, 40), tone: 'plain' as const, method: 'sentinel.endTap', args: [e.id, o.label] })), { label: 'Not Important', tone: 'plain' as const, method: 'sentinel.endSettle', args: [e.id, 'ignored'] }],
+      },
+    ];
+  });
+  return [...waiting, ...asked, ...pressing];
 }
 
 /**
@@ -1071,6 +1091,13 @@ export function pushNeeds(state: DomainState): NeedsYou[] {
     const place = n.topic?.startsWith('conv:') ? n.topic.slice(5) : n.topic?.startsWith('plan:') ? n.topic : undefined;
     return place === undefined || !mutedChat(state, place);
   });
+}
+
+/** The request a notice is about: its `need`, or the approval or question it names (`ref`). */
+export function noticeNeed(n: Pick<Notice, 'need' | 'ref' | 'tag'>): string | undefined {
+  if (n.need) return n.need;
+  if (n.ref === undefined) return undefined;
+  return n.tag === 'approval' ? `approval:${n.ref}` : `question:${n.ref}`;
 }
 
 /** A notice's `need` names this item: its id, or the start of it (`gwq:<task>` for that task's question). */

@@ -1,3 +1,4 @@
+import type { OutsideMark } from '../shared/outside.js';
 import type { BriefView } from '../shared/request-brief.js';
 import { shortBranch } from '../shared/branch-label.js';
 import { WHEN_DONE_DEFAULT, type WhenDonePick } from '../shared/when-done.js';
@@ -12,7 +13,7 @@ import type { Effort, NotifySettings, Settings, ThemeName, TrustLevel } from './
 import type { BranchPins } from './branch-state.js';
 import { ARCHIVE_SETTLED_DAYS_DEFAULT, type AgentPick, BRANCH_PREFIX_DEFAULT, NotifySettings as NotifySchema, INITIATIVE_MODEL_DEFAULT, REFLECTION_MODEL_DEFAULT, REFLECTION_SKILL_MODEL_DEFAULT, SENTINEL_MODEL_DEFAULT, SETTLE_IDLE_DAYS_DEFAULT } from '../shared/settings-schema.js';
 import { FETCH_EVERY_DEFAULT } from '../shared/background-fetch.js';
-import type { JoinedTurn } from '../shared/joined-turns.js';
+import { type JoinedTurn, NOTICE_ID } from '../shared/joined-turns.js';
 import { type MergeHowMethod, mergedHowText } from '../shared/merge-how.js';
 import type { NamingRules } from '../shared/naming.js';
 import { AUTOPILOT_WAIT_DEFAULT } from '../shared/autopilot-wait.js';
@@ -30,6 +31,7 @@ import type { Bitmap } from '../image/bitmap.js';
 import { type CollabAction, type CollabState, initialCollab, reduceCollab } from './collab-store.js';
 import { type SearchState, type WorkAction, type WorkState, initialWork, reduceWork } from './work-store.js';
 import { type NetworkAction, type NetworkSlice, initialNetwork, reduceNetwork } from './network-store.js';
+import { type OutsideAction, type OutsideSlice, initialOutside } from './outside/model.js';
 import { type SlackAction, type SlackSlice, initialSlack, reduceSlack } from './slack/model.js';
 import { type SupportAction, type SupportSlice, initialSupport } from './support-store.js';
 import { type ClaudeCodeAction, type ClaudeCodeSlice, initialClaudeCode, reduceClaudeCode } from './claude-code/model.js';
@@ -76,6 +78,10 @@ export interface SubAgent {
   readonly startedAt?: number;
   /** When it finished (missing while it runs, and on items saved before it was kept): which side of a split turn it's drawn on. */
   readonly endedAt?: number;
+  /** Background work that can be stopped alone while it runs (host.stopBackground). */
+  readonly canStop?: boolean;
+  /** It was stopped before it ended by itself (its status is 'failed'). */
+  readonly stopped?: boolean;
 }
 
 /** Where a stretch of a card's words ends in its text (a character offset), and when Claude wrote it. */
@@ -141,6 +147,8 @@ export type LogItem =
       readonly written?: WrittenBy;
       /** One of your sentinels wrote it in its own chat (docs/sentinel-bots.md): what it is about. */
       readonly bot?: BotMark;
+      /** Written to one of your whales outside Beluga (core/sentinel/outside.ts): where, and by whom. */
+      readonly outside?: OutsideMark;
       /** Emoji reactions on it (BLG-702): each person's latest change per emoji (core/chat-reactions.ts draws the chips). */
       readonly reacts?: readonly ReactionEvent[];
     }
@@ -166,7 +174,7 @@ export type LogItem =
       readonly origin?: ChatOrigin;
       /** Queued only because your Claude works in as many other conversations as it may at once. */
       readonly slotWait?: SlotWait;
-      /** BLG-1422: Beluga asked (a task-run notice, drawn as its own row): never in your queue, never your message. */
+      /** BLG-1422: Beluga asked (a task-run notice, going on in a new worktree: drawn as its own row): never in your queue, never your message. */
       readonly fromBeluga?: true;
       /** When it left the queue (it waited its turn): where the chat draws it and the message it answers (see shared/claude-notices.ts asSent). */
       readonly queuedUntil?: number;
@@ -616,6 +624,8 @@ export interface Prefs {
   readonly chatLimit: number;
   /** Your agents may start child threads (core/threads): off means your runs have no thread tools. */
   readonly agentThreads: boolean;
+  /** Near the end of a week with room left, your agent may look once for whales to offer on the pod page (core/sentinel/offers.ts). */
+  readonly podLooks: boolean;
   /** A chat that needs to change files moves itself into a worktree: 'auto' at once, 'ask' asks you first (core/move-question.ts). */
   readonly moveToWorktree: 'auto' | 'ask';
   /** Where new worktrees' work goes when no pick comes with one and their project has none (shared/when-done.ts). */
@@ -917,7 +927,7 @@ export interface MainStuck {
  * Everything Beluga knows that isn't about a screen: the room, people, projects, conversations,
  * approvals… The core (the daemon) owns it and every client sees the same.
  */
-export interface DomainState extends PlaceRunsSlice, CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice {
+export interface DomainState extends PlaceRunsSlice, CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice, OutsideSlice {
   readonly room: string;
   readonly projects: readonly Project[];
   /** The first scan of the projects is done: a workspace that isn't in `projects` now is really gone. */
@@ -1062,7 +1072,7 @@ export type Action =
   | { type: 'hosting'; hosting: Hosting }
   | { type: 'welcome'; self: PeerInfo }
   | { type: 'peers'; peers: readonly PeerInfo[] }
-  | { type: 'chat'; id: string; from: string; text: string; ts: number; byAgent: boolean; channel?: string; request?: string; steer?: true; queued?: true; agent?: AgentRef; via?: MessageVia; dialogue?: DialogueMark; fromApp?: string; written?: WrittenBy; by?: Member; bot?: BotMark }
+  | { type: 'chat'; id: string; from: string; text: string; ts: number; byAgent: boolean; channel?: string; request?: string; steer?: true; queued?: true; agent?: AgentRef; via?: MessageVia; dialogue?: DialogueMark; fromApp?: string; written?: WrittenBy; by?: Member; bot?: BotMark; outside?: OutsideMark }
   | ChatReactAction
   /** `id`/`ts` are stamped before reducing (see stampAction). */
   | { type: 'system'; text: string; level?: 'info' | 'warn' | 'error'; channel?: string; id?: string; ts?: number; said?: SaidBy; shipped?: ShippedMark; merged?: MergedMark; deployed?: DeployedMark; plan?: PlanMark; asked?: AskedMark; dialogue?: DialogueMark; taskRun?: TaskRunMark }
@@ -1147,6 +1157,7 @@ export type Action =
   | WorkAction
   | NetworkAction
   | SlackAction
+  | OutsideAction
   | ClaudeCodeAction
   | GatewayAction
   | FriendShareAction
@@ -1213,6 +1224,7 @@ export const DEFAULT_PREFS: Prefs = {
   heavyWork: HEAVY_WORK_DEFAULT,
   chatLimit: CHAT_LIMIT_DEFAULT,
   agentThreads: true,
+  podLooks: true,
   moveToWorktree: 'auto',
   whenDone: WHEN_DONE_DEFAULT,
   threadLimits: THREAD_LIMITS_DEFAULT,
@@ -1312,6 +1324,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     ...initialWork,
     ...initialNetwork,
     ...initialSlack,
+    ...initialOutside,
     ...initialSupport,
     ...initialClaudeCode,
     ...initialGateway,
@@ -1469,8 +1482,8 @@ function reduceAgent(state: DomainState, raw: Extract<Action, { type: 'agent_eve
     subagents: [],
     channel: a.channel ?? 'room',
     ts: a.ts,
-    // A task-run notice's turn (Session.noticeToOwnClaude posts its row first, under the request's id).
-    ...(state.log.some((l) => l.type === 'system' && l.id === `${TASK_RUN_ID}${a.requestId}`) ? { fromBeluga: true as const } : {}),
+    // A turn Beluga asked for (Session.noticeToOwnClaude posts its row first, under the request's id).
+    ...(state.log.some((l) => l.type === 'system' && (l.id === `${TASK_RUN_ID}${a.requestId}` || l.id === `${NOTICE_ID}${a.requestId}`)) ? { fromBeluga: true as const } : {}),
   };
   // A new step starts with no count; a count says how far the step it's on has got.
   // Waiting for a free Claude lasts until anything else is said about it (it starts, goes back in line, is dropped).
@@ -1558,7 +1571,7 @@ export function marksOf(was: string, marks: readonly TextMark[] | undefined, now
 
 /** Apply one sub-agent event (JSON from the runner) to the list. */
 function applySub(list: readonly SubAgent[], json: string, ts: number): readonly SubAgent[] {
-  let e: { id?: string; phase?: string; title?: string; step?: string; kind?: 'agent' | 'background'; failed?: boolean };
+  let e: { id?: string; phase?: string; title?: string; step?: string; kind?: 'agent' | 'background'; canStop?: boolean; failed?: boolean; stopped?: boolean };
   try {
     e = JSON.parse(json) as typeof e;
   } catch {
@@ -1566,11 +1579,11 @@ function applySub(list: readonly SubAgent[], json: string, ts: number): readonly
   }
   if (!e.id) return list;
   const existing = list.find((s) => s.id === e.id);
-  if (e.phase === 'start' && !existing) return [...list, { id: e.id, title: e.title ?? 'sub-agent', steps: [], status: 'running', kind: e.kind ?? 'agent', startedAt: ts }];
+  if (e.phase === 'start' && !existing) return [...list, { id: e.id, title: e.title ?? 'sub-agent', steps: [], status: 'running', kind: e.kind ?? 'agent', startedAt: ts, ...(e.canStop ? { canStop: true } : {}) }];
   return list.map((s) => {
     if (s.id !== e.id) return s;
     if (e.phase === 'step' && e.step) return { ...s, steps: [...s.steps, e.step].slice(-MAX_STEPS) };
-    if (e.phase === 'done') return { ...s, status: e.failed ? 'failed' : 'done', endedAt: ts, steps: e.step ? [...s.steps, e.step].slice(-MAX_STEPS) : s.steps };
+    if (e.phase === 'done') return { ...s, status: e.failed ? 'failed' : 'done', ...(e.stopped ? { stopped: true } : {}), endedAt: ts, steps: e.step ? [...s.steps, e.step].slice(-MAX_STEPS) : s.steps };
     return s;
   });
 }
@@ -1610,6 +1623,12 @@ function withoutBack(state: DomainState, opened: readonly string[]): DomainState
   const back = Object.entries(state.triage ?? {}).filter(([key, record]) => record.backAt !== undefined && keys.has(key));
   if (!back.length) return state.triage;
   return { ...state.triage, ...Object.fromEntries(back.map(([key, { backAt: _gone, ...record }]) => [key, record])) };
+}
+
+/** The merge conflicts still to solve: a worktree whose work is in its base now has none, also when its agent (or you) merged it with git, outside Beluga. */
+function openConflicts(conflicts: DomainState['conflicts'], projects: readonly Project[]): DomainState['conflicts'] {
+  const solved = new Set(projects.flatMap((p) => p.workspaces).filter((w) => conflicts[w.id] && w.status?.landed).map((w) => w.id));
+  return solved.size ? Object.fromEntries(Object.entries(conflicts).filter(([id]) => !solved.has(id))) : conflicts;
 }
 
 /** The reducer itself: pure for stamped actions (no clock, no counters). */
@@ -1661,6 +1680,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
           ...(action.fromApp ? { fromApp: action.fromApp.slice(0, 80) } : {}),
           ...(action.written ? { written: action.written } : {}),
           ...(action.bot ? { bot: action.bot } : {}),
+          ...(action.outside ? { outside: action.outside } : {}),
         }),
       }, action.channel ?? 'room', action.byAgent || !isSelf(state, action.from)); // What you wrote yourself is never news to you.
     case 'chat_react': {
@@ -1678,7 +1698,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       return { ...state, conflicts: action.files.length ? { ...rest, [action.id]: action.files } : rest };
     }
     case 'projects':
-      return { ...state, projects: action.projects, projectGroups: action.groups ?? state.projectGroups, projectOrder: action.order ?? state.projectOrder, hiddenProjects: action.hidden ?? state.hiddenProjects };
+      return { ...state, projects: action.projects, conflicts: openConflicts(state.conflicts, action.projects), projectGroups: action.groups ?? state.projectGroups, projectOrder: action.order ?? state.projectOrder, hiddenProjects: action.hidden ?? state.hiddenProjects };
     case 'projects_loaded':
       return state.projectsLoaded ? state : { ...state, projectsLoaded: true };
     case 'attention':
@@ -1872,6 +1892,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'factories':
     case 'notice_add':
     case 'askers':
+    case 'agent_mutes':
     case 'away_threads':
     case 'notice_read':
     case 'notice_unread':
@@ -1940,7 +1961,10 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     }
     case 'suggestion':
       return withSuggestion(state, action.channel, action.text);
+    case 'outside':
+      return { ...state, outside: action.outside };
     case 'slack':
+    case 'slack_whales':
     case 'slack_mention':
       return { ...state, ...reduceSlack(state, action) };
     case 'claude_code':
@@ -1998,6 +2022,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'sentinel_thinking':
     case 'sentinel_cover':
     case 'sentinel_lacks':
+    case 'sentinel_pod':
     case 'sentinel_off':
       return { ...state, ...reduceSentinel(state, action) };
     case 'initiatives_init':

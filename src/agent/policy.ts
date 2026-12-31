@@ -64,7 +64,7 @@ const ALWAYS_OK = new Set([
   // and a change to what one can do from a sentinel run pauses it. Deleting one, or its runs, just runs.
   // sentinel_test and sentinel_try_source only read: a database read-only, a file, an address without your
   // variables; a command (or an address carrying a $VAR) waits for your yes.
-  ...['sentinel_stop', 'sentinel_tell_user', 'sentinel_ask_user', 'sentinel_conclude', 'sentinel_think_again', 'sentinel_place_check', 'sentinel_place_fix', 'sentinel_list', 'sentinel_get', 'sentinel_create', 'sentinel_update', 'sentinel_run', 'sentinel_test', 'sentinel_try_source', 'sentinel_pause', 'sentinel_resume', 'sentinel_variables', 'sentinel_runs', 'sentinel_remove', 'sentinel_delete_runs'].map((n) => `mcp__beluga_sentinel__${n}`),
+  ...['sentinel_stop', 'sentinel_tell_user', 'sentinel_ask_user', 'sentinel_conclude', 'sentinel_think_again', 'sentinel_loose_end', 'sentinel_loose_end_close', 'sentinel_place_check', 'sentinel_place_fix', 'sentinel_list', 'sentinel_get', 'sentinel_create', 'sentinel_update', 'sentinel_run', 'sentinel_test', 'sentinel_try_source', 'sentinel_pause', 'sentinel_resume', 'sentinel_variables', 'sentinel_runs', 'sentinel_remove', 'sentinel_delete_runs'].map((n) => `mcp__beluga_sentinel__${n}`),
   // Beluga itself, for a sentinel (external/domain/inside.ts): each tool it calls has its own rule and its own card.
   ...['beluga_find', 'beluga_call'].map((n) => `mcp__beluga_app__${n}`),
   // Dashboards and numbers (core/sentinel, §10): only your own runs have them; they arrange your
@@ -808,10 +808,11 @@ function touchesDotenv(toolName: string, input: Record<string, unknown>, ctx: Po
  * The file names a search is limited to (Glob's pattern, Grep's glob), each alternative of a
  * `{a,b}` on its own and with its wildcards out, so `.env*` names .env and `*.pem` a key.
  * A glob that is only an exclusion (`!…`) names nothing to read: it leaves those files out.
+ * Never Grep's pattern: it is text to find, and Windows takes one that starts with `\b` for a full path.
  */
 const namesOf = (toolName: string, input: Record<string, unknown>): string[] =>
-  [toolName === 'Glob' && typeof input.pattern === 'string' && input.pattern.trim().startsWith('!') ? undefined : input.pattern, typeof input.glob === 'string' && input.glob.trim().startsWith('!') ? undefined : input.glob]
-    .filter((v): v is string => typeof v === 'string')
+  [toolName === 'Grep' ? undefined : input.pattern, input.glob]
+    .filter((v): v is string => typeof v === 'string' && !v.trim().startsWith('!'))
     .flatMap((g) => [g, ...g.split(/[{},]/).map((part) => part.split(/[\\/]/).at(-1)?.replace(/[*?[\]!]/g, '') ?? '')])
     .filter(Boolean);
 
