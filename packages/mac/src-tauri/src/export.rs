@@ -1,9 +1,10 @@
 //! Save as…: a table (or any text the window made) or a picture (a graph) written to a file you pick.
 //!
 //! The Save panel is shown here, not in the web view, and the file goes only where you chose in
-//! it: the window hands over a suggested name and the contents, never a path. In the app as a
-//! client (remote.rs) this runs on the computer you sit at, so the file lands there.
+//! it: the window hands over a suggested name and the contents (bytes in base64 when it says so), never a path.
+//! In the app as a client (remote.rs) this runs on the computer you sit at, so the file lands there.
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 
@@ -43,8 +44,9 @@ fn save_as(app: &tauri::AppHandle, name: &str, contents: &[u8]) -> Result<Option
 }
 
 #[tauri::command]
-pub async fn save_export(app: tauri::AppHandle, name: String, contents: String) -> Result<Option<String>, String> {
-    save_as(&app, &clean_name(&name, "export.txt"), contents.as_bytes())
+pub async fn save_export(app: tauri::AppHandle, name: String, contents: String, base64: Option<bool>) -> Result<Option<String>, String> {
+    let bytes = if base64 == Some(true) { STANDARD.decode(contents).map_err(|e| e.to_string())? } else { contents.into_bytes() };
+    save_as(&app, &clean_name(&name, "export.txt"), &bytes)
 }
 
 /// A PNG the window drew (a graph's picture), saved where you pick.

@@ -11,6 +11,7 @@ const REQUIRED: Record<LinkedKind, readonly string[]> = {
   workspace: ['id', 'tab'],
   search: [],
   usage: [],
+  plugin: ['plugin', 'screen'],
   terminal: [],
   shared: ['owner', 'id', 'tab'],
   conversation: ['id'],

@@ -32,6 +32,7 @@ import { type CollabAction, type CollabState, initialCollab, reduceCollab } from
 import { type SearchState, type WorkAction, type WorkState, initialWork, reduceWork } from './work-store.js';
 import { type NetworkAction, type NetworkSlice, initialNetwork, reduceNetwork } from './network-store.js';
 import { type OutsideAction, type OutsideSlice, initialOutside } from './outside/model.js';
+import { NO_PLUGINS, type PluginsAction, type PluginsSlice } from '../plugins/model.js';
 import { type SlackAction, type SlackSlice, initialSlack, reduceSlack } from './slack/model.js';
 import { type SupportAction, type SupportSlice, initialSupport } from './support-store.js';
 import { type ClaudeCodeAction, type ClaudeCodeSlice, initialClaudeCode, reduceClaudeCode } from './claude-code/model.js';
@@ -761,6 +762,8 @@ export type View =
   | { readonly kind: 'search' }
   /** Disk space and Claude usage per workspace. */
   | { readonly kind: 'usage' }
+  /** A screen of one of your plugins (Mac app, docs/plugins.md), of a project when it is per project. */
+  | { readonly kind: 'plugin'; readonly plugin: string; readonly screen: string; readonly projectId?: string }
   /** Shells of your own, in the current project's folder (or your home folder). */
   | { readonly kind: 'terminal' }
   /** A new chat that doesn't exist until you send the first message. */
@@ -927,7 +930,7 @@ export interface MainStuck {
  * Everything Beluga knows that isn't about a screen: the room, people, projects, conversations,
  * approvals… The core (the daemon) owns it and every client sees the same.
  */
-export interface DomainState extends PlaceRunsSlice, CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice, OutsideSlice {
+export interface DomainState extends PlaceRunsSlice, CollabState, WorkState, NetworkSlice, SupportSlice, ClaudeCodeSlice, GatewaySlice, BoardSlice, SentinelSlice, InitiativesSlice, PlansSlice, DialoguesSlice, CompanionSlice, FriendShareSlice, TeamSlice, SyncSlice, SlackSlice, OutsideSlice, PluginsSlice {
   readonly room: string;
   readonly projects: readonly Project[];
   /** The first scan of the projects is done: a workspace that isn't in `projects` now is really gone. */
@@ -1158,6 +1161,7 @@ export type Action =
   | NetworkAction
   | SlackAction
   | OutsideAction
+  | PluginsAction
   | ClaudeCodeAction
   | GatewayAction
   | FriendShareAction
@@ -1325,6 +1329,7 @@ export function initialState(room: string, policy: Policy = 'ask', prefs: Partia
     ...initialNetwork,
     ...initialSlack,
     ...initialOutside,
+    plugins: NO_PLUGINS,
     ...initialSupport,
     ...initialClaudeCode,
     ...initialGateway,
@@ -1904,6 +1909,7 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
     case 'disk':
     case 'archiving':
     case 'pr':
+    case 'chat_prs':
     case 'setup':
     case 'search':
     case 'terminal':
@@ -1963,6 +1969,8 @@ export function reduceDomain(state: DomainState, action: Action): DomainState {
       return withSuggestion(state, action.channel, action.text);
     case 'outside':
       return { ...state, outside: action.outside };
+    case 'plugins':
+      return { ...state, plugins: action.plugins };
     case 'slack':
     case 'slack_whales':
     case 'slack_mention':

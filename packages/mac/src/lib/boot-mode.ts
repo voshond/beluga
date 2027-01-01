@@ -79,6 +79,7 @@ export const CLIENT_COMMANDS = [
   'set_vibrancy',
   'take_pending_links',
   'system_idle_seconds',
+  'computer_presence',
   'sound_install',
   'sound_prune',
   'sound_play_system',

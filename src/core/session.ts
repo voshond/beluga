@@ -76,6 +76,8 @@ import { type Intent, IntentBus } from './intents.js';
 import { AttentionRegistry } from './attention.js';
 import { currentAsker, currentClient } from './client-context.js';
 import { ATTACHMENT_SHARE } from './attachments.js';
+import { forOlderBelugas } from './older-links.js';
+import { openLinkedImage } from './linked-images.js';
 import { Notifier } from './notify.js';
 import { Workbench } from './workbench.js';
 import { RemoteWork } from './remote-work.js';
@@ -1556,7 +1558,8 @@ export class Session {
     return this.handle({ id: `mesh:${from}:${frameId}`, from, ts: now, sentAt: now, body }).catch((err: unknown) => this.system(`Error handling ${body.kind}: ${errorText(err)}`, 'error'));
   }
 
-  send(body: BodyInput, opts: { to?: string; keep?: boolean } = {}): boolean {
+  send(said: BodyInput, opts: { to?: string; keep?: boolean } = {}): boolean {
+    const body = opts.to === this.selfId ? said : forOlderBelugas(said);
     if (opts.to !== undefined && opts.to !== this.selfId) {
       const routed = this.meshRoute?.(opts.to, body);
       if (routed !== undefined) return routed;
@@ -1775,6 +1778,7 @@ export class Session {
       case 'fs_list':
       case 'fs_read':
       case 'fs_fetch':
+        openLinkedImage(this, from, body);
         if (!this.opts.shares.canAccess(body.share, from, this.selfId)) {
           const reply = body.kind === 'fs_list' ? 'fs_list_result' : body.kind === 'fs_read' ? 'fs_read_result' : 'fs_chunk';
           this.send({ kind: reply, reqId: body.reqId, ok: false, error: 'That folder is not shared with you' }, { to: from });
@@ -1894,6 +1898,7 @@ export class Session {
   /** Change preferences; a null (or undefined) one goes back to its default. */
   setPrefs(prefs: { readonly [K in keyof Prefs]?: Prefs[K] | null }): void {
     // Unset travels as null, so every screen clears it too (JSON drops undefined).
+    const before = this.store.getState().prefs;
     const forScreens = Object.fromEntries(Object.entries(prefs).map(([k, v]) => [k, v === undefined ? null : v]));
     this.store.dispatch({ type: 'prefs', prefs: forScreens });
     this.opts.saveSettings?.(Object.fromEntries(Object.entries(prefs).map(([k, v]) => [k, v === null ? undefined : v])) as Partial<Settings>);
@@ -1904,6 +1909,7 @@ export class Session {
     // Your default agent rides on your peer card: friends see the change at once, no reconnect.
     if ('defaultAgent' in prefs || 'projectAgents' in prefs) {
       const chosen = this.store.getState().prefs;
+      this.workspaces?.keepStartedAgents(before, chosen);
       this.updateProfile({ defaultAgent: chosenAgent(chosen), agents: publishedAgents(chosen) });
     }
   }

@@ -373,10 +373,12 @@ Being friends means sharing three numbers a day with each other, for Usage › L
 characters you wrote to your agents, the pull requests merged, and your agents' working time (the
 run's whole time, tests and waits included). Beside them goes the tokens your agents spent a day
 (BLG-1257): a race of its own, and points on a slow scale (12 a day for each 10× more tokens, from
-1 million), so someone spending billions doesn't drown the other numbers. Nothing else goes: no projects, prompts or agents.
+1 million), so someone spending billions doesn't drown the other numbers. How long you dictated a day (ms, never the
+words or the sound) goes too, for Usage › Dictation: a section of its own, with no points. A friend whose
+Beluga doesn't send it is named as not known yet, never shown as zero. Nothing else goes: no projects, prompts or agents.
 `src/core/leaderboard/` sends your last 400 days as a `stats` frame (`{ v: 1, at, days: { "2026-11-09":
-[chars, prs, agentMs] }, tokens: { "2026-11-09": 2400000 } }`, checked in `protocol.ts`; `tokens` is
-optional, and Macs before it drop it and take the rest) when a friend's link comes up and again when
+[chars, prs, agentMs] }, tokens: { "2026-11-09": 2400000 }, dictation: { "2026-11-09": 720000 } }`, checked in
+`protocol.ts`; `tokens` and `dictation` are optional, and a Beluga before them drops them and takes the rest) when a friend's link comes up and again when
 your numbers changed (looked at every 5 minutes); only friends' frames are taken. What each friend sent
 last is kept in `~/.beluga/leaderboard.json` so they still show while away, and dropped once they're no
 longer a friend. Macs that do it say `stats.board`; a friend's Beluga without it shows as needing an
@@ -1283,6 +1285,15 @@ worktree. It has no project folder: their `fs_*` requests reach only its Scratch
 checked in `Session.handle`, so a person in your room it's shared with gets the same), and anything else (`fs_search`,
 `ws_diff`, a link out of Scratch) is answered "A chat has no project files: only its Scratch is shared".
 What your agent saved in the temp folder shows in your own Scratch tab only, never in a friend's.
+A chat that works in a worktree saves to that worktree's Scratch, so its share gives that one (`ShareConfig.scratch`,
+set in `workspace-controller.ts` `refresh`), and nothing else of the worktree. A listing that fails is said with its
+reason, never shown as an empty Scratch; a request for something not shared is answered so, not dropped.
+
+**Pictures come small first** (BLG-1970). A thumbnail in a chat and a picture in a friend's Scratch ask with
+`fs_fetch { preview: true }`: the owner's computer answers in one piece with a JPEG of at most 720 px, and
+`fs_chunk.preview` says what it was made from. The original is fetched when it's opened; a video or a PDF in a friend's
+Scratch only on a click. Two pictures come from friends at a time (`core/downloads.ts` `fetchPicture`). An older owner
+ignores `preview` and sends the picture whole.
 
 **What travels** (`protocol.ts`): each message rides in `{f, m}`, acknowledged with `{ack}`.
 

@@ -1,4 +1,5 @@
 import { execFile } from './proc.js';
+import type { FetchedPicture } from './downloads.js';
 import { copyFileSync, existsSync, mkdirSync, promises as fs, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,7 +8,7 @@ import { belugaHome } from './home.js';
 import { isOnlyBelugaPrivate, isSecretPath, realOf } from './shares.js';
 import { gitBashToWindows } from '../shared/os-path.js';
 export { ATTACHMENT_SHARE, ATTACHMENT_SCHEME } from './attachment-share.js';
-import { ATTACHMENT_SHARE, ATTACHMENT_SCHEME } from './attachment-share.js';
+import { ATTACHMENT_SHARE, ATTACHMENT_SCHEME, ATTACHMENT_SCHEME_PATTERN } from './attachment-share.js';
 
 /**
  * Images pasted into the box you type in. Each becomes a chip like "[image 1]" in the
@@ -94,7 +95,7 @@ export function expandChips(text: string, selfId: string, publish: (a: Attachmen
   return { text: out, attachments: used };
 }
 
-const IMAGE_LINK = /klaud-attachment:[^/\s)]+\/([^/\s)]+)/g;
+const IMAGE_LINK = new RegExp(`${ATTACHMENT_SCHEME_PATTERN}[^/\\s)]+/([^/\\s)]+)`, 'g');
 
 /** Images on this computer linked from a prompt (only files in the attachments folder count). */
 export function linkedImages(prompt: string, dir = attachmentsDir()): string[] {
@@ -140,7 +141,7 @@ const KEPT_PREFIX = /^(?:p_[^-]+|[0-9a-f]{12})-/;
 
 /**
  * A file handed over for your agents to read, as Beluga keeps it (~/.beluga/proof/<task, plan or
- * chat>/<file>): a task's proof and the files added to it (core/board/proof-files.ts), and what one
+ * chat>/<file>): the files added to a task (core/board/proof-files.ts), and what one
  * agent's words named for another (core/handed-files.ts). Where it really is: right in one of those
  * folders, never deeper, beside it, a link out, or a credential by its name.
  */
@@ -541,21 +542,22 @@ export function ownAttachment(file: string, dir = attachmentsDir()): string | un
 }
 
 /** Fetches a file from a friend's share (end-to-end encrypted, refusing anything over `max` bytes). */
-export type FetchShared = (at: { owner: string; share: string; path: string }, max: number) => Promise<Buffer>;
+export type FetchShared = (at: { owner: string; share: string; path: string }, max: number, small?: boolean) => Promise<FetchedPicture>;
 
 /**
  * The bytes of an image linked in a chat message: yours from disk, a friend's through their
- * share of room images (only people they sent it to may fetch it).
+ * share of room images (only people they sent it to may fetch it). `small`: a friend's may come as
+ * a small preview (`preview` says it did).
  */
-export async function readAttachment(owner: string, file: string, selfId: string, fetchShared: FetchShared, dir = attachmentsDir()): Promise<Buffer> {
+export async function readAttachment(owner: string, file: string, selfId: string, fetchShared: FetchShared, dir = attachmentsDir(), small = false): Promise<FetchedPicture> {
   if (!isAttachmentName(file)) throw new Error("That isn't an image link");
   if (owner === selfId) {
     const own = ownAttachment(file, dir);
     if (!own) throw new Error('That image is gone from this computer');
     if (statSync(own).size > MAX_PREVIEW_BYTES) throw new Error('That image is too big to show here');
-    return fs.readFile(own);
+    return { bytes: await fs.readFile(own) };
   }
-  return fetchShared({ owner, share: ATTACHMENT_SHARE, path: file }, MAX_PREVIEW_BYTES);
+  return fetchShared({ owner, share: ATTACHMENT_SHARE, path: file }, MAX_PREVIEW_BYTES, small);
 }
 
 /** An image from a chat message as a file on this computer (a friend's is saved under attachments/received). */
@@ -565,7 +567,7 @@ export async function attachmentOnDisk(owner: string, file: string, selfId: stri
     if (!own) throw new Error('That image is gone from this computer');
     return own;
   }
-  const bytes = await readAttachment(owner, file, selfId, fetchShared, dir);
+  const { bytes } = await readAttachment(owner, file, selfId, fetchShared, dir);
   const received = path.join(dir, 'received');
   await fs.mkdir(received, { recursive: true });
   const saved = path.join(received, `${owner.replace(/[^\w-]/g, '').slice(0, 12)}-${file}`);

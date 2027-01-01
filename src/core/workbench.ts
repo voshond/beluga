@@ -1,3 +1,4 @@
+import { type AgentInstallRun, type AgentSignInRun, GH_SETUP } from '../shared/agent-installs.js';
 import { LOCAL_AGENT_PREFIX } from '../shared/local-endpoints.js';
 import { namingFor } from '../shared/naming.js';
 import { extraWhy } from '../shared/copy-choice.js';
@@ -10,6 +11,7 @@ import { type PtyProcess, type TerminalManager, defaultShell, installedMonoFonts
 import { type ShellChoice, commandArgs, shellArgs } from '../shared/shells.js';
 import type { EnvPlace } from './env-vars.js';
 import { type OsCommand, spawnOptions, systemOpen } from './os-open.js';
+import { refreshPath } from './login-path.js';
 import { shPlace, shQuote as shWord, signInScript } from './sign-in-script.js';
 import { settingsArgs } from '../agent/runtime/claude/settings-over.js';
 import { ROUTING_NAMES } from '../agent/runtime/routing-env.js';
@@ -62,6 +64,7 @@ import { type Excerpt, readExcerpt } from '../workspaces/excerpt.js';
 import { openCode } from '../workspaces/open-code.js';
 import type { WorkspaceController } from './workspace-controller.js';
 import type { Intent } from './intents.js';
+import { ChatPrs, type ChatPrsDeps } from './chat-prs.js';
 import { actingVia } from './acting-agent.js';
 import { currentAsker } from './client-context.js';
 import { type TrustLevel, externalRequester, trustOf } from './trust.js';
@@ -77,6 +80,24 @@ import { type AgentRef, defaultAgentOf } from '../protocol.js';
 import type { RuntimeChoice } from '../shared/agent-runtimes.js';
 import type { HandoffMode } from '../shared/agent-handoff.js';
 import { type GitFixId, type GitSetup, type GitTrouble, REMOTE_AHEAD, explainGitTrouble, httpsRemoteOf, otherGitTrouble, troubleLine } from '../shared/git-trouble.js';
+
+/** Installs of agents' CLIs, one per agent at a time (machines/agent-install/installer.ts). */
+export interface AgentInstaller {
+  list(): readonly AgentInstallRun[];
+  start(id: string): Promise<AgentInstallRun | undefined>;
+  stop(id: string): void;
+  stopAll(): void;
+}
+
+/** Sign-ins Beluga does itself, one per agent at a time (machines/agent-install/sign-in.ts). */
+export interface AgentSigner {
+  list(): readonly AgentSignInRun[];
+  start(id: string): boolean;
+  useCode(id: string): void;
+  paste(id: string, code: string): void;
+  stop(id: string): void;
+  stopAll(): void;
+}
 
 export interface WorkbenchDeps {
   readonly store: Store;
@@ -123,6 +144,12 @@ export interface WorkbenchDeps {
   readonly runtimeStatus?: (only?: readonly string[]) => Promise<ReadonlyArray<{ readonly id: string } & RuntimeStatus>>;
   /** How to sign in to a runtime, as a command for Terminal (BLG-507); undefined: it has none. */
   readonly signInCommand?: (id: string, its?: Readonly<Record<string, string>>) => Promise<readonly string[] | undefined>;
+  /** Before an agent's sign-in: resolves once its program is there (Claude Code's download), throws why it can't be. */
+  readonly agentReady?: (id: string) => Promise<void>;
+  /** Signs agents in without a terminal, for those that can; `signedIn` is told of each one. */
+  readonly agentSignIns?: (signedIn: () => Promise<unknown>) => Promise<AgentSigner>;
+  /** Installs agents' CLIs here (machines/agent-install), made at the first Install; `installed` is told of each one. */
+  readonly agentInstalls?: (installed: (id: string) => Promise<unknown>) => Promise<AgentInstaller>;
   /** What signs a chat's own subscription in (core/subscriptions.ts); undefined: the agent's usual sign-in. */
   readonly signInEnvOf?: (runtime: string, channel: string) => (() => Readonly<Record<string, string>>) | undefined;
   /** The system Sign In writes its script for (injected in tests; default: this one). */
@@ -131,6 +158,8 @@ export interface WorkbenchDeps {
   readonly hasProgram?: (name: string) => boolean;
   /** Start a program, detached (injected in tests: the Linux terminal Sign In starts). */
   readonly startProgram?: (command: OsCommand) => void;
+  /** Looking up the pull requests chats work on (injected in tests). */
+  readonly chatPrs?: Pick<ChatPrsDeps, 'look' | 'numberOfRun'>;
   /** Look for a pull request (injected in tests). */
   readonly findPr?: (dir: string, branch: string) => Promise<PullRequest | undefined>;
   /** A repository's recent PRs by branch, in one call (injected in tests; without it, with an injected findPr, PRs are looked up one by one). */
@@ -215,6 +244,8 @@ export function withRuntimeStatus(runtimes: readonly RuntimeChoice[], found: Rea
 
 /** An agent that isn't ready yet (Codex not signed in) is asked about again after this long, and after twice as long each time, up to the longest. */
 const RUNTIME_RECHECK_MS = 60_000;
+/** A sign-in that waits longer than this for its program says so. */
+const READY_SOON_MS = 800;
 const RUNTIME_RECHECK_MAX_MS = 15 * 60_000;
 const DISK_EVERY_MS = 5 * 60_000;
 /** Claude Code updates: first looked for a minute after start (not in the way of the first run), then every six hours. */
@@ -461,6 +492,7 @@ export class Workbench {
    * them (Settings › Environment) the ones still running are marked for a restart.
    */
   private readonly started = new Map<string, { place: EnvPlace; env: string }>();
+  private chatPrsLook?: ChatPrs;
   private prsSeeded = false;
   /** Worktrees you asked Claude to open a PR for: their PR appearing is worth a notification. */
   private readonly prAsked = new Set<string>();
@@ -506,6 +538,18 @@ export class Workbench {
 
   constructor(private readonly deps: WorkbenchDeps) {
     this.setupRuns = new SetupRuns({ get: (id) => deps.store.getState().setup[id], set: (id, run) => this.setSetup(id, run) });
+  }
+
+  /** The existing pull requests your chats work on (BLG-1964). */
+  private get chatPrs(): ChatPrs {
+    return (this.chatPrsLook ??= new ChatPrs({
+      store: this.deps.store,
+      manager: this.manager,
+      // Merged, but GitHub hasn't said the merge commit yet: the pipeline runs on it, so it is asked again.
+      cadence: (pr, now) => (pr?.state === 'MERGED' && !pr.mergeCommit ? PR_FAST_MS : prCadence(pr, undefined, now)),
+      now: () => this.now(),
+      ...this.deps.chatPrs,
+    }));
   }
 
   private get manager(): WorkspaceManager {
@@ -571,6 +615,8 @@ export class Workbench {
     clearInterval(this.diskTimer);
     clearInterval(this.prTimer);
     clearTimeout(this.runtimeTimer);
+    void this.installer?.then((i) => i.stopAll(), () => undefined);
+    void this.signer?.then((i) => i.stopAll(), () => undefined);
     for (const off of this.watchers.values()) off();
     this.unwatchFonts?.();
     this.unwatchDefaultModel?.();
@@ -673,7 +719,7 @@ export class Workbench {
       return;
     }
     if (this.deps.store.getState().gh === false) {
-      this.deps.toast('Install the GitHub CLI first: brew install gh, then gh auth login', 'warn');
+      this.deps.toast(`Install the GitHub CLI first: ${GH_SETUP}`, 'warn');
       return;
     }
     const project = this.manager.list.find((p) => p.id === ws.projectId);
@@ -1610,6 +1656,7 @@ export class Workbench {
     // Without gh (missing, or not known yet): only cnb.cool's and Azure DevOps's pull requests, through the host's API.
     const cnbOnly = this.deps.store.getState().gh !== true;
     if (cnbOnly && !this.manager.list.some((p) => prsWithoutGh(p))) return;
+    if (!cnbOnly && reason !== 'push') void this.chatPrs.tick(reason === 'focus');
     if (!this.prsSeeded || this.polling) {
       // Another tick comes in a few seconds; focus and push are asked once, so they wait their turn.
       if (reason !== 'tick' && !this.pollQueue.some((q) => q.reason === reason && q.id === id)) this.pollQueue.push({ reason, ...(id ? { id } : {}) });
@@ -2964,6 +3011,9 @@ export class Workbench {
   }
 
   private async lookAtRuntimes(only?: readonly string[]): Promise<void> {
+    // Installed since Beluga started: its folder is on your PATH, not on Beluga's yet. The timer's own looks
+    // (`only`) don't start your login shell each time: Windows' PATH costs next to nothing.
+    if (!only || process.platform === 'win32') await refreshPath();
     const found = await this.deps.runtimeStatus?.(only).catch(() => undefined);
     this.runtimeWait = only ? Math.min(this.runtimeWait * 2, RUNTIME_RECHECK_MAX_MS) : RUNTIME_RECHECK_MS;
     if (!found?.length) return this.recheckRuntimes();
@@ -3004,6 +3054,16 @@ export class Workbench {
    * name of its own: two opened one after the other must not run the same one.
    */
   async agentSignIn(id: string, as?: { readonly name: string; readonly env: Readonly<Record<string, string>> }): Promise<boolean> {
+    if (!as && (await this.signers())?.start(id)) return true;
+    const getting = setTimeout(() => this.deps.toast('Getting the agent ready first. Its sign-in opens after that.'), READY_SOON_MS);
+    try {
+      await this.deps.agentReady?.(id);
+    } catch (err) {
+      this.deps.toast(`Couldn’t get it ready to sign in: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      return false;
+    } finally {
+      clearTimeout(getting);
+    }
     const command = await this.deps.signInCommand?.(id, as?.env);
     if (!command || !this.deps.open) {
       this.deps.toast('Signing in from here isn’t available. Run its sign-in in a terminal.', 'warn');
@@ -3023,6 +3083,49 @@ export class Workbench {
       (this.deps.startProgram ?? startDetached)(terminal);
     } else this.deps.open(file);
     return true;
+  }
+
+  private installer: Promise<AgentInstaller> | undefined;
+  private signer: Promise<AgentSigner> | undefined;
+
+  private signers(): Promise<AgentSigner> | undefined {
+    return (this.signer ??= this.deps.agentSignIns?.(() => this.checkAgents()));
+  }
+
+  /** The sign-ins Beluga does itself, going or ended. */
+  async agentSignIns(): Promise<readonly AgentSignInRun[]> {
+    return (await this.signer)?.list() ?? [];
+  }
+
+  /** One step of yours in one: the code its page showed, the code way in place of the browser's, or Cancel. */
+  async agentSignInStep(id: string, step: { readonly code?: string | undefined; readonly useCode?: true | undefined; readonly stop?: true | undefined }): Promise<void> {
+    const signer = await this.signers();
+    if (step.stop) signer?.stop(id);
+    else if (step.useCode) signer?.useCode(id);
+    else if (step.code) signer?.paste(id, step.code);
+  }
+
+  /** Just installed: every agent is asked again, and one Beluga can sign in itself goes straight on to that. */
+  private async afterInstall(id: string): Promise<void> {
+    const now = await this.checkAgents();
+    if (now.find((r) => r.id === id)?.state === 'signed_out') (await this.signers())?.start(id);
+  }
+
+  /** Install an agent's CLI here, in the background → the install as it starts (or the one going on); false: Beluga can't install it by itself. */
+  async agentInstall(id: string): Promise<AgentInstallRun | false> {
+    if (!this.deps.agentInstalls) return false;
+    this.installer ??= this.deps.agentInstalls((done) => this.afterInstall(done));
+    return (await (await this.installer).start(id)) ?? false;
+  }
+
+  /** The installs since Beluga started: the going ones, and how each last one ended. */
+  async agentInstalls(): Promise<readonly AgentInstallRun[]> {
+    return (await this.installer)?.list() ?? [];
+  }
+
+  /** Cancel one. */
+  async agentInstallStop(id: string): Promise<void> {
+    (await this.installer)?.stop(id);
   }
 
   measureDisk(): Promise<void> {

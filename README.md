@@ -71,7 +71,7 @@ Describe a task and Beluga makes a fresh worktree for it: its own folder, branch
   </picture>
 </p>
 
-Ask your agent to check a page or run the tests, and what it makes on the way lands in the **Scratch** tab as it goes: the screenshot it just took, the test log, the JSON an API sent back. Open any of it while the run is still going; you don't wait for the end. Your agent attaches the best of it to the task as proof.
+Ask your agent to check a page or run the tests, and what it makes on the way lands in the **Scratch** tab as it goes: the screenshot it just took, the test log, the JSON an API sent back. Open any of it while the run is still going; you don't wait for the end.
 
 Every file it reads and command it runs shows up in the conversation too. If it heads the wrong way, send a message and it changes course without starting over.
 
@@ -384,7 +384,7 @@ Your agent is Claude Code, signed in with your own subscription. It can also run
 
 The engine (projects, agents, terminals, friends) runs in the background on your computer, and the app is the window onto it. Claude runs through the [Claude Agent SDK](https://docs.claude.com/en/api/agent-sdk/overview).
 
-More: [how it works](docs/how-it-works.md) · [security](docs/security.md) · [external agents](docs/external-agents.md) · [peer-to-peer connections](docs/p2p.md) · [updates](docs/updates.md) · [every action and where it is](docs/parity.md) · [earnings](docs/earnings.md)
+More: [make a plugin](docs/plugins.md) · [how it works](docs/how-it-works.md) · [security](docs/security.md) · [external agents](docs/external-agents.md) · [peer-to-peer connections](docs/p2p.md) · [updates](docs/updates.md) · [every action and where it is](docs/parity.md) · [earnings](docs/earnings.md)
 
 ## Development
 
@@ -408,6 +408,7 @@ packages/mac/        the desktop app for macOS, Windows and Linux (React UI in s
 packages/companion/  the phone app
 src/                 the engine (core, friends network, agents, terminals) and the app's shared models (src/ui)
 docs/                guides and design notes
+examples/plugins/    Notes, the example plugin that comes with the app (see docs/plugins.md)
 ```
 
 ## Star History

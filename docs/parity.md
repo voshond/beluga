@@ -202,7 +202,7 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `sharing.unshareFriend` | ✓ Share with… › No access · a team project's conversation ••• › Stop Sharing (or untick a teammate under Share with Team ▸) |
 | `sharing.leaveProject` | ✓ a shared project's ••• › Leave Project |
 | `sharing.copyProject` | ✓ a shared project's ••• › Copy to This Mac Again (it copies by itself when shared whole). A Plastic project: a Plastic workspace from its server, on its owner's branch (code only when theirs is) — see [plastic.md](plastic.md#sharing) |
-| `sharing.scratch` | ✓ a friend's worktree's Scratch tab (its own folders only: never what their agent left in the temp folder) |
+| `sharing.scratch` | ✓ a friend's worktree's or chat's Scratch tab (its own folders only, for a chat that works in a worktree that worktree's: never what their agent left in the temp folder); a picture shows as a small preview with Open the Original, a video or PDF loads on a click, and a listing that fails says why |
 | `sharing.earlier` | ✓ scrolling back in a friend's worktree |
 | `sharing.runHere` | ✓ a friend's worktree's "Runs on" chip › This Mac. A Plastic task: a task of yours on a new branch at their task's newest changeset |
 | `sharing.fork` | ✓ a friend's worktree's header › Fork to My Mac (a sheet: what comes over, what stays behind, a name), Getting <project>… while a project not on this Mac yet is cloned or copied first, then Open My Fork. A Plastic task: a new branch at its changeset (found by its GUID), with what isn't checked in yet applied from a shelve |
@@ -582,7 +582,12 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `workbench.resetPrompt` | ✓ Settings › Agent › Prompts: Reset on a customized prompt |
 | `workbench.measureDisk` | ✓ |
 | `workbench.checkAgents` | ✓ Check Again on onboarding's agent step and in Settings › Agent › Your agents; Look Again under OpenCode's models in the agent picker, after adding a provider |
+| `workbench.agentInstall` | ✓ Install beside an agent that isn't on this computer (onboarding, Settings › Agent, ACP agents, the agent picker); its page opens only when Beluga can't |
+| `workbench.agentInstalls` | ✓ the install's step and output under that row, asked while one goes |
+| `workbench.agentInstallStop` | ✓ Cancel beside an install that is going |
 | `workbench.agentSignIn` | ✓ Sign In beside an agent that isn't signed in (onboarding, Settings › Agent); Add a provider under OpenCode's models in the agent picker (DeepSeek, Kimi…) |
+| `workbench.agentSignIns` | ✓ how a sign-in Beluga does itself is going (Antigravity's), under its row in onboarding, Settings › Agent, the agent picker and a run that stopped signed out |
+| `workbench.agentSignInStep` | ✓ there: the pasted code, Use a Code Instead, Cancel |
 | `workbench.search` | ✓ |
 | `workbench.openHit` | ✓ |
 | `terminals.shell` | ✓ |
@@ -620,7 +625,7 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `attachments.addText` | ✓ a very long paste waits as a file chip and goes as its first lines and the file (BLG-988) |
 | `attachments.reattach` | ✓ a queued message pulled back to edit gets its images back as thumbnails |
 | `attachments.expand` | ✓ |
-| `attachments.read` | ✓ images shown in messages |
+| `attachments.read` | ✓ images shown in messages (a friend's as a small preview until it's opened; Try Again on one that couldn't load) |
 | `attachments.open` | ✓ image full size › Open (in Preview) |
 | `daemon.stop` | ✓ |
 | `local.listDirs` | ✓ |
@@ -723,6 +728,35 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `outside.repos` | Mac only: Settings › Connections › Whales › GitHub › Repositories to listen in |
 | `outside.setRepo` | Mac only: the switch of each repository there; a public one asks once first |
 | `outside.ownerCode` | Mac only: Settings › Connections › Whales › Discord or Telegram › Link your account |
+| `plugins.add` | Mac only: Settings › Plugins › Add One You Have… › A Folder… or A Zip File… (or drop one there); an agent's `plugin_add`; `beluga plugins add` |
+| `plugins.create` | Mac only: Settings › Plugins › Make a Plugin…, or ⌘K › Make a Plugin…, then Only Me; an agent's `plugin_new` |
+| `plugins.copy` | Mac only: the wand in a plugin's toolbar, or Settings › Plugins › Change…, then Make My Copy (one from a zip, or the example) |
+| `plugins.keepChat` | Mac only: by itself: the chat beside a plugin's page is the same one the next time |
+| `plugins.allow` | Mac only: Settings › Plugins: a plugin's switch, then Turn On in the sheet that says what it can do, with a tick for Update automatically; Look… › Update for a new version that wants to do more. Yours alone: no agent tool, no command |
+| `plugins.setUpdates` | Mac only: Settings › Plugins: a plugin's Update automatically switch. Yours alone: no agent tool, no command |
+| `plugins.turnOff` | Mac only: Settings › Plugins: a plugin's switch; `beluga plugins off <id>` |
+| `plugins.reload` | Mac only: Settings › Plugins › ⋯ › Reload; ⌘K › Reload Plugins; an agent's `plugin_reload`; `beluga plugins reload <id>` |
+| `plugins.remove` | Mac only: Settings › Plugins › ⋯ › Remove…, with a tick to delete what it keeps too |
+| `plugins.kept` | Mac only: Settings › Plugins › ⋯ › What It Keeps…, and in Remove…; an agent's `plugin_data` |
+| `plugins.clear` | Mac only: Settings › Plugins › ⋯ › What It Keeps… › Delete All of It |
+| `plugins.pause` | Mac only: Settings › Plugins › Pause All Plugins; `beluga plugins off` and `on` |
+| `plugins.styles` | Mac only: by itself: a plugin's style sheets in the window, read again with each reload |
+| `plugins.startProgram` | Mac only: by itself: a screen that shows a program starts it; a page's `beluga.program.start`; Start Again when it stopped |
+| `plugins.stopProgram` | Mac only: a page's `beluga.program.stop` |
+| `plugins.say` | Mac only: a page's `beluga.chats.start` and `send`, and a screen's Set It Up: a chat, as the plugin |
+| `plugins.missing` | Mac only: by itself: a screen with a `setup` shows what the project needs, and its button starts a chat there |
+| `plugins.stored` | Mac only: a page's `beluga.storage.get` and `all` |
+| `plugins.store` | Mac only: a page's `beluga.storage.set` and `remove` |
+| `plugins.dropped` | Mac only: a file dropped from Finder on a plugin's page, in the app |
+| `plugins.team` | Mac only: a page's `beluga.shared`, `beluga.team` and `beluga.notify`: a plugin's data for a project's team |
+| `plugins.share` | Mac only: the bar over a plugin's page on a project with a team (Share, Not Now); Settings › Plugins: a switch for each project; a page's `beluga.team.share` asks. Yours alone: no agent tool, no command |
+| `plugins.mute` | Mac only: Settings › Plugins › ⋯ › Turn Off Notifications |
+| `plugins.askFor` | Mac only: Settings › Plugins › With your teams › Ask (a plugin your teammates use) |
+| `plugins.notNow` | Mac only: Settings › Plugins › With your teams › Not Now |
+| `plugins.answerAsk` | Mac only: Settings › Plugins › With your teams › Send, or Not Now (a teammate asks for one of yours) |
+| `plugins.note` | Mac only: by itself: an error in a page or a mod goes to the plugin's problems in Settings › Plugins |
+| `plugins.modFailed` | Mac only: by itself: a mod the window could not start with is turned off, with why |
+| `plugins.report` | Mac only: Settings › Plugins › Problems and Log; an agent's `plugin_status`; `beluga plugins log <id>` |
 | `slack.manifest` | Mac only (nothing on the phone): Settings › Connections › Slack › Create the Slack App (opens Slack's new-app page with Beluga's manifest filled in) and Copy Manifest |
 | `slack.setup` | Mac only: Settings › Connections › Slack › the two token fields › Connect (it checks both tokens with Slack; they stay in ~/.beluga/slack.json) |
 | `slack.connectLink` | Mac only: a `beluga://slack/connect` link from the bot in Slack opens Settings › Slack, which then asks you to confirm; or paste one there |
@@ -732,7 +766,7 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `slack.pause` | Mac only: Settings › Connections › Slack › Connected › Mentions (on, paused for an hour, until tomorrow, or until you turn it back on) |
 | `slack.channels` | Mac only: Settings › Connections › Slack › Where mentions go lists the channels Beluga is in |
 | `slack.setReplies` | Mac only: a chat started from Slack › right-click its row in the sidebar › Replies to Slack (on or off; the reactions on the ask go on either way) |
-| `slack.endSummary` | Mac only: the switch **Send a summary to #channel** in every Merge, Archive and Delete dialog of a chat started from Slack. Ordered from a chat, the same question is a card there (and on the phone) |
+| `slack.endSummary` | Mac only: after you confirm a Merge, Archive or Delete of a chat started from Slack, a second dialog, **Send a summary to #channel?**: Send, Don’t Send, or Cancel. Ordered from a chat, the same question is a card there (and on the phone) |
 | `slack.setRunMentionsOn` | Where a Slack mention of you runs: your computers, a factory, or ask each time. Not built yet (BLG-1521) |
 | `slack.setupWhales` | Mac only: Settings › Connections › Slack › Whales in Slack › Set Up (the team app's User OAuth Token, checked with Slack; it stays in ~/.beluga/slack-whales.json) |
 | `slack.forgetWhalesKey` | Mac only: Settings › Connections › Slack › Whales in Slack › The key › Forget |
@@ -829,21 +863,21 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `chrome.access` | ✓ Settings › People & access › Your Chrome: the projects where your agent uses Chrome without asking (Always for <project> on its Chrome card writes one), and your last 100 answers on Chrome cards: who, what, project, Allowed / Always / Allowed (project) / Declined, when (Mac only) |
 | `chrome.revoke` | ✓ Settings › People & access › Your Chrome › Ask Again beside a project (Mac only) |
 | `chrome.clearLog` | ✓ Settings › People & access › Your Chrome › Clear Answers (Mac only) |
-| `subscriptions.add` | ✓ Settings › Agent › Subscriptions › Add Subscription, under Claude and under Codex: a name, then the provider's own sign-in in a terminal (Mac only) |
-| `subscriptions.rename` | ✓ a subscription's ⋯ › Rename (Mac only) |
+| `subscriptions.add` | ✓ Settings › Agent › Subscriptions › Add Subscription, under Claude and under Codex: a name if you want one (else it goes by its account's email), then the provider's own sign-in in a terminal (Mac only) |
+| `subscriptions.rename` | ✓ a subscription's ⋯ › Rename, emptied to go by its account's email again (Mac only) |
 | `subscriptions.signIn` | ✓ a subscription's ⋯ › Sign In Again (Mac only) |
 | `subscriptions.setDefault` | ✓ a subscription's ⋯ › Make Default: what conversations run on when neither they nor their project picked one (Mac only) |
 | `subscriptions.setProject` | ✓ a project's Settings › General › Claude subscription, Codex subscription, beside its agent, each shown with more than one of that provider: Your default, or one for this project's chats that picked none (Mac only) |
 | `subscriptions.remove` | ✓ a subscription's ⋯ › Remove, when nothing works with it: signed out here, its conversations go on with their project's default or yours and say so, and what was made in its folder is moved to `~/.beluga/subscriptions/kept/` (Mac only) |
 | `subscriptions.pick` | ✓ the composer's agent menu › Subscription (with more than one; its first choice follows the project's default or yours, and says which), and Switch Subscription on a run that stopped at its usage limit (Mac only) |
-| `subscriptions.check` | ✓ Settings › Agent › Subscriptions, as it opens and as you come back to the window (Mac only) |
+| `subscriptions.check` | ✓ Settings › Agent › Subscriptions, as it opens and as you come back to the window; the Usage page, a project's Settings and a chat's agent menu, as each opens, at most once a minute (Mac only) |
 | `chats.snapshot` | ✓ the composer in a chat another person shares with you, at Send when the words name a chat of yours: “Share a copy of <title> with <person>?” › Share Copy adds a copy of its messages (no tool output, at most 200 messages and 48 KB, secrets redacted) to the message; Send Without It and Cancel send none (`src/core/chat-links/transcript.ts`) · Mac only |
 | `chats.knock` | ✓ a link to a friend's chat that isn't shared with you (one Beluga posts in Slack), or its chip in a message › Knock · the phone too |
 | `chats.cancelKnock` | ✓ the same link or chip while they haven't answered › Take Back · the phone too |
 | `chats.answerKnock` | ✓ the knock's card in the chat (Let In as Viewer, Not Now; ••• › Let In as Editor) and the bell's row · the phone's card too |
 | `chats.resolve` | ✓ a chat's chip (`chat:<owner>/<channel>` in an answer) and link: its current title, its state and where it opens (`src/core/chat-links/resolve.ts`) · the phone too |
 | `stats.get` | ✓ Usage (the whole window, no panel beside it) › your card at the top (your pass on a lanyard you can swing and flip, with your picture, name and a title earned from your stats, the others to wear, and Play Your Recap: a Wrapped-style story of your numbers ending on your title), Sessions (each 5-hour session and week of your plan: how much you used, what was left, how often you ran out; only the agents and windows your plans report, and no card when none do, e.g. an API key) and Your stats: the strip of numbers (agent time, prompts, pasted, dictated, worktrees, PRs merged, lines shipped, tokens) for a week, month, year or all time, that number over time stacked by project or agent (point for a step, press a name to hide it, Share for parts of 100%), highlights, the year's calendar, each one's share in a ring, when you work |
-| `stats.leaderboard` | ✓ Usage › Leaderboard: you and your friends on prompt characters, merged PRs and agent hours for a week, month or year: a podium of points, a race per number (tokens spent among them, with points that grow slowly) with how many times more each one did, and "Add friends to see them in the leaderboard." with no friends |
+| `stats.leaderboard` | ✓ Usage › Leaderboard: you and your friends on prompt characters, merged PRs and agent hours for a week, month or year: a podium of points, a race per number (tokens spent among them, with points that grow slowly) with how many times more each one did, and "Add friends to see them in the leaderboard." with no friends; and Usage › Dictation, apart from it: how long you and each friend dictated |
 | `stats.note` | ✓ the composer reports how much text you pasted (its length) and dictation how long you spoke, and how fast you type (characters and time, never the words), for Usage › Your stats |
 | `stats.saveImage` | ✓ Usage › your card › Share… (and the recap's last slide): Save Image… writes the picture of your stats where you pick in the Save panel; Copy Image needs no daemon |
 | `capabilities.signOut` | ✓ Settings › Agent › MCP servers › ••• › Sign Out, on a server you signed in to through Beluga: out in every agent and on all your computers |
@@ -874,8 +908,8 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `board.restoreRevision` | ✓ History › Restore on a brief section |
 | `board.comment` | ✓ the comment box under a task's activity |
 | `board.relate` | ✓ Blocked by / Blocks / Related on a task page |
-| `board.addProof` | ✓ Add Proof (a picture, a page, a file) on a task page; the agent's task_attach_proof |
-| `board.removeProof` | ✓ a proof item's ✕ |
+| `board.addProof` | ✓ Add Files on a task page, and files dropped on a task (the name is from when tasks had proof) |
+| `board.removeProof` | ✓ a file's ✕ |
 | `board.remove` | ✓ Delete Task… (an alert, with Cancel) |
 | `board.setAgent` | – kept for phones on 1.35–1.37 (their task page's ⋯ › Agent). Neither the Mac nor a newer phone changes a task's agent from the task any more (BLG-569): a task's Agent row shows the agent at work in its worktree (a click opens its conversation, where it's changed: `workbench.setAgent`), or before it starts the one that will; Start › Start with another agent picks another for one start |
 | `board.start` | ✓ Start on a task (its page, its ⋯ and right-click menu, or picked in a new worktree's Name field, the words in the box going after its brief as `note`: a new worktree, In Progress, your agent on it with its brief, and you there; the task's own agent, else its plan's, else your default); Start's ▾ and the menus' Start with ▸ (BLG-506): every agent and model, this start only, one not set up greyed with why; ⋯ › Start Worktree Only; a task a worktree already does or carries shows Open Worktree instead. The phone's task › Start, and ⋯ › Start with… (1.35); your agent's task_start, from any of your conversations. Runs on (BLG-1666): Start's ▾ lists This Mac, your computers and your factories (`place`; a factory's Runs With is your pick there, `runsWith`); the task's page says where it runs, and the phone's task page too |
@@ -1097,6 +1131,8 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `team.envUse` | ✓ a teammate's share: Use Them on the project page's Environment, in the strip above each of its worktrees' chats, the bell's row; the phone's card (Use Them / Not Now) |
 | `team.envSkip` | ✓ the same rows' Not Now; the phone's card |
 | `team.envRefresh` | ✓ opening a teamed project's Environment settings (no control of its own) |
+| `team.invite` | Mac only: a project's ••• › Team Up With ▸ (Invite to Team ▸ once there is one), for a project with no repository a friend could have too |
+| `team.join` | Mac only: a project's ••• › Join …'s Team on … ▸ Join With This Project, or Not Now |
 | `team.befriend` | ✓ the team badge on a project's row › its card › Add Friend beside someone on the team who isn't a friend (BLG-510); and Tasks › the faces beside Active and Backlog › someone › their card › Add Friend (BLG-906); they Accept like any friend request |
 | `team.remove` | ✓ project ••• › Remove from Team ▸ Ata; team card (people icon) › ••• on a teammate › Remove from Team (BLG-1292) |
 | `team.leave` | ✓ project ••• › Leave Team with Ata (Leave Team with several teammates: off it for everyone, BLG-510) |
@@ -1202,6 +1238,8 @@ Columns: **Core** is the API method or intent it uses; **Mac** is where you find
 | `git.syncFork` | ✓ Sync Fork on a fork's project home (shown when the original has new commits: “3 new on rstagi/app”): GitHub brings them into the fork's main, then Update main runs here |
 | `git.syncForkWithClaude` | ✓ “Your fork and the original conflict” › Let Your Agent Handle It: a worktree where your agent merges the original in and opens a PR into the fork |
 | `git.github` | ✓ the GitHub row on a project's home: GitHub ↗, Private/Public, people, open PRs, stars (through gh, cached an hour; Connect GitHub when gh isn't set up) |
+| `git.program` | ✓ Add projects sheet › Start new and Clone (and after a folder couldn’t be added): says when Git isn’t on this computer |
+| `git.install` | ✓ the same line's Install Git (Windows, with winget); elsewhere Get Git opens git-scm.com |
 | `git.githubRepo` | ✓ Open on GitHub in a project's right-click and ⋯ menus |
 | `devices.list` | ✓ the client devices connected to this server (remote apps offering their machine): name, OS, what they allow (run, file, screenshot), last seen; the agents' `list_devices` reads the same |
 | `git.log` | ✓ History: a project home's latest commits, the History page (Show All) and the panel's History tab (⌥⌘6), as a graph. A Plastic-mode project or task: its changesets (`cm find changeset`), newest first, a merge drawn from its source changeset (`cm find merge`) and labels as pills (`cm find label`); a path keeps those that touched it (`cm history`), page after page |
@@ -1393,7 +1431,7 @@ An external agent (the MCP server) reaches a Plastic-mode project through tools 
 | The Worktrees page: every worktree in your projects (Beluga's, sub-agents', made outside Beluga) with who made it (a sub-agent's conversation, or that it's gone), whether its work is done, its size and what can be cleared; tick some, then Free Up Space (they stay) or Archive (everything of yours kept); the sidebar's Worktrees row, a project's Manage Worktrees… | Mac (`src/views/worktrees/`) |
 | Tasks between agents (the gateway): your agent finds who can help (`who_can`), asks their agent (`ask_person`) or runs one command on their Mac (`run_on`), waits (`wait_for`) or ends its turn and continues when the answer comes back; you're asked first for people you don't trust (a card in the conversation), their side approves with today's approval cards unless they trust you; results go only to the requester, as data. Task cards in conversations, the Requests view (Sent / Received) — the `gateway.*` API and the shared state's `gateway` | Mac (`src/core/gateway/`, the daemon runs it; `src/gateway/*` in the app) |
 | Client devices (BLG-54/55): your agent lists the desktop apps connected to this Beluga as a server (`list_devices`) and asks one to run a command (`run_on_device`), send a file (`get_device_file`) or take a screenshot (`device_screenshot`); the person at that device approves each request there, a refusal is final, secrets are refused before anything is sent; files and screenshots land in ~/.beluga/uploads — the `devices.list` API and `device_request` / `device_result` frames | Mac (`src/core/devices/`, `src/agent/device-tools.ts`; the daemon routes them) |
-| Tasks (the board): a Tasks place in the sidebar with My Tasks, Active, Backlog and All, by project; a list grouped by status, a board you drag cards across, and a graph of what waits on what (the graph engine); filtered by who or by the worktree doing or carrying them (a worktree's Info tab lists its tasks and opens the board filtered to it); a task's page (its title, properties, a brief in sections that the agent and you keep true with every version kept, sub-tasks, blockers, its worktree and pull request, proof, activity and comments); a task opens with every new worktree and follows its pull request (In Review when it opens, Done when it merges); Start on a task (or Start Worktree Only), Open Worktree when one already does or carries it; your agent's runs in a task's worktree get its brief and the task tools (`mcp__beluga_board__*`) — the `board.*` API and the shared state's `board` | Mac (`src/core/board/`, the daemon runs it; `src/tasks/*` in the app) |
+| Tasks (the board): a Tasks place in the sidebar with My Tasks, Active, Backlog and All, by project; a list grouped by status, a board you drag cards across, and a graph of what waits on what (the graph engine); filtered by who or by the worktree doing or carrying them (a worktree's Info tab lists its tasks and opens the board filtered to it); a task's page (its title, properties, a brief in sections that the agent and you keep true with every version kept, sub-tasks, blockers, its worktree and pull request, files, activity and comments); a task opens with every new worktree and follows its pull request (In Review when it opens, Done when it merges); Start on a task (or Start Worktree Only), Open Worktree when one already does or carries it; your agent's runs in a task's worktree get its brief and the task tools (`mcp__beluga_board__*`) — the `board.*` API and the shared state's `board` | Mac (`src/core/board/`, the daemon runs it; `src/tasks/*` in the app) |
 | GitHub issues: a project's issues in Beluga (the Issues place in the sidebar, an issue's page, the latest four on a project's home), read through gh with your own sign-in. One click hands one to the agent, always through a task, so it shows on the board and its pull request moves it along: Investigate (a worktree where the agent finds out why and reproduces it, its findings in the task's brief and on the issue's page, stopping before any fix), Fix It (there, or in a new worktree, with a pull request that says "Fixes #n"), Make a Task (written by the agent from the issue, or after a quick read-only look at the code). A task made from an issue links back to it (its page, its row, the strip above its conversation) and the agent's runs on it know the issue — the `issues.*` API and `Issue.github` | Mac (`src/core/issues/`, the daemon runs it; `src/issues/*` in the app); the phone sees the tasks, not the issues yet (BLG-170) |
 | Team boards (BLG-220): friends with the same GitHub repository as a project on their own Macs find each other by a fingerprint keyed for the two of them (a friend who lacks the repository learns nothing), team up when both say yes, and keep one board for it; the team badge (teammates' avatars) on the project's row, Leave Team in its ••• — the `team.*` API and the shared state's `team` | Mac (`src/core/team/`, the daemon runs it with the board; `src/team/*` in the app); phone: the offer as a card |
 | Sentinel (docs/sentinel.md, BLG-236): watchers that run on a schedule, by hand or after another sentinel, do a few steps in order (Ask Your Agent in the project, a worktree or Your Mac; Run a script with your environment; Notify me; Call a service with presets; Open a pull request; Merge if acceptable — checks, a review, your Merge; Message a chat; Ask a friend's agent; Run another sentinel) and leave a report; your agent sets one up or changes it (`sentinel.ask`); one run per sentinel at a time, at most Run at Once agent steps together, a time limit, runs per day, pausing after failures in a row; missed slots caught up once or skipped; ~/.beluga/sentinel.json and each run's folder in ~/.beluga/sentinel/runs — the `sentinel.*` API, the agent's `mcp__beluga_sentinel__*` tools (`sentinel_stop` inside a run, `sentinel_list`, `sentinel_get`, `sentinel_create`, `sentinel_update`, `sentinel_run`, `sentinel_test`, `sentinel_try_source`, `sentinel_pause`, `sentinel_remove`, `sentinel_runs`, `sentinel_delete_runs`) and the shared state's `sentinel` | Mac (`src/core/sentinel/`, the daemon runs it; the window's Sentinel section: Sentinel in the sidebar's bar of places, the list, a sentinel's page, a run's page, New Sentinel with its eleven recipes, ⌘K › Go to Sentinel and New Sentinel…, Go › Sentinel); the phone runs, pauses and reads runs (`sentinel.run`, `pause`, `runs`, `runGet`, `decide`) |

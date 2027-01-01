@@ -24,6 +24,7 @@ import { MenuBarSettings } from './MenuBarSettings.js';
 import { NotificationSettings } from './NotificationSettings.js';
 import { OutsideSettings } from './OutsideSettings.js';
 import { PeoplePane } from './PeoplePane.js';
+import { PluginsSettings } from './PluginsSettings.js';
 import { PromptsGroup } from './PromptsSettings.js';
 import { SettingsSearchField, SettingsSearchResults, useSettingsSearch } from './SettingsSearch.js';
 import { SlackSettings } from './SlackSettings.js';
@@ -71,6 +72,7 @@ const BODY: Record<SettingsPane, () => ReactNode> = {
   slack: SlackSettings,
   outside: OutsideSettings,
   external: ExternalAgentsSettings,
+  plugins: PluginsSettings,
   advanced: AdvancedPane,
   limits: LimitsPane,
   experimental: ExperimentalSettings,

@@ -54,7 +54,7 @@ import type { SentinelMark } from '../shared/sentinel-mark.js';
 import type { AgentRef } from '../protocol.js';
 import type { AskedFrom } from '../shared/chat-work.js';
 import type { AskedBy } from '../shared/asked-by.js';
-import { type AfterDeploy, type BranchList, type DeleteLoss, type DeletePlan, type MergeWait, type Project, type ProjectGroup, type PullHead, type ProjectSync, type ProjectsConfig, type RenameResult, type ScratchEntry, type ScratchInfo, type Workspace, type WorkspaceRecord, type WorkspaceUsage, inMainFolder } from './types.js';
+import { type AfterDeploy, type BranchList, type ChatPrLink, type DeleteLoss, type DeletePlan, type MergeWait, type Project, type ProjectGroup, type PullHead, type ProjectSync, type ProjectsConfig, type RenameResult, type ScratchEntry, type ScratchInfo, type Workspace, type WorkspaceRecord, type WorkspaceUsage, inMainFolder } from './types.js';
 import { type ForkOf, configOf, ghHosts, originRepo, parseGitHubRemote, remoteUrlIn } from './github.js';
 import { publicOrigin } from '../shared/repo-key.js';
 import { type PlasticPlace, changesetBranch } from './history-plastic.js';
@@ -2751,6 +2751,11 @@ export class WorkspaceManager {
     this.patchRecord(id, { prDone: number, ...(shipped ? { prShipped: { number, ...shipped } } : {}) });
   }
 
+  /** The existing pull requests a chat works on (core/chat-prs.ts). */
+  setChatPrLinks(id: string, links: readonly ChatPrLink[]): void {
+    this.patchRecord(id, { chatPrs: links.length ? links : undefined });
+  }
+
   /** Its chat shows PR `number` merged now (see Workbench.sayMerged). */
   /** The check-in message its agent (set_checkin_message) or the owner (Check In…, not checked in) gave (B22-111). */
   setCheckinDraft(id: string, text: string, by: 'agent' | 'owner'): void {
@@ -2823,6 +2828,11 @@ export class WorkspaceManager {
     this.require(id);
     // Another agent's model may not take the effort picked for the last one: Settings' again, unless the pick brings its own.
     this.patchRecord(id, { agent: undefined, model: undefined, effort: undefined, ...agentFields(agent) });
+  }
+
+  /** Your default agent changed: a conversation that already started stays with the one it has. Nothing else about it changes. */
+  keepAgent(id: string, agent: AgentRef): void {
+    this.patchRecord(id, { ...agentFields(agent) });
   }
 
   /** The subscription it runs on (undefined: the default). */

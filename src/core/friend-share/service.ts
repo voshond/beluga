@@ -32,7 +32,8 @@ import { SCRATCH_DIR } from '../../shared/scratch-dir.js';
 import { type AnyShareMsg, HISTORY_TEXT, HISTORY_TEXT_LONG, type ShareMsg, type WhaleMsg, historyPageOf, isWhaleMsg } from './protocol.js';
 import { whalesOf } from './whales.js';
 import { THIS_COMPUTER } from '../../shared/assistant.js';
-import { ATTACHMENT_SHARE } from '../attachment-share.js';
+import { ATTACHMENT_SHARE, withLegacyLinks } from '../attachment-share.js';
+import { openLinkedImage } from '../linked-images.js';
 import type { SyncStore } from '../../net/mesh/account-sync.js';
 import type { ShareLedger } from '../sync/ledger.js';
 import { OWN_CHANNEL } from '../sync/own.js';
@@ -667,7 +668,7 @@ export class FriendShares implements FriendSharing {
     const ids = new Set(live.map((l) => l.id));
     return historyFor([...saved.filter((l) => !ids.has(l.id)), ...live], channel, (id) => peerName(state, id), Number.MAX_SAFE_INTEGER, max)
       .filter((h) => h.text.trim())
-      .map((h) => ({ from: h.from.slice(0, 120), text: h.text.slice(0, max), ts: Math.max(0, Math.floor(h.ts)), byAgent: h.byAgent }));
+      .map((h) => ({ from: h.from.slice(0, 120), text: withLegacyLinks(h.text).slice(0, max), ts: Math.max(0, Math.floor(h.ts)), byAgent: h.byAgent }));
   }
 
   /** Scrolling back in a friend's worktree: ask its owner for the page before what you have. */
@@ -936,10 +937,13 @@ export class FriendShares implements FriendSharing {
     const guestAgent = body.kind === 'agent_event' && mine && !m.as && session.sharing.agentMayWrite(from, body.channel, body.requester);
     if (body.kind === 'agent_event' && !theirs && !guestAgent) return;
     if (body.kind === 'fs_list' || body.kind === 'fs_read' || body.kind === 'fs_fetch' || body.kind === 'fs_search' || body.kind === 'ws_diff' || body.kind === 'fs_tree' || body.kind === 'fs_put' || body.kind === 'fs_op' || body.kind === 'fs_chunks') {
+      openLinkedImage(session, from, body);
       if (body.kind === 'ws_diff') {
         if (!mine) return;
       } else if (!this.sharedWith(body.share, from) || !this.isPrivateShare(body.share)) {
-        // Only what's shared with them by name: never a folder you share with a room.
+        // Only what's shared with them by name: never a folder you share with a room. Said, so their screen doesn't wait for it.
+        const kind = body.kind === 'fs_list' ? 'fs_list_result' : body.kind === 'fs_read' ? 'fs_read_result' : body.kind === 'fs_fetch' ? 'fs_chunk' : undefined;
+        if (kind) this.courier.send(from, { k: 'body', b: { kind, reqId: body.reqId, ok: false, error: 'That folder is not shared with you' } }, { reliable: false });
         return;
       } else if (this.relay?.forward(from, body, frameId)) {
         // Kept on another computer of yours (or answered first there): passed there (BLG-1485).

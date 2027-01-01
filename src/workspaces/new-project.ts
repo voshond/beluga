@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } f
 import os from 'node:os';
 import path from 'node:path';
 import { WorkspaceError } from './manager.js';
-import { git, tryGit } from './git.js';
+import { GitMissingError, git, tryGit } from './git.js';
 import { FIRST_COMMIT_MS } from './side-git.js';
 
 /** Where an agent's scratch projects go (work that fit no project): ~/Beluga/scratch, or BELUGA_SCRATCH_HOME. */

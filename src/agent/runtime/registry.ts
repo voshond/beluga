@@ -10,9 +10,12 @@ import { findCopilot } from './copilot/connection.js';
 import { antigravityRuntime } from './antigravity/index.js';
 import { acpAgents } from './acp/agents.js';
 import { findAcpCommand } from './acp/connection.js';
-import { ACP_CAPABILITIES, type AcpAgentEntry, specOf } from './acp/entry.js';
+import { builtinAcpAgent } from './acp/catalog.js';
+import { ACP_CAPABILITIES, type AcpAgentEntry, installCommandOf, specOf } from './acp/entry.js';
+import { forgetAcpStatus } from './acp/status.js';
 import { genericExtension } from './acp/generic.js';
 import { createAcpRuntime } from './acp/runtime.js';
+import type { InAppSignIn } from '../../machines/agent-install/sign-in.js';
 import type { AgentRuntime, RuntimeId, RuntimeStatus, SignInEnv } from './types.js';
 
 /** The runtime an agent runs on when none is named. */
@@ -64,14 +67,15 @@ export async function otherRuntimes(signInEnv: SignInEnvOf = () => undefined, on
 /**
  * Every runtime that can say whether it's ready here, Claude Code included (BLG-507: signed in?),
  * asked all at once. One that fails to answer is left out (it keeps what it said before). `only`: just these,
- * as each one asked is a process or two started.
+ * as each one asked is a process or two started. Never whose account it is: these go to the pickers, the phone
+ * and your other computers.
  */
 export async function runtimeStatuses(deps: { readonly claude?: () => Promise<RuntimeStatus>; readonly others?: typeof otherRuntimes; readonly signInEnv?: SignInEnvOf; readonly only?: readonly string[] } = {}): Promise<Array<{ readonly id: RuntimeId } & RuntimeStatus>> {
   const [claude, others] = await Promise.all([
     deps.only && !deps.only.includes(claudeRuntime.id) ? undefined : (deps.claude ?? (() => claudeStatus({ signInEnv: deps.signInEnv?.(claudeRuntime.id) })))().catch(() => undefined),
     (deps.others ?? otherRuntimes)(deps.signInEnv, deps.only).catch(() => []),
   ]);
-  return [...(claude ? [{ id: claudeRuntime.id, ...claude }] : []), ...others];
+  return [...(claude ? [{ id: claudeRuntime.id, ...claude }] : []), ...others].map(({ email: _private, ...status }) => status);
 }
 
 /** How to sign in to a runtime, as a command for Terminal (Claude Code: `claude auth login`; Codex: `codex login`; OpenCode: `opencode auth login`, a model provider; Copilot: `copilot login`, your GitHub account; an ACP agent: its own, as its entry says (Antigravity: `agy`, which signs in with your Google account on its first start)); undefined for one with no sign-in. `its`: another subscription's variables. */
@@ -87,9 +91,43 @@ export function signInCommand(id: RuntimeId, its?: Readonly<Record<string, strin
   return cmd[0] === entry.command ? [findAcpCommand(specOf(entry)) ?? cmd[0]!, ...cmd.slice(1)] : [...cmd];
 }
 
+/** Something of an agent changed here (signed in): the next look asks it again. */
+export const forgetAgent = (): void => forgetAcpStatus();
+
 /** How to sign out of a runtime that can hold several subscriptions (its own command; run on an added one only); undefined for the others. */
 export function signOutCommand(id: RuntimeId, its: Readonly<Record<string, string>>): readonly string[] | undefined {
   if (id === claudeRuntime.id) return [claudeSignInCommand()[0]!, ...settingsArgs(its), 'auth', 'logout'];
   if (id === codexRuntime.id) return [findCodex() ?? 'codex', ...AT_OPENAI, 'logout'];
   return undefined;
+}
+
+/** Where an agent's CLI is on this computer, added to your list or not (undefined: not here, or not one Beluga knows). */
+export function agentProgram(id: RuntimeId): string | undefined {
+  if (id === codexRuntime.id) return findCodex();
+  if (id === openCodeRuntime.id) return findOpenCode();
+  if (id === copilotRuntime.id) return findCopilot();
+  const entry = builtinAcpAgent(id);
+  return entry && findAcpCommand(specOf(entry));
+}
+
+/** The install command Beluga's own list has for an ACP agent (never one you or the Registry added). */
+export const listedInstall = (id: RuntimeId): string | undefined => {
+  const entry = builtinAcpAgent(id);
+  return entry && installCommandOf(entry);
+};
+
+/**
+ * How an agent signs in without a terminal; undefined: it needs one, or isn't here. Antigravity's own server
+ * opens Google's page (and hears back by itself), or prints it as a link and takes the code. Started plain,
+ * not on Beluga's copy of its folder (rules-free.ts), so the sign-in lands in yours.
+ */
+export function inAppSignIn(id: RuntimeId): InAppSignIn | undefined {
+  const bin = id === antigravityRuntime.id ? agentProgram(id) : undefined;
+  return bin ? { bin, browser: { args: ['acp'], method: 'oauth-personal' }, code: { args: ['acp', '--login'], link: /https:\/\/accounts\.google\.com\/\S+(?=\s)/ } } : undefined;
+}
+
+/** An ACP agent installed from its row goes on your list (one of the fixed agents is there already). */
+export function addInstalled(id: RuntimeId): void {
+  if (!RUNTIMES.has(id) && builtinAcpAgent(id) && !acpAgents.has(id)) acpAgents.add(id);
+  forgetAcpStatus();
 }

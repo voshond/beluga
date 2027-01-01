@@ -9,8 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 101 } as const;
-
+export const COMPANION_PROTO = { major: 1, minor: 102 } as const;
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
  * makes a call) only when the Mac's minor has it, since an older Mac drops a `sub` frame naming a
@@ -258,6 +257,9 @@ export const COMPANION_PROTO = { major: 1, minor: 101 } as const;
  * An older computer sends none; an older phone drops it.
  * 1.101 (upstream's 1.94): a direct message its author's agent wrote for them says which agent (`ChatMessageView.wrote`), and its text has no "X's Claude, for X:"
  * line. An older phone shows `sentBy` under it; an older computer sends the line in the text.
+ * 1.102 (upstream's 1.95, BLG-1975): `ProseView.files`: the pictures and videos Claude's words show, and the outputs its inline code names. A video
+ * is a link to its ref in the text, which an older phone reads as its words. `ConvView.folders`: the worktrees a chat works in, for
+ * Files. An older phone drops both; an older computer sends neither (pictures still come as refs, and Files opens the one folder).
  */
 export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91, docker: 92, claudeVoice: 94, looseEnds: 96, inbox: 97, told: 97, tinyasr: 99 } as const;
 
@@ -551,6 +553,8 @@ export const ProseView = z.object({
    * phone shows its TeX.
    */
   math: z.record(z.string().max(4001), z.object({ svg: z.string().max(200_000), w: z.number(), h: z.number(), v: z.number() })).optional(),
+  /** 1.102: files the words show or name (shown-files.ts): by ref (`![alt](out:…)`, or `[alt](out:…)` for a video), or by the inline code that names one, as written. */
+  files: z.record(z.string().max(4200), OutputView).optional(),
 });
 export type ProseView = z.infer<typeof ProseView>;
 
@@ -779,7 +783,7 @@ export const HomeView = z.object({
   outputs: z.array(OutputView.extend({ topic: Topic.optional() })).max(30),
   /** 1.97: `notices`, the inbox's unread ones (what waits for you isn't counted in it). */
   unread: z.object({ work: z.number().int().min(0), chats: z.number().int().min(0), notices: z.number().int().min(0).optional() }),
-  /** 1.97: conversations whose agent finished in the last hours, newest first. */
+  /** 1.97: conversations whose agent finished in the last hours, newest first. Kept for older phones: Home no longer lists them. */
   finished: z.array(ConvSummary).max(6).optional(),
   /** 1.5: "Your Mac" (`conv:mac:assistant`): its last line and whether it works, for Home's "Ask your Mac". Since BLG-102 the chat open on the Mac (its topic may be `conv:mac:assistant:<id>`, see isMacTopic). */
   assistant: ConvSummary.optional(),
@@ -1033,6 +1037,8 @@ export const ConvView = z.object({
   projectId: z.string().max(200).optional(),
   icon: z.string().regex(/^[0-9a-f]{16,64}$/).optional(),
   outputs: z.array(OutputView).max(100).optional(),
+  /** 1.102: a chat that works in worktrees: each one's folder, then the chat's own, as topics Files opens. Unset: one folder, this topic's. */
+  folders: z.array(z.object({ topic: Topic, name: z.string().max(200) })).max(20).optional(),
   /** What waits for your agent here, in run order: your messages, and messages from your other chats (`origin`). Steer one (host.promote) or remove it (host.cancelQueued) by `id`. */
   /** `waiting`: why it hasn't started though nothing runs here (your Claude works in as many conversations as it may at once). */
   queue: z

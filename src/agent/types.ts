@@ -287,6 +287,8 @@ export interface AgentRunInput {
   readonly threadTools?: ThreadTools;
   /** Your shared folders (core/share-tools.ts, server `beluga_shares`): list, share or change, stop. Another person's run asks you before each change. */
   readonly shareTools?: ShareTools;
+  /** Your own runs: your plugins (docs/plugins.md, server `beluga_plugins`): make, add, reload one and see how it is. Turning one on is only yours. */
+  readonly pluginTools?: PluginTools;
   /** A turn of a chaired dialogue (core/dialogues): its brief and end_dialogue tool. */
   readonly dialogue?: import('./dialogue-tools.js').DialogueTurnTools;
   /** A friend's request its owner allowed as read only: a runtime that confines itself (Codex) writes nowhere. */
@@ -316,6 +318,18 @@ export interface ShareInput {
   readonly mode?: 'read-only' | 'synced';
   /** Your agent may edit files there when friends ask it. */
   readonly agent_may_edit?: boolean;
+}
+
+/** Your plugins as your agent's tools (agent/plugin-tools.ts, server `beluga_plugins`): each answers in words. */
+export interface PluginTools {
+  list(): string;
+  status(id: string): string;
+  reload(id: string): Promise<string>;
+  /** `parent` left out: Beluga's place for plugins of yours. */
+  create(name: string, parent?: string): Promise<string>;
+  add(path: string): Promise<string>;
+  /** What it keeps: how much and under which keys, or one key's value. */
+  data(id: string, key?: string): string;
 }
 
 /** Your shared folders as Claude's tools (agent/share-tools.ts, server `beluga_shares`): each answers in words. */
@@ -562,7 +576,6 @@ export interface BoardTools {
   editBrief(key: string | undefined, section: 'goal' | 'context' | 'acceptance' | 'decisions' | 'questions' | 'handoff', content: string, reason?: string, mode?: 'replace' | 'append'): string;
   note(key: string | undefined, text: string): string;
   relate(key: string | undefined, relation: 'blocked_by' | 'blocks' | 'related', other: string, remove?: boolean): string;
-  attachProof(key: string | undefined, proof: { readonly kind: 'image' | 'url' | 'file' | 'graph' | 'text'; readonly title: string; readonly path?: string; readonly url?: string; readonly body?: string }): string;
   /** Move To: its worktree goes to a place (a computer, a factory, or `here`), on a factory with `runsWith` (a choice's key). Your own runs only, as archive. */
   moveTo?(key: string, place: string, runsWith?: string): Promise<string>;
   /** To the Archive (a Done or Canceled task). Your own runs only: never a friend's, an external agent's or a sentinel run's. */

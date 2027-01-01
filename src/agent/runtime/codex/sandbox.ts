@@ -173,7 +173,7 @@ export interface ConfinementPlace {
   /** A linked worktree's git folders (workspaces/git.ts worktreeGitDirs): your own run commits, branches and merges there. */
   readonly gitDirs?: { readonly shared: string; readonly own: string };
   readonly fullAccess?: boolean;
-  /** Your own run: it reads what Beluga keeps for your agents to read (a task's proof, files handed over; attachments.ts isProofFile). */
+  /** Your own run: it reads what Beluga keeps for your agents to read (a task's files, files handed over; attachments.ts isProofFile). */
   readonly handed?: boolean;
 }
 

@@ -364,6 +364,12 @@ A view is sent whole when it changes (by a hash), at most every 500 ms per topic
 simpler than patches and can't drift. A conversation view carries its last 40 turns; older ones come
 with `call companion.older`.
 
+**Pictures and videos in the words (1.102, `src/companion/shown-files.ts`).** `![Home](/…/home.png)` goes as
+`![Home](out:…)`, and so does the copy an answer in a shared chat names (`beluga-attachment:`,
+`src/core/answer-images.ts`): only a file right in Beluga's folder of copies. A video goes as the link
+`[Clip](out:…)`, which an older phone reads as its words. `ProseView.files` says what each ref is, and
+which inline code names an output (a tap opens it). What may not go says so in words, never its path.
+
 **Files** travel only as refs the Mac handed out in a view (`out:<random>`), resolved on the Mac,
 checked again with `isArtifact` and `isSecretPath` before a byte is read. Images come first as a
 thumbnail (longest side 640 px, JPEG, made with `sips` and cached), the full image only when you open
@@ -455,6 +461,10 @@ file holds are redacted as logs are. On the phone: a folder browser (breadcrumbs
 icons, search by name) and a viewer (monospace, line numbers, colours by language from a cheap
 per-line tokenizer, wrap, find). There is no way to change a file. The agent's answers still go
 through `stripCode`.
+
+**A chat that works in worktrees (1.102).** `ConvView.folders` names each worktree's topic and the chat's
+own; the phone's Files has a chip for each and sends that topic, so the same gate checks each folder.
+The chat's outputs come from all of them (`src/companion/output-cache.ts`).
 
 **Terminal, shared with the Mac.** The daemon runs one PTY per terminal (`src/terminal/pty-host.ts`);
 the Mac app attaches to it over its local socket (`term_*` frames, `src/daemon/server.ts`), the
@@ -751,11 +761,11 @@ away, always in the same place: the ••• button or a long press opens a she
 details, Open on your Mac, the model and project in Ask). Settings has the basics on top and
 Advanced at the bottom. Learn it once and it works everywhere.
 
-- **Home** answers three things, in this order: what needs you, what's running, what just finished. One
+- **Home** answers three things, in this order: what needs you, what's running, which tasks to review. One
   line at the top says it ("3 things need you", "2 agents working", "All quiet"), under your computer's name
   and its status dot. **Needs you** is a stack of cards: swipe right to approve, left to decline, tap to
-  read it whole. **Running** and **Just finished** (`HomeView.finished`, with the tasks to review) are one card
-  each, a row per thing. Your allowance is one quiet line at the end; a tap opens all of it. The bell at the
+  read it whole. **Running** and **To review** are one card each, a row per thing. What finished is in the
+  inbox, not on Home (`HomeView.finished` is still sent, for older phones). Your allowance is one quiet line at the end; a tap opens all of it. The bell at the
   top opens the inbox.
 - **The inbox** (the bell; the `inbox` topic, 1.97): what waits for you, answered on the row when a yes or a no is
   enough, then what happened, Today and Earlier. It's the computer's own bell: read or cleared here is so

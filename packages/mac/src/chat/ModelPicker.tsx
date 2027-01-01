@@ -1,11 +1,11 @@
 import * as Popover from '@radix-ui/react-popover';
 import { EFFORTS, type Effort } from '@beluga/shared/settings-schema.js';
-import { type CSSProperties, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import type { AppState } from '@beluga/core/store.js';
 import { type AgentRef, CLAUDE_AGENT } from '@beluga/protocol.js';
 import { type HandoffMode, limitHit, needsHandoff } from '@beluga/shared/agent-handoff.js';
 import { runtimeMark } from '@beluga/shared/agent-marks.js';
-import { type AgentPicker, type AutoChoice, type PickerGroup, type PickerState, agentPicker, effortIn, pickAction } from '@beluga/shared/agent-picker.js';
+import { type AgentPicker, type AutoChoice, type PickerGroup, type PickerState, agentPickerIn, agentWhenUnpicked, effortIn, pickAction } from '@beluga/shared/agent-picker.js';
 import { conversationRoute, draftSummary, routableRuntime, routeModelLabel, routeSummary } from '@beluga/core/board/routing.js';
 import type { RuntimeModel } from '@beluga/shared/agent-runtimes.js';
 import { opusStandsIn } from '@beluga/shared/fable-limit.js';
@@ -13,7 +13,8 @@ import { resetWords } from '@beluga/shared/run-failure.js';
 import type { AgentOption } from '@beluga/ui/agent-choice.js';
 import { Icon } from '../components/Icon.js';
 import type { SelectEntry } from '../components/Select.js';
-import { cx } from '../components/ui.js';
+import { Tip, cx } from '../components/ui.js';
+import { AgentNotReady } from './AgentNotReady.js';
 import { ModelList } from './ModelList.js';
 import type { FactoryView } from '@beluga/shared/factory.js';
 import { LOCAL_RUNTIME } from '@beluga/shared/local-endpoints.js';
@@ -25,7 +26,7 @@ import { myModel, myRuntime, runtimeIn } from './my-agent.js';
 import { useApi, useApp } from '../lib/beluga.js';
 import s from './picker.module.css';
 import { knownOr } from '@beluga/shared/known-or.js';
-import { type SubscriptionView, cantRun, subscriptionViews } from '../lib/subscriptions.js';
+import { type SubscriptionView, cantRun, subscriptionViews, useSubscriptionCheck } from '../lib/subscriptions.js';
 import { hasSubscriptions, projectSubscription, subscriptionIn } from '@beluga/shared/subscriptions.js';
 
 type Api = ReturnType<typeof useApi>;
@@ -181,18 +182,22 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
   /** Another member's turn was last: a pick waits for your next message, so there's no session to hand over now. */
   const waits = Boolean(mine?.item.yours && mine.item.by !== mine.you);
   // Only what the picker shows (not the whole state): not drawn again on every streamed event (KLD-48).
-  const runtime = useApp((st) => myRuntime(st.prefs));
-  const shownDraft = draftAgent(draft, runtime) ?? projectAgent;
-  const picker = useApp((st) => agentPicker(withMyPick(pickerState(st), mine?.item, mine?.you), channel, myRuntime(st.prefs), shownDraft, project, forWorktree ? draftAutoChoice(st, shownDraft) : onDraft ? undefined : autoChoice(st, channel)), samePicker);
+  const picker = useApp((st) => {
+    const shownDraft = draftAgent(draft, agentWhenUnpicked(st, channel, project).runtime) ?? projectAgent;
+    const auto = forWorktree ? draftAutoChoice(st, shownDraft) : onDraft ? undefined : autoChoice(st, channel);
+    return agentPickerIn(withMyPick(st, mine?.item, mine?.you), channel, () => shownDraft, project, auto);
+  }, samePicker);
   // This conversation's own effort (the default for new ones): picking here never changes another chat's.
   const chosenEffort = useApp((st) => (onDraft ? draftEffort(draft, effortIn(st, channel)) : effortIn(withMyPick(st, mine?.item, mine?.you), channel)));
   const routed = useApp((st) => (onDraft ? undefined : routedEffort(st, channel)));
   const effort = routed ?? chosenEffort;
   // Settings' model and effort: a new one's pick that matches them is no pick of its own.
-  const defaultModel = useApp((st) => myModel(st.prefs));
+  const defaultModel = useApp((st) => agentWhenUnpicked(st, channel, project).model ?? '');
   const defaultEffort = useApp((st) => st.prefs.effort ?? 'auto');
   const carried = useApp((st) => carriedOf(st, channel), sameCarried);
   const [seen, setSeen] = useState<string>();
+  /** Clicked while it wasn't ready: picked once it is, as the click asked. */
+  const [wanted, setWanted] = useState<string>();
   const [move, setMove] = useState<Move>();
   const [signingIn, setSigningIn] = useState(false);
   const [open, setOpen] = useState(false);
@@ -212,6 +217,8 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
   // A local model on the factory is the model and the account at once: the chip says it.
   const label = standIn ? 'Opus for now' : account?.kind === 'local' ? account.model : picker.label;
   const chip = `${label}${effort ? ` · ${EFFORT_INFO[effort].label}` : ''}${standIn ? `. Fable stays picked: it answers again after its limit resets (${resetWords(standIn)})` : ''}`;
+  /** `g` can't read this conversation's session: picking it hands the conversation over. */
+  const handsOver = (g: PickerGroup): boolean => Boolean(conversation) && carried.live && !waits && needsHandoff({ sessionId: 'live', ...(carried.sessionRuntime ? { sessionRuntime: carried.sessionRuntime } : {}) }, g.runtime);
   const pick = (g: PickerGroup, value: string): void => {
     if (onDraft && !conversation) {
       // A new chat or worktree: its own model (Settings' again when you pick that one), or another runtime.
@@ -228,11 +235,27 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
     else if (action?.kind === 'model') void api.workbench.setModel(conversation, action.value);
     else if (action?.kind === 'agent' && conversation) {
       // The new agent can't read this conversation: you choose how it goes on (BLG-592).
-      const live = { sessionId: 'live', ...(carried.sessionRuntime ? { sessionRuntime: carried.sessionRuntime } : {}) };
-      if (carried.live && !waits && needsHandoff(live, g.runtime)) setMove({ agent: action.agent, to: g.label, from: groups.find((x) => x.current)?.label ?? 'Your agent' });
+      if (handsOver(g)) setMove({ agent: action.agent, to: g.label, from: groups.find((x) => x.current)?.label ?? 'Your agent' });
       else void api.workbench.setAgent(conversation, action.agent);
     }
   };
+  /**
+   * An agent clicked in the rail is picked, on its usual model. One click used to only show its models, and closing
+   * went back to the agent before. Only a conversation it would have to take over waits for Switch, as that
+   * hands it over; one that isn't ready says what to do.
+   */
+  const look = (g: PickerGroup): void => {
+    setSeen(g.runtime);
+    setWanted(g.available ? undefined : g.runtime);
+    if (!g.available || g.runtime === picker.runtime || handsOver(g) || factory) return;
+    const usual = g.isDefault ? defaultModel : '';
+    const model = g.models.find((m) => m.value === usual && !m.why) ?? g.models.find((m) => !m.why);
+    if (model) pick(g, model.value);
+  };
+  const turnedReady = groups.find((g) => g.runtime === wanted && g.available);
+  useEffect(() => {
+    if (turnedReady) look(turnedReady);
+  });
   /** How hard it thinks: this conversation's, or a new one's own (Settings' again when you pick that one). */
   const setEffort = (e: Effort | 'auto'): void => {
     if (!onDraft || conversation) return void api.workbench.setEffort(conversation, e);
@@ -252,7 +275,7 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
   return (
     <>
     {signingIn && factory ? <FactorySheets factory={factory} sheet="signIns" close={() => setSigningIn(false)} /> : null}
-    <Popover.Root open={open} onOpenChange={(next) => (setOpen(next), !next && (setMove(undefined), setSeen(undefined)))}>
+    <Popover.Root open={open} onOpenChange={(next) => (setOpen(next), !next && (setMove(undefined), setSeen(undefined), setWanted(undefined)))}>
       <Popover.Trigger asChild>
         <button type="button" className={s.chip} aria-label="Agent, model and effort" title={ask ?? chip} data-shrink={ask || compact || !words ? undefined : ''}>
           {ask ? null : account?.kind === 'local' ? <Icon name="factory" size={12} /> : <Icon name={runtimeMark(picker.runtime)} size={12} />}
@@ -296,7 +319,7 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
                       aria-label={g.label}
                       title={g.available ? (g.current ? `${g.label}, at work here` : g.label) : g.why}
                       className={cx(s.agent, g === shown && !localShown && s.agentOn, !g.available && s.agentOff)}
-                      onClick={() => setSeen(g.runtime)}
+                      onClick={() => look(g)}
                     >
                       <Icon name={runtimeMark(g.runtime)} size={13} className={s.agentMark} />
                       <span className={s.agentName}>{g.label}</span>
@@ -316,11 +339,18 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
                     <FactoryLocalModels factory={factory} onPicked={() => setOpen(false)} />
                   ) : shown ? (
                     !shown.available ? (
-                      <div className={s.why}>{shown.why}</div>
+                      factory ? <div className={s.why}>{shown.why}</div> : <AgentNotReady key={shown.runtime} runtime={shown.runtime} label={shown.label} why={shown.why} />
                     ) : factory ? (
                       <FactoryAccountModels key={shown.runtime} factory={factory} group={shown} onPick={(value) => pick(shown, value)} onSignIn={() => (setOpen(false), setSigningIn(true))} />
                     ) : (
-                      <ModelList key={shown.runtime} group={shown} onPick={(value) => pick(shown, value)} searchRef={search} />
+                      <>
+                        {!shown.current && handsOver(shown) ? (
+                          <button type="button" className={s.switchTo} onClick={() => pick(shown, shown.models.find((m) => !m.why)?.value ?? '')}>
+                            Switch to {shown.label}…
+                          </button>
+                        ) : null}
+                        <ModelList key={shown.runtime} group={shown} onPick={(value) => pick(shown, value)} searchRef={search} />
+                      </>
                     )
                   ) : null}
                 </div>
@@ -360,6 +390,7 @@ export function ModelPicker({ channel, draft, onDraft, agents = false, forWorktr
  */
 function SubscriptionPick({ channel, runtime }: { channel: string; runtime: string }) {
   const api = useApi();
+  useSubscriptionCheck();
   const prefs = useApp((st) => st.prefs);
   const states = useApp((st) => st.subscriptionState);
   const picked = useApp((st) => {
@@ -375,20 +406,26 @@ function SubscriptionPick({ channel, runtime }: { channel: string; runtime: stri
   const now = Date.now();
   const pill = (sub: SubscriptionView, follows: boolean) => {
     const on = follows ? !picked : sub.id === picked;
+    const off = sub.state.signedIn === false ? 'Not signed in: Settings › Agent › Subscriptions' : cantRun(sub, now) ? 'At its usage limit' : undefined;
+    const number = sub.nth ? ` (${sub.nth})` : '';
+    // All of a name that's cut in the pill, and what keeps it from running.
+    const hint = (
+      <div className={s.subHint}>
+        <div translate="no">{sub.name}</div>
+        {off}
+      </div>
+    );
     return (
-      <button
-        key={follows ? 'followed' : sub.id}
-        type="button"
-        role="radio"
-        aria-checked={on}
-        className={cx(s.sub, on && s.subOn)}
-        title={sub.state.signedIn === false ? 'Not signed in: Settings › Agent › Subscriptions' : cantRun(sub, now) ? 'At its usage limit' : undefined}
-        onClick={() => void api.subscriptions.pick(channel, runtime, follows ? null : sub.id)}
-      >
-        {follows ? (projects ? 'Project: ' : 'Default: ') : ''}
-        <span translate="no">{sub.name}</span>
-        {cantRun(sub, now) ? <span className={s.subOff} aria-hidden /> : null}
-      </button>
+      <Tip key={follows ? 'followed' : sub.id} label={hint}>
+        <button type="button" role="radio" aria-checked={on} className={cx(s.sub, on && s.subOn)} onClick={() => void api.subscriptions.pick(channel, runtime, follows ? null : sub.id)}>
+          {follows ? (projects ? 'Project: ' : 'Default: ') : ''}
+          <span translate="no" className={s.subName}>
+            <span>{number ? sub.name.slice(0, -number.length) : sub.name}</span>
+            {number}
+          </span>
+          {cantRun(sub, now) ? <span className={s.subOff} aria-hidden /> : null}
+        </button>
+      </Tip>
     );
   };
   return (
