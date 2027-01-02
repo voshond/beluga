@@ -127,6 +127,14 @@ it('a setting a newer Beluga just learned does not win over your choice on anoth
   expect([mac.prefs.nameChats, box.prefs.nameChats]).toEqual([false, false]);
 });
 
+it('a default of an older Beluga that nobody chose does not turn a setting on here', () => {
+  const mac = device('aaaa000000000001', 'MacBook', 'app');
+  const old = device('bbbb000000000002', 'build-box', 'computer', { podLooks: true });
+  exchange(old, mac);
+  exchange(mac, old);
+  expect(mac.prefs.podLooks).toBe(false);
+});
+
 describe('which settings sync', () => {
   it('every setting is either yours (syncs) or the computer’s own (never syncs)', () => {
     const all = Object.keys(Settings.shape).sort();

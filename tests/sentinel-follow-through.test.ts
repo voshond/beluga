@@ -6,6 +6,7 @@ import { levelOf } from '../src/core/sentinel/leash.js';
 import { PodLedger } from '../src/core/sentinel/ledger.js';
 import { LOOK, type LookInput, habitOffers, offersShown, whyNoLook } from '../src/core/sentinel/offers.js';
 import { groupsOf } from '../src/core/sentinel/pod-sense.js';
+import { DEFAULT_PREFS } from '../src/core/store.js';
 import { brief, setup, until } from './sentinel-fakes.js';
 
 /** Loose ends and the offers (docs/sentinel-bots.md, Loose ends). */
@@ -125,6 +126,30 @@ describe('what the pod offers', () => {
       { usage: { ...room.usage!, fiveHour: undefined } },
     ];
     for (const x of no) expect(whyNoLook({ ...room, ...x })).toBeDefined();
+  });
+
+  it('asks no agent until you turn the look on, and counts either way', async () => {
+    const { now: _now, lastAt: _lastAt, ...ready } = room;
+    const asked = Array.from({ length: 5 }, () => ({ text: 'did the checks pass?', at: NOW }));
+    const ticked = async (on: boolean) => {
+      let calls = 0;
+      const s = setup({
+        now: () => NOW,
+        podSources: {
+          complete: () => ({ label: 'Claude', complete: async () => (calls++, '{"offers":[]}') }),
+          look: () => ({ ...ready, on }),
+          signals: async () => ({ now: NOW, asked, pulls: [], jobs: [] }),
+          digest: async () => ({ projects: [], asked: [], jobs: [], pulls: [] }),
+        },
+      });
+      s.sentinels.pod.tick();
+      await until(() => s.sentinels.pod.ledger.offers.length > 0);
+      if (on) await until(() => s.sentinels.pod.ledger.look !== undefined);
+      else await new Promise((r) => setTimeout(r, 20));
+      return { calls, kinds: s.sentinels.pod.ledger.offers.map((o) => o.kind) };
+    };
+    expect(await ticked(DEFAULT_PREFS.podLooks)).toEqual({ calls: 0, kinds: ['ci'] });
+    expect(await ticked(true)).toEqual({ calls: 1, kinds: ['ci'] });
   });
 
   it('counts what you do, offers nothing a whale does already, and stops at two refusals', () => {

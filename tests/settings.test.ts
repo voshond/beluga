@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseConfig } from '../src/config.js';
 import { Settings, chosenAgent, loadSettings, saveSettings } from '../src/core/settings.js';
+import { prefsFrom } from '../src/core/store.js';
 import { CLAUDE_AGENT } from '../src/protocol.js';
 
 const tmpFile = () => path.join(mkdtempSync(path.join(os.tmpdir(), 'klaud-settings-')), 'settings.json');
@@ -27,6 +28,19 @@ describe('settings', () => {
     // Windows has no Unix modes: the user profile's own ACL keeps it private there.
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(() => saveSettings({ name: 'bad name!' }, file)).toThrow();
+  });
+});
+
+describe('the look for whales to offer', () => {
+  it('is off until you turn it on, and a saved choice stays', () => {
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'beluga-looks-')), 'settings.json');
+    expect(loadSettings(file).podLooks).toBe(false);
+    expect(prefsFrom({}).podLooks).toBe(false);
+    saveSettings({ podLooks: true }, file);
+    saveSettings({ theme: 'light' }, file);
+    expect(prefsFrom(loadSettings(file)).podLooks).toBe(true);
+    writeFileSync(file, JSON.stringify({ podLooks: 'yes' }));
+    expect(loadSettings(file).podLooks).toBe(false);
   });
 });
 
