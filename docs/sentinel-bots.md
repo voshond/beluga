@@ -159,8 +159,8 @@ Not yet: a whale that lives on a factory, one a friend shares with you, and a ru
 The pod page offers a few whales because of what you do (`offers.ts`). **Nothing notifies you of them.** They are there when you come.
 
 - Beluga counts on this computer: what you asked your agents often in two weeks, and pull requests open for more than five days. This uses no agent.
-- Once a week at most, your own agent looks once (`offersLook`). That is only when all of this is known and true: the weekly window resets within 36 hours and is at most 65% used, the five-hour window is at most 50% used, no agent of yours works, and the computer is on mains power. When usage or the reset isn't known, it doesn't look.
-- The page says what was looked at, when, and how much. The switch is Settings › Agent › **Look for whales that would help you**. What it reads: below.
+- Your own agent can look too (`offersLook`). This is off until you turn it on in Settings › Agent › **Look for whales that would help you**. When it is on, your agent looks once a week at most. That is only when all of this is known and true: the weekly window resets within 36 hours and is at most 65% used, the five-hour window is at most 50% used, no agent of yours works, and the computer is on mains power. When usage or the reset isn't known, it doesn't look.
+- The page says what was looked at, when, and how much. What the look reads: below.
 - Not Now is remembered. Two of them end that kind.
 
 **What the look reads.** It is one question to your own default agent, on your own sign-in. Nothing goes anywhere else. The agent gets:
@@ -169,7 +169,7 @@ The pod page offers a few whales because of what you do (`offers.ts`). **Nothing
 - the names of your projects, of the scripts in their `package.json`, and of their workflow files;
 - the titles of open pull requests, and what your whales do.
 
-Known secrets are masked first. It gets no source code, no `.env` file, no variable, and nothing you wrote to people. It has no tools. What it answers is kept on your computers only. With the switch off, counting on your computer goes on and no agent is asked.
+Known secrets are masked first. It gets no source code, no `.env` file, no variable, and nothing you wrote to people. It has no tools. What it answers is kept on your computers only. With the switch off, as it is at first, counting on your computer goes on and no agent is asked for offers.
 
 **The one invitation** (`bot/Invite.tsx`). Somebody who never had a whale, has used Beluga for a while and has an offer waiting gets one visit: “Want to see what your pod could do for you?” It is written down before it shows, on all your computers, so it comes once whatever you do with it.
 
