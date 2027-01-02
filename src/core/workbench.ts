@@ -26,10 +26,10 @@ import { parseToolReport, toolTrailLine } from '../workspaces/toolbox.js';
 import { folderSize, formatBytes, measureAll, ownSize } from '../workspaces/disk.js';
 import { contentIn, resetTo } from '../workspaces/git.js';
 import { type UpdateOutcome, fetchRemote } from '../workspaces/sync.js';
-import { type MergeMethod, type MergeOptions, type MergeProblem, type PrStepKind, buildPrPrompt, catchUpPrompt, commitSubjects, createPr, disableAutoMerge, prFromCommits, titleOfBranch, resolvePrConflictsPrompt, deleteRemoteBranch, explainMergeError, findPr, fixChecksPrompt, forgetGh, ghState, gitSetup, hasGh, headCarries, listPrs, mergedInCommits, useHttpsRemote, mergeHow, mergePr, mergeToBase, prStep, pushForPr, pushToFork, remoteRef, rerunFailed, cancelRun, setPrTarget, unpushedCommits } from '../workspaces/pr.js';
+import { type MergeMethod, type MergeOptions, type MergeProblem, type PrStepKind, buildPrPrompt, catchUpPrompt, commitMessages, createPr, disableAutoMerge, prFromCommits, titleOfBranch, resolvePrConflictsPrompt, deleteRemoteBranch, explainMergeError, findPr, fixChecksPrompt, forgetGh, forkPushOf, ghState, gitSetup, hasGh, headCarries, listPrs, mergedInCommits, useHttpsRemote, mergeHow, mergePr, mergeToBase, prStep, pushForPr, pushToFork, remoteRef, rerunFailed, cancelRun, setPrTarget, unpushedCommits } from '../workspaces/pr.js';
 import { ensurePromptFile, promptStates, promptText, resetPrompt, showBuiltIn } from '../workspaces/prompts.js';
 import { type EditablePromptId, editablePrompt } from '../shared/editable-prompts.js';
-import { prTargetOf, pullOfBranch } from '../workspaces/github.js';
+import { originRepo, prTargetOf, pullOfBranch } from '../workspaces/github.js';
 import { failedRunIds, prOnOriginal, prsWithoutGh, runningRunIds } from './branch-state.js';
 import { buildPrSettingsAppend } from '../workspaces/pr-settings.js';
 import { azureRepoOf } from '../workspaces/azure.js';
@@ -46,6 +46,7 @@ import { belugaHomeDir } from './shares.js';
 import { type ReuseResult, reuseDependencies, scrubCopiedDeps, undoReuse } from '../workspaces/dep-reuse.js';
 import type { ScriptFix, SetupFix, WorkedOutScripts } from '../agent/setup-fixer.js';
 import type { SetupTools } from '../agent/types.js';
+import type { ForkPush } from '../shared/fork-push.js';
 import { buildNameAppend, buildSetupAppend } from '../agent/prompt.js';
 import { mentionsSecret } from '../agent/policy.js';
 import { autopilotIn } from './autopilot/model.js';
@@ -277,6 +278,7 @@ export const PUSHED_HEAD_WAIT_MS = 15 * 60_000;
 const PR_PUSHED_FOR_MS = 3 * 60_000;
 /** Create PR with your agent: its worktree is looked at often this long, until the PR shows up. */
 export const PR_ASKED_FOR_MS = 10 * 60_000;
+const NO_ORIGINAL = 'This project’s origin isn’t a fork on GitHub, so there’s no original to open it on';
 /** Coming back to the window refreshes PRs not looked at in this long. */
 const PR_FOCUS_FRESH_MS = 5_000;
 /** gh calls at once. */
@@ -334,7 +336,8 @@ export function fixGitStepPrompt(what: string, raw: string, retry: GitRetry): st
 export { shellId, setupId, runId, githubId, globalShellId, isGlobalShell, globalShellNumber, globalShellDir } from '../shared/terminal-keys.js';
 import { agentTermId, githubId, isOutputTerm, outputTermId, runId, setupId, shellId, isGlobalShell, globalShellNumber, cleanTerminalName, SSH_HOST, isSshShell, sshHostOf, sshShellId } from '../shared/terminal-keys.js';
 import { readSshHosts } from './ssh-hosts.js';
-import { pace, paced } from './power-saver.js';
+import { paced } from './power-saver.js';
+import { SAVING_SLOWER, pace, slowed } from '../shared/pace.js';
 
 /** How soon cmd ends when it couldn't find your editor (Windows). */
 const EDITOR_MISSING_MS = 3000;
@@ -347,9 +350,9 @@ export function prNews(name: string, channel: string, before: PullRequest | unde
   if (!before) return asked && pr.state === 'OPEN' ? [{ kind: 'pr', title: `Pull request #${pr.number} is open for ${name}`, body: pr.title, channel }] : [];
   const out: NoticeEvent[] = [];
   // A PR already merged or closed (Merge Now, Skipping Checks shows it merged at once) has no checks news left to tell.
-  if (before.state === 'OPEN' && before.checks !== pr.checks && (pr.checks === 'passing' || pr.checks === 'failing')) out.push({ kind: pr.checks === 'failing' ? 'problems' : 'pr', title: `Checks ${pr.checks} on PR #${pr.number}`, body: `${name} · ${pr.title}`, channel });
-  if (before.state !== 'MERGED' && pr.state === 'MERGED') out.push({ kind: 'pr', title: `PR #${pr.number} was merged`, body: name, channel });
-  if (before.state === 'OPEN' && pr.state === 'CLOSED') out.push({ kind: 'pr', title: `PR #${pr.number} was closed without merging`, body: name, channel });
+  if (before.state === 'OPEN' && before.checks !== pr.checks && (pr.checks === 'passing' || pr.checks === 'failing')) out.push({ kind: pr.checks === 'failing' ? 'problems' : 'pr', title: `Checks ${pr.checks} on PR #${pr.number}`, body: `${name} · ${pr.title}`, channel, ...(pr.checks === 'failing' ? { about: 'checks' as const } : { fleeting: true }) });
+  if (before.state !== 'MERGED' && pr.state === 'MERGED') out.push({ kind: 'pr', title: `PR #${pr.number} was merged`, body: name, channel, fleeting: true });
+  if (before.state === 'OPEN' && pr.state === 'CLOSED') out.push({ kind: 'pr', title: `PR #${pr.number} was closed without merging`, body: name, channel, fleeting: true });
   if (before.review !== pr.review && pr.review === 'CHANGES_REQUESTED') out.push({ kind: 'pr', title: `Changes requested on PR #${pr.number}`, body: name, channel });
   if (before.review !== pr.review && pr.review === 'APPROVED') out.push({ kind: 'pr', title: `PR #${pr.number} was approved`, body: name, channel });
   return out;
@@ -707,8 +710,9 @@ export class Workbench {
   /**
    * Claude commits what belongs to the work, pushes and opens a PR with a short description.
    * `auto`: Beluga asked by itself (a task reached In Review, BLG-927), so the screen stays where you are.
+   * `original`: into the repository the project's origin was forked from, as Create PR on the original does.
    */
-  createPr(id: string, extra = '', opts: { readonly auto?: boolean } = {}): void {
+  createPr(id: string, extra = '', opts: { readonly auto?: boolean; readonly original?: boolean } = {}): void {
     const ws = this.worktree(id);
     if (!ws?.branch) return;
     const noPr = extraWhy(this.manager.list.find((p) => p.id === ws.projectId), 'pr');
@@ -726,16 +730,19 @@ export class Workbench {
     // Read now, not from the last refresh: instructions saved a moment ago (the PR sheet) apply to this one.
     const scripts = project ? this.manager.scripts(project.id) : {};
     const guide = project?.root && scripts.reviewGuide ? reviewGuideFile(project.root) : undefined;
+    const fork = opts.original ? project?.fork : undefined;
+    const from = fork ? originRepo(ws.path)?.owner : undefined;
+    if (opts.original && (!fork || !from)) return this.deps.toast(NO_ORIGINAL, 'error');
     const titleRule = namingFor(this.deps.store.getState().prefs, project).prTitle?.value;
-    const prompt = buildPrPrompt({ branch: ws.branch, base: ws.base ?? project?.base ?? 'origin/main', project: project?.name ?? '', projectPrompt: scripts.prPrompt, yourPrompt: scripts.yourPrPrompt, extra, ...(titleRule ? { titleRule } : {}), ...(ws.ticket ? { ticket: ws.ticket } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(scripts.prTemplate ? { template: scripts.prTemplate } : {}) });
+    const prompt = buildPrPrompt({ branch: ws.branch, base: ws.base ?? project?.base ?? 'origin/main', project: project?.name ?? '', projectPrompt: scripts.prPrompt, yourPrompt: scripts.yourPrPrompt, extra, ...(titleRule ? { titleRule } : {}), ...(ws.ticket ? { ticket: ws.ticket } : {}), ...(guide ? { reviewGuide: guide } : {}), ...(scripts.prTemplate ? { template: scripts.prTemplate } : {}), ...(fork && from ? { original: { to: fork, from } } : {}) });
     if (!this.deps.store.getState().prs[ws.id]) {
       this.prAsked.add(ws.id);
       this.prAskedAt.set(ws.id, this.now());
     }
     if (!opts.auto) this.deps.controller.open(ws.id);
     const ask = (): void => this.deps.askClaude(prompt, `ws:${ws.id}`);
-    // Its last PR went to a fork's original: this one goes to the fork, as the menu says (before the run reads where gh points).
-    if (prTargetOf(ws.path, ws.branch)) void setPrTarget(ws.path, ws.branch, undefined).catch(() => undefined).finally(ask);
+    // Where this one goes, before the run reads where gh points: the original, or back to the fork after one that went there.
+    if (fork || prTargetOf(ws.path, ws.branch)) void setPrTarget(ws.path, ws.branch, fork).catch(() => undefined).finally(ask);
     else ask();
     const checking = guide ? ', checking it against the review guide first' : '';
     this.deps.toast(opts.auto ? `${ws.name} is ready for review: ${this.agent()} is opening a draft pull request${checking}…` : `${this.agent()} is preparing the pull request${checking}…`);
@@ -770,7 +777,7 @@ export class Workbench {
     }
     // Create PR on the original (BLG-727): into the repository the project's origin was forked from.
     const fork = opts.original ? this.manager.list.find((p) => p.id === ws.projectId)?.fork : undefined;
-    if (opts.original && !fork) return fail('This project’s origin isn’t a fork on GitHub, so there’s no original to open it on');
+    if (opts.original && !fork) return fail(NO_ORIGINAL);
     if (this.creatingPr.has(id)) return { ok: false, message: 'The pull request is already being opened' };
     this.creatingPr.add(id);
     let branch = ws.branch;
@@ -793,8 +800,8 @@ export class Workbench {
         return fail(`Couldn’t commit what’s left: ${firstLine(err)}`);
       }
       const base = this.prBase(ws);
-      const subjects = await commitSubjects(ws.path, `origin/${base}`).catch(() => []);
-      const commits = prFromCommits(branch, subjects);
+      const messages = await commitMessages(ws.path, `origin/${base}`).catch(() => []);
+      const commits = prFromCommits(branch, messages);
       const builds = followed !== undefined ? `Builds on #${followed}${from?.fork ? ` from ${from.fork.owner}’s fork` : ''}, which doesn’t take pushes from maintainers.` : '';
       const text = builds ? { title: from?.title || commits.title, body: [builds, commits.body].filter(Boolean).join('\n\n') } : commits;
       let pr: PullRequest;
@@ -1070,7 +1077,7 @@ export class Workbench {
     if (!ws || !pr) return;
     this.deps.controller.open(id);
     const fork = prOnOriginal(this.manager.list.find((p) => p.id === ws.projectId)?.fork, pr);
-    this.deps.askClaude(resolvePrConflictsPrompt(pr, this.prBase(ws), fork ? { url: fork.url, branch: fork.branch } : undefined), `ws:${id}`);
+    this.deps.askClaude(resolvePrConflictsPrompt(pr, this.prBase(ws), fork ? { url: fork.url, branch: fork.branch } : undefined, this.forkPush(ws, pr)), `ws:${id}`);
     this.deps.toast(`${this.agent()} is resolving PR #${pr.number}’s conflicts…`);
   }
 
@@ -1141,8 +1148,14 @@ export class Workbench {
   fixChecks(id: string): void {
     const pr = this.deps.store.getState().prs[id];
     if (!pr) return;
+    const ws = this.worktree(id);
     this.deps.controller.open(id);
-    this.deps.askClaude(fixChecksPrompt(pr), `ws:${id}`);
+    this.deps.askClaude(fixChecksPrompt(pr, ws && this.forkPush(ws, pr)), `ws:${id}`);
+  }
+
+  /** How its agent pushes to the fork's pull request a worktree follows (undefined: it follows none). */
+  private forkPush(ws: Workspace, pr: PullRequest): ForkPush | undefined {
+    return ws.branch ? forkPushOf(ws.path, ws.branch, pr) : undefined;
   }
 
   /**
@@ -1379,7 +1392,7 @@ export class Workbench {
     const out = await this.mergeOnGitHub(ws.id, { method: wait.method, ...(wait.deleteBranch ? { deleteBranch: true } : {}) }, true);
     // It pushed commits that weren't on the PR first, and waits for their checks now.
     if (out.ok && out.result === 'queued') return;
-    if (out.ok) this.deps.notify({ kind: 'pr', title: `PR #${pr.number} merged: its checks passed`, body: ws.name, channel });
+    if (out.ok) this.deps.notify({ kind: 'pr', title: `PR #${pr.number} merged: its checks passed`, body: ws.name, channel, fleeting: true });
     else this.deps.notify({ kind: 'problems', title: `PR #${pr.number} didn’t merge`, body: out.message, channel });
   }
 
@@ -1677,7 +1690,7 @@ export class Workbench {
         const every = ws.mergeWhenReady && prs[ws.id]?.state === 'OPEN' ? PR_FAST_MS : prCadence(prs[ws.id], this.pushedAt.get(ws.id), now, this.prAskedAt.get(ws.id));
         if (every === undefined) return false;
         // Low Power mode (BLG-621): looked at less often, unless you came back to the window or pushed.
-        return pushed || now - (this.prChecked.get(ws.id) ?? 0) >= (reason === 'focus' ? PR_FOCUS_FRESH_MS : pace(every, this.deps.store.getState().powerSaving));
+        return pushed || now - (this.prChecked.get(ws.id) ?? 0) >= (reason === 'focus' ? (this.deps.store.getState().lowBandwidth ? PR_FAST_MS * SAVING_SLOWER : PR_FOCUS_FRESH_MS) : pace(every, slowed(this.deps.store.getState())));
       });
       if (due.length) await this.lookUpPrs(due, false);
     } finally {
@@ -2440,7 +2453,7 @@ export class Workbench {
   private setupFailed(ws: Workspace, command: string, code: number | null, output = '', signal?: number, progress?: SetupProgress): void {
     const ended = endedWords(code, signal);
     this.setSetup(ws.id, { status: 'failed', command, detail: ended, ...(progress ? { progress } : {}) });
-    this.deps.notify({ kind: 'problems', title: `Setup failed in ${ws.name}`, body: `${command} (${ended}). See its Terminal tab`, channel: `ws:${ws.id}` });
+    this.deps.notify({ kind: 'problems', title: `Setup failed in ${ws.name}`, body: `${command} (${ended}). See its Terminal tab`, channel: `ws:${ws.id}`, about: 'setup' });
     this.offerFix(ws, 'setup', command, code, output);
   }
 

@@ -23,7 +23,7 @@ import { compactEnv } from '../../../shared/context-usage.js';
 import { claudeShellSetup, heldEnvFile, zshCompatEnv } from './zsh-compat.js';
 import { progressCount } from '../../../shared/progress-count.js';
 import { resultText } from '../../../shared/steps.js';
-import { BackgroundAgents, BackgroundStops, type PromptContent, PromptQueue, TurnRouter, startedPrompt } from './live-run.js';
+import { BackgroundAgents, BackgroundStops, type PromptContent, PromptQueue, SAYS_IDLE_ENV, TurnRouter, startedPrompt } from './live-run.js';
 import { sideCalls } from '../../side-calls.js';
 import { claudeComplete } from './complete.js';
 import { askBtw } from './btw.js';
@@ -573,7 +573,7 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.routing ? { agents: sdkAgents(input.routing) } : {}),
         // Claude Code's own auto-compact follows Beluga's threshold (see shared/context-usage.ts), and zsh-compat.sh.
-        ...(launchEnv ? { env: launchEnv } : {}),
+        env: { ...(launchEnv ?? process.env), ...SAYS_IDLE_ENV },
         ...claudeExecutable(opts.claudePath),
         // Its last words, so a crash says why (see shared/run-failure.ts): read by our own spawn when there is one.
         ...(tracked ? { spawnClaudeCodeProcess: tracked.spawn } : { stderr: keepStderr }),
@@ -716,20 +716,26 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
         }, background.agents || interrupting !== undefined || turns.waiting ? BACKGROUND_LIMIT_MS : SHELL_LIMIT_MS);
         limit.unref();
       };
+      /** Agents worked in the background when follow-ups were last offered. */
+      let agentsWorked = false;
       /** After an answer: end the run, or keep it open (taking follow-ups) while agents work. */
       const settle = (): void => {
+        const working = background.busy || background.unreported;
         // Its work is over, and only the suggestion is still to come: the run returns now, Claude Code stays for that.
-        if (suggests && answered && sessionId && interrupting === undefined && !turns.waiting && !background.busy && input.turnOver?.() === undefined) return linger(sessionId);
+        if (suggests && answered && sessionId && interrupting === undefined && !turns.waiting && !working && input.turnOver?.() === undefined) return linger(sessionId);
         // A turn that ended for a worktree waits for no background work: the next turn, there, is what goes on.
         const over = input.turnOver?.() !== undefined;
-        if (interrupting === undefined && !turns.waiting && (over || !background.busy)) {
+        if (interrupting === undefined && !turns.waiting && (over || !working)) {
           if (over && background.shells.length) input.onShellsStopped?.(background.shells);
           return finish();
         }
         const offered = keptOpen;
         keptOpen = true;
         armLimit();
-        if (!offered) input.onFollowUps?.(send);
+        watchQuiet();
+        // Said again when its agents are done and only commands are left, or a later turn started some.
+        if (!offered || agentsWorked !== background.agents) input.onFollowUps?.(send, background.agents);
+        agentsWorked = background.agents;
       };
       /** The session this run is on, and whether its last turn ended well. */
       let sessionId: string | undefined;
@@ -899,6 +905,8 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
             lastEventAt = Date.now();
             background.observe(msg as Parameters<BackgroundAgents['observe']>[0]);
             watchQuiet();
+            // Nothing is left to report after all: the run ends now.
+            if (msg.type === 'system' && msg.subtype === 'session_state_changed' && msg.state === 'idle' && !prompts.closed && done()) settle();
             if (msg.type === 'system' && msg.subtype === 'init') {
               remember(msg.session_id);
               sessionId = msg.session_id;
@@ -907,7 +915,10 @@ export function createClaudeBackend(opts: ClaudeBackendOptions): AgentBackend {
               armLimit();
             }
             // Claude Code retrying the API (busy, a limit, no network): said on the working line, not a silent "Starting" (BLG-403).
-            if (msg.type === 'system' && msg.subtype === 'api_retry') input.onEvent('progress', retryWords(msg.error_status, msg.attempt, msg.max_retries, Boolean(msg.no_response)));
+            if (msg.type === 'system' && msg.subtype === 'api_retry') {
+              input.onEvent('progress', retryWords(msg.error_status, msg.attempt, msg.max_retries, Boolean(msg.no_response)));
+              if (msg.error_status === null) input.onConnectionRetry?.();
+            }
             if (msg.type === 'rate_limit_event') {
               const update = fromRateLimitEvent(msg.rate_limit_info);
               if (update) opts.bridge.reportUsage(update, CLAUDE_AGENT);

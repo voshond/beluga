@@ -4,6 +4,7 @@ import { viewFor } from '../client/screen.js';
 import { sentinelChatOf } from '../core/sentinel/model.js';
 import { initiativeChatOf } from '../core/initiatives/model.js';
 import { sentinelChatView } from '../core/sentinel/bot.js';
+import { givenStillOpen } from './needs-you.js';
 import { giverOfNeed } from '../core/team/model.js';
 
 /**
@@ -112,7 +113,7 @@ export function needView(state: DomainState, need: string): View | undefined {
   if (team) return { kind: 'tasks', projectId: team[1]! };
   const giver = giverOfNeed(need);
   if (giver !== undefined) {
-    const given = state.team.assigned.filter((a) => a.byId === giver);
+    const given = givenStillOpen(state).filter((a) => a.byId === giver);
     const [first] = given;
     if (given.length === 1 && state.board.issues.some((i) => i.id === first!.issueId)) return { kind: 'task', id: first!.issueId };
     return first && given.every((a) => a.projectId === first.projectId) ? { kind: 'tasks', projectId: first.projectId } : { kind: 'tasks' };

@@ -241,6 +241,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Check', 'Whether Claude Code and Codex came back.', 'usage gateway check test connection'],
   ]),
   ...rows('limits', 'Working at once', [['Conversations your agent works in at once', 'Past it, a message waits its turn.', 'parallel concurrency limit queue simultaneous runs']]),
+  ...rows('limits', 'Slow internet', [['Low-bandwidth mode', 'One agent at a time and fewer GitHub checks.', 'slow internet connection network bandwidth offline retry']]),
   ...rows('limits', 'Tests and builds', [
     [takeTurnsLabel(), 'Tests, builds and type checks wait for a free turn: Auto, Gentle, Fast, Custom or Off.', 'heavy tests builds typecheck memory cpu workers swap slow parallel vitest'],
     ['At once', 'Custom: test or build runs at the same time.', 'heavy runs parallel limit'],
@@ -522,6 +523,10 @@ export const SETTINGS: readonly Entry[] = [
     ['Send right away', 'Written down, it’s sent.', 'auto send message'],
   ]),
 
+  ...rows('voice', 'History', [
+    ['Keep what you dictate', 'Find past dictations, and copy or paste them again. Off by default.', 'dictation history past log clipboard recent privacy'],
+    ['Keep for', 'How long past dictations stay before they’re deleted.', 'dictation history retention delete days expire'],
+  ]),
   group('voice', 'Your own shortcuts', 'Talk, and a model changes your words before they’re pasted.', 'custom shortcut prompt haiku translate dictation format email clean up rewrite model'),
   ...rows('voice', 'On-screen pill', [
     ['Where it sits', 'Top or bottom, left, middle or right of the screen.', 'position place corner indicator overlay widget'],

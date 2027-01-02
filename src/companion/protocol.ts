@@ -9,7 +9,7 @@ import { z } from 'zod';
  * ignores what it doesn't know. A breaking change bumps the major, and the Mac keeps answering the
  * previous major for a release.
  */
-export const COMPANION_PROTO = { major: 1, minor: 102 } as const;
+export const COMPANION_PROTO = { major: 1, minor: 104 } as const;
 /**
  * What came in which minor, for a phone talking to an older Mac: it subscribes to a topic (and
  * makes a call) only when the Mac's minor has it, since an older Mac drops a `sub` frame naming a
@@ -260,6 +260,10 @@ export const COMPANION_PROTO = { major: 1, minor: 102 } as const;
  * 1.102 (upstream's 1.95, BLG-1975): `ProseView.files`: the pictures and videos Claude's words show, and the outputs its inline code names. A video
  * is a link to its ref in the text, which an older phone reads as its words. `ConvView.folders`: the worktrees a chat works in, for
  * Files. An older phone drops both; an older computer sends neither (pictures still come as refs, and Files opens the one folder).
+ * 1.103: `TurnView.made`: the files a whale made with this message, as refs the phone streams. An older phone drops them; an older
+ * computer sends none (they are on the whale's page).
+ * 1.104: `TurnView.origin.lead`: what a whale's long message shows until it is opened. An older phone
+ * shows all of it, and so does a newer one when an older computer sends no lead.
  */
 export const SINCE = { tasks: 4, openOnMac: 4, icon: 4, merge: 4, draftTask: 4, viewFetch: 4, assistant: 5, askModes: 5, files: 7, terminal: 7, branchSteps: 8, subAgent: 10, gone: 11, worktreePhotos: 12, keepAwake: 13, awayBeat: 13, macChats: 14, voice: 16, control: 17, video: 18, proof: 19, sentinel: 21, dashboard: 22, sentinelChat: 23, severalTasks: 24, documents: 25, widgets: 26, forget: 27, dismiss: 27, editPrompt: 28, docRefs: 29, keptData: 29, chatEdits: 30, agentPicker: 32, providers: 33, dialogues: 34, workAgents: 35, terminalView: 36, reactions: 41, cancelSteer: 47, triage: 48, draftReview: 49, threads: 50, threadAgents: 50, seen: 51, computers: 52, externalAgents: 53, chatLinks: 55, chatOrigin: 56, queuedOrigin: 57, sharedMark: 58, chatSchedules: 60, autopilot: 61, planRoles: 61, memory: 62, learned: 63, honchoPicture: 64, chatPlans: 72, oneYou: 75, setup: 76, outboxAdd: 77, rename: 78, factories: 80, chatKnock: 89, bots: 91, docker: 92, claudeVoice: 94, looseEnds: 96, inbox: 97, told: 97, tinyasr: 99 } as const;
 
@@ -350,6 +354,10 @@ export type OutputView = z.infer<typeof OutputView>;
 export const DocRefView = z.object({ ref: OutputView.shape.ref, name: z.string().max(256), mime: z.string().max(100) });
 export type DocRefView = z.infer<typeof DocRefView>;
 
+/** A file a whale made for you in its own folder, by ref: `name` is its path there, `label` the last part. */
+export const WhaleFileView = z.object({ name: z.string().max(500), label: z.string().max(256), size: z.number().int().min(0), ref: OutputView.shape.ref, mime: z.string().max(100) }).passthrough();
+export type WhaleFileView = z.infer<typeof WhaleFileView>;
+
 /**
  * 1.29 (BLG-392): what a sentinel keeps (`sentinel.dataList` from the phone): each metric with how
  * much it keeps, its whole history as a ref (CSV, made when it's fetched); each run's files as refs.
@@ -359,7 +367,7 @@ export const DataListView = z.object({
   runs: z.array(z.object({ runId: z.string().max(200), at: ts, headline: z.string().max(2000), state: z.string().max(20), files: z.array(z.object({ name: z.string().max(220), label: z.string().max(200), kind: z.string().max(10), size: z.number().int().min(0), ref: OutputView.shape.ref, mime: z.string().max(100) }).passthrough()).max(60) }).passthrough()).max(200),
   keepsDays: z.number().int().min(0),
   /** 1.86: the files in its own folder that it made for you, newest first. */
-  files: z.array(z.object({ name: z.string().max(500), label: z.string().max(256), size: z.number().int().min(0), at: ts, ref: OutputView.shape.ref, mime: z.string().max(100) }).passthrough()).max(200).optional(),
+  files: z.array(WhaleFileView.extend({ at: ts })).max(200).optional(),
 });
 export type DataListView = z.infer<typeof DataListView>;
 
@@ -627,8 +635,8 @@ export const TurnView = z.object({
    * 1.45 (BLG-149): the agent in another chat, not you, asked for this turn: its chat's ref and
    * title, the agent, and its words. Drawn above the turn as a card, never as your message.
    */
-  /** `sentinel`: one of your sentinels sent it (its name); the card says "From Sentinel <name>". An older phone shows the title. */
-  origin: z.object({ ref: z.string().max(400), title: z.string().max(200), agent: z.string().max(64), sentinel: z.string().max(200).optional(), prose: ProseView }).optional(),
+  /** `sentinel`: one of your sentinels sent it (its name); the card says "From a Whale · <name>". An older phone shows the title. `lead` (1.104): what a long one shows until it is opened; `prose` is always all of it. */
+  origin: z.object({ ref: z.string().max(400), title: z.string().max(200), agent: z.string().max(64), sentinel: z.string().max(200).optional(), prose: ProseView, lead: ProseView.optional() }).optional(),
   /** 1.3: what it's doing now (a running turn), and its steps in words with their tools, newest last. */
   live: LiveView.optional(),
   trail: z.array(StepView).max(40).optional(),
@@ -661,6 +669,8 @@ export const TurnView = z.object({
   mended: z.string().max(200).optional(),
   /** 1.96: the loose ends this message is about, as they stand now. */
   ends: z.array(z.lazy(() => EndView)).max(10).optional(),
+  /** 1.103: the files a whale made for you with this message (never on a factory member's phone: only their owner reads them). */
+  made: z.array(z.lazy(() => WhaleFileView)).max(12).optional(),
   /**
    * 1.34 (BLG-466): where a dialogue between agents begins (core/dialogues view.ts, in words): its
    * topic, who talks, turn n of the cap, the budget left, and whether Stop / Continue apply now.
@@ -898,9 +908,10 @@ export type MergeView = z.infer<typeof MergeView>;
  * Failed Checks, added at the end (an older Mac never offers them); since BLG-948 Open Your Own PR
  * (a fork's pull request that can't be pushed to); since BLG-973 Straight to main's Land Now, on and off;
  * since BLG-985 Push main (what Straight to main committed, to origin); Request (or Update) Plastic Review,
- * a Plastic project's pull request; Check In, for a Plastic task in pending changes mode (its files in the main folder).
+ * a Plastic project's pull request; Check In, for a Plastic task in pending changes mode (its files in the main folder);
+ * and, in a fork, your agent's pull request on the original (on the Mac a choice in its sheet, here a step of its own).
  */
-export const PHONE_BRANCH_STEPS = ['merge_pr', 'merge_auto', 'merge_admin', 'cancel_auto', 'update_branch', 'mark_ready', 'resolve_pr', 'fix_checks', 'merge_claude', 'review_claude', 'commit', 'pr', 'pr_claude', 'pr_draft', 'pr_original', 'continue_after_merge', 'archive', 'delete', 'push', 'rerun_checks', 'pr_own', 'land', 'land_on', 'land_off', 'push_main', 'plastic_review', 'finish', 'update_main', 'checkin_pending'] as const;
+export const PHONE_BRANCH_STEPS = ['merge_pr', 'merge_auto', 'merge_admin', 'cancel_auto', 'update_branch', 'mark_ready', 'resolve_pr', 'fix_checks', 'merge_claude', 'review_claude', 'commit', 'pr', 'pr_claude', 'pr_draft', 'pr_original', 'continue_after_merge', 'archive', 'delete', 'push', 'rerun_checks', 'pr_own', 'land', 'land_on', 'land_off', 'push_main', 'plastic_review', 'finish', 'update_main', 'checkin_pending', 'pr_claude_original'] as const;
 export type PhoneBranchStep = (typeof PHONE_BRANCH_STEPS)[number];
 
 /** 1.8: one of a branch's steps (core/branch-state.ts BranchStep). */

@@ -11,7 +11,7 @@ import { CommandLine, Field, FormSheet, TextArea, formStyles as f } from '../../
 import { Checkbox } from '../../components/Alert.js';
 import { Icon } from '../../components/Icon.js';
 import { ActionsDropdown } from '../../components/SpecMenu.js';
-import { Button, Tip, cx } from '../../components/ui.js';
+import { Button, Segmented, Tip, cx } from '../../components/ui.js';
 import { useActions } from '../../lib/actions.js';
 import { toast, useApi, useApp, useBeluga } from '../../lib/beluga.js';
 import { MERGE_METHODS, canAutoMerge, canSkipChecks, checkDuration, checkTone, checksSummary, sortChecks } from '../../lib/pr-checks.js';
@@ -177,7 +177,7 @@ function unpushedOnPr(st: AppState, wsId: string, pr: PullRequest): number {
 /** GitHub can't merge a PR that conflicts with its base: Claude resolves it in the chat (asks first). */
 export function ResolveConflictsButton({ wsId, size }: { wsId: string; size?: 'small' }) {
   return (
-    <Tip label="Your agent merges the latest base into this branch, resolves the conflicts in the chat, and pushes">
+    <Tip label="Your agent merges the latest base into this branch and resolves the conflicts in the chat">
       <Button variant="danger" icon="merge" size={size ?? 'regular'} data-pr-next="resolve" onClick={() => askBeforeWork(wsId, 'resolve_pr')}>
         Resolve Merge Conflicts…
       </Button>
@@ -303,6 +303,8 @@ export function PullRequestSheet({ menu, close }: NativeMenuProps<'pr'>) {
   });
   const custom = useApp((st) => st.prCustom);
   const project = useApp((st) => st.projects.find((p) => p.workspaces.some((w) => w.id === menu.id)));
+  const fork = project?.fork;
+  const [target, setTarget] = useState<'fork' | 'original'>('fork');
   // Your saved instructions for this project come back here, to change or keep.
   const saved = project?.scripts?.yourPrPrompt ?? '';
   const [note, setNote] = useState(saved);
@@ -364,8 +366,10 @@ export function PullRequestSheet({ menu, close }: NativeMenuProps<'pr'>) {
       onSubmit={() => {
         const text = note.trim();
         // Kept: saved for the project first, then every PR there (this one too) follows them.
-        if (project && (keep ? text !== saved : Boolean(saved))) void api.workbench.setPrInstructions(project.id, keep ? text : '').then(() => api.workbench.createPr(menu.id, keep ? '' : text));
+        const where = fork && target === 'original' ? { original: true } : undefined;
+        if (project && (keep ? text !== saved : Boolean(saved))) void api.workbench.setPrInstructions(project.id, keep ? text : '').then(() => api.workbench.createPr(menu.id, keep ? '' : text, where));
         // The same as /pr with extra words (or the plain option without them).
+        else if (where) void api.workbench.createPr(menu.id, keep ? '' : text, where);
         else if (text && !keep) void api.workbench.createPr(menu.id, text);
         else pick('pr-create');
         close();
@@ -373,6 +377,20 @@ export function PullRequestSheet({ menu, close }: NativeMenuProps<'pr'>) {
       onCancel={close}
       footer={instructions}
     >
+      {fork ? (
+        <Field label="Open it on" hint={target === 'original' ? `A pull request into ${fork.owner}/${fork.repo}’s ${fork.branch}, for its maintainers.` : 'A pull request on your own fork.'}>
+          <Segmented<'fork' | 'original'>
+            radio
+            label="Open it on"
+            value={target}
+            onChange={setTarget}
+            options={[
+              { value: 'fork', label: 'Your Fork' },
+              { value: 'original', label: `${fork.owner}/${fork.repo}` },
+            ]}
+          />
+        </Field>
+      ) : null}
       <Field label="Instructions" htmlFor="pr-note" hint={`Optional: anything extra for this pull request. ${cmdReturn()} creates it.`}>
         <TextArea id="pr-note" value={note} onChange={setNote} rows={3} placeholder="e.g. Open it as a draft and mention issue #42" />
       </Field>

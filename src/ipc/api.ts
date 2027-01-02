@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RunsWith } from '../shared/factory.js';
+import { LOW_BANDWIDTH } from '../shared/low-bandwidth.js';
 import { Bring } from '../shared/bring.js';
 import { PlaceMentions } from '../shared/place-mentions.js';
 import { EDITABLE_PROMPT_IDS } from '../shared/editable-prompts.js';
@@ -138,6 +139,9 @@ export const PrefsPatch = z
     hiddenWhales: z.array(z.string().max(80)).max(500),
     runOn: z.string().regex(RUN_ON),
     lowPower: z.enum(LOW_POWER),
+    lowBandwidth: z.enum(LOW_BANDWIDTH),
+    // null: no longer turned off for a time.
+    lowBandwidthOffUntil: z.number().int().min(0).nullable().optional(),
     selfApproval: z.enum(['never', 'ask']),
     notify: NotifySettings,
     // null: back to the default (JSON can't carry undefined, so "unset" travels as null).
@@ -612,7 +616,8 @@ export const API = {
    * Then, when the new agent can't read the session (BLG-592): 'quiet' switches now and sends the recent conversation with your next message; 'note' (left out) has the old agent write a handoff note first.
    */
   'workbench.setAgent': args(channel, AgentRef.nullish(), opt(z.enum(HANDOFF_MODES))),
-  'workbench.createPr': args(id, opt(str)),
+  // Create PR with your agent, with anything extra to tell it. original: into the repository the project's origin was forked from.
+  'workbench.createPr': args(id, opt(str), opt(z.object({ original: opt(bool) }).strict())),
   // Create PR without Claude: commit what's left, push, open it titled from the commits → { ok, message, trouble? }.
   // https: push this once over HTTPS with gh's login (the SSH key isn't working; origin stays as it is).
   'workbench.quickPr': args(id, opt(z.object({ draft: opt(bool), https: opt(bool), original: opt(bool), own: opt(bool) }).strict())),

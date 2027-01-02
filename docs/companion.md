@@ -297,7 +297,9 @@ last, crossed out. An older Mac never sends it.
 Mac sends none; an older phone drops them.
 1.93 brings a whale's own files: `DataListView.files` (`sentinel.dataList`), what it made for you in its folder, as refs the phone
 streams, and `sentinel.fileOpen` (Open on your computer). Its scripts, its notes and any file of an unknown kind are never listed.
-An older Mac sends none; an older phone drops them.
+An older Mac sends none; an older phone drops them. A sound plays on the phone in the player videos use (`src/companion/media.ts`).
+1.103 shows them in its chat too: `TurnView.made`, the files a whale made with that message (or in the run it reports), by the same
+rules and refs. A factory member's phone gets none: only their owner reads them.
 1.50 (BLG-172) brings child threads to the phone (`SINCE.threads`). With Agent threads on, each row of
 Work shows its chat's harness mark (`ConvSummary.harness`). A thread has no row in Work or Home, as in the Mac's
 sidebar: its chat's row stands for it, works while it works and needs you when it does. A kept thread is a row of its
@@ -367,7 +369,8 @@ with `call companion.older`.
 **Pictures and videos in the words (1.102, `src/companion/shown-files.ts`).** `![Home](/…/home.png)` goes as
 `![Home](out:…)`, and so does the copy an answer in a shared chat names (`beluga-attachment:`,
 `src/core/answer-images.ts`): only a file right in Beluga's folder of copies. A video goes as the link
-`[Clip](out:…)`, which an older phone reads as its words. `ProseView.files` says what each ref is, and
+`[Clip](out:…)`, which an older phone reads as its words. A sound goes the same way, as the kind `video`: the same
+player plays it, and an older phone says it can't. `ProseView.files` says what each ref is, and
 which inline code names an output (a tap opens it). What may not go says so in words, never its path.
 
 **Files** travel only as refs the Mac handed out in a view (`out:<random>`), resolved on the Mac,
@@ -771,7 +774,8 @@ Advanced at the bottom. Learn it once and it works everywhere.
   enough, then what happened, Today and Earlier. It's the computer's own bell: read or cleared here is so
   there. Swipe left to clear, right for read; a long press has Stop notifications like this; the ••• has Mark
   all read and Clear all (what waits for an answer stays). An older computer sends no history: only what waits.
-  A factory's bell is its team's, so a member's phone gets none of it.
+  A notice leaves both lists by itself once its chat, pull request, task, question or run is over, or it got old
+  (`src/core/notice-ends.ts`). A factory's bell is its team's, so a member's phone gets none of it.
 - **Work**: Tasks · Plans · Pod · your factory. The Pod has the first dashboard's numbers on top.
 - **Chats**: every conversation with your agents in one list: your computer's, what needs you, what's working,
   what's new, the rest. Later, Settled and one project's are behind one filter button. Swipe left to
