@@ -18,7 +18,7 @@ import { checkFailedPrompt, checkNudgePrompt, checkPrompt, taskStateWords, crite
 import { hhmm } from '../../shared/clock.js';
 import { TaskWatchdog, limitHolds, limitResumesFor, stoppedByLimit, type RunInfo } from './watchdog.js';
 import { PLAN_LANDED_EVERY_MS, PLAN_PR_FAST_MS, PLAN_PR_FOCUS_FRESH_MS, type RepoPrState, planPrCadence, repoPrState } from './pr-cadence.js';
-import { pace } from '../power-saver.js';
+import { SAVING_SLOWER, pace, slowed } from '../../shared/pace.js';
 import { lastStepRan } from '../../shared/plan-done.js';
 
 /**
@@ -42,7 +42,7 @@ import { lastStepRan } from '../../shared/plan-done.js';
  * ready gets one worktree and one Claude, which does its tasks one after another in the order
  * they build on each other, keeping its context (a worktree per task spent most of its time
  * finding its way around again). Every task links that worktree, and its Claude moves each one
- * along on the board itself (In Progress, its criteria, proof, In Review), so tasks still show
+ * along on the board itself (In Progress, its criteria, In Review), so tasks still show
  * one by one; when it goes on without moving one, Beluga moves it (see agent-sync.ts, BLG-1511).
  * Its turn ending with tasks left, it's sent on (once per step: then it's yours);
  * tasks added later (a failed check's fixes) go to the same Claude. Tasks for you are never
@@ -1958,9 +1958,9 @@ export class PlanPilot {
 
   private prDue(key: string, state: RepoPrState, reason: 'tick' | 'focus', now: number): boolean {
     const since = now - (this.prChecked.get(key) ?? -Infinity);
-    if (reason === 'focus') return since >= PLAN_PR_FOCUS_FRESH_MS;
+    if (reason === 'focus') return since >= (this.deps.store.getState().lowBandwidth ? PLAN_PR_FAST_MS * SAVING_SLOWER : PLAN_PR_FOCUS_FRESH_MS);
     const every = planPrCadence(state, this.prPushed.get(key), now);
-    return every !== undefined && since >= pace(every, this.deps.store.getState().powerSaving);
+    return every !== undefined && since >= pace(every, slowed(this.deps.store.getState()));
   }
 
   /** Beluga pushed a plan branch: its PR is looked at often for a while (GitHub catches up a little after). */

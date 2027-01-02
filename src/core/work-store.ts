@@ -1,7 +1,8 @@
 import { type RuntimeChoice, runtimeChoices } from '../shared/agent-runtimes.js';
 import type { PromptState } from '../shared/editable-prompts.js';
 import type { AwayThread } from '../shared/threads.js';
-import type { NoticeKind, NoticeTag } from './notify.js';
+import type { AgentMutes } from '../shared/agent-mute.js';
+import type { NoticeAbout, NoticeKind, NoticeTag } from './notify.js';
 import type { ArchivePhase } from '../workspaces/archive.js';
 import type { ToolReport } from '../workspaces/toolbox.js';
 import type { Settings } from './settings.js';
@@ -31,6 +32,8 @@ export interface Notice {
   readonly need?: string;
   /** What happened, once (see NoticeEvent.key). */
   readonly key?: string;
+  /** What it tells of, when that can be over before you look (see NoticeEvent.about). */
+  readonly about?: NoticeAbout;
   /** Work another device of yours asked for (BLG-1341): who asked, and the computer it runs on, for any screen to say. */
   readonly askedBy?: AskedBy;
   readonly runsOn?: string;
@@ -150,6 +153,16 @@ export interface PrFork {
   readonly canPush: boolean;
 }
 
+/** An existing pull request a chat works on (core/chat-prs.ts), as GitHub last said. */
+export interface ChatPr {
+  readonly projectId: string;
+  /** host/owner/repo */
+  readonly repo: string;
+  /** The branch it merges into. */
+  readonly into: string;
+  readonly pr: PullRequest;
+}
+
 export interface SetupRun {
   readonly status: 'running' | 'done' | 'failed';
   readonly command: string;
@@ -219,6 +232,8 @@ export interface WorkState {
    * this computer rings for it after all.
    */
   readonly askers: Readonly<Record<string, boolean>>;
+  /** External agents and plugins you muted, and until when (shared/agent-mute.ts); one whose time is past counts as not muted. */
+  readonly agentMutes: AgentMutes;
   /** The factories this app is a member of, each as it last showed itself to you (BLG-1569). */
   readonly factories: readonly FactoryView[];
   /** Threads your chats started on other places (BLG-1683): the Threads panel lists them. */
@@ -233,6 +248,8 @@ export interface WorkState {
   /** Worktrees being archived now, and how far along (see workspaces/archive.ts). */
   readonly archiving: Readonly<Record<string, ArchivePhase>>;
   readonly prs: Readonly<Record<string, PullRequest>>;
+  /** By chat: the existing pull requests it works on, the last one worked on at the end. */
+  readonly chatPrs: Readonly<Record<string, readonly ChatPr[]>>;
   readonly setup: Readonly<Record<string, SetupRun>>;
   readonly search: SearchState;
   /** Terminal programs running or kept after they ended (id → its title). */
@@ -270,10 +287,12 @@ export interface WorkState {
 export type WorkAction =
   /** `ts` is stamped before reducing (see stampAction in store.ts). */
   | { type: 'notice_add'; notice: Omit<Notice, 'id' | 'ts' | 'read'>; ts?: number; read?: boolean }
-  /** By `channel`: you opened that conversation (its messages' notices leave the inbox, the rest are read). By `id`, or all: marked read. */
+  /** By `channel`: you opened that conversation (its notices leave the inbox; what needs you is read). By `id`, or all: marked read. */
   | { type: 'notice_read'; channel?: string; id?: number }
   /** Which askers are around (BLG-1341, src/machines/asker-presence.ts). */
   | { type: 'askers'; askers: Readonly<Record<string, boolean>> }
+  /** Which external agents and plugins are muted (external/service.ts). */
+  | { type: 'agent_mutes'; mutes: AgentMutes }
   /** The factories you're in, as each last showed itself (BLG-1569). */
   | { type: 'factories'; factories: readonly FactoryView[] }
   /** Threads started on other places, as this computer keeps them (BLG-1683). */
@@ -289,6 +308,7 @@ export type WorkAction =
   /** No phase: done (or it failed). */
   | { type: 'archiving'; id: string; phase?: ArchivePhase }
   | { type: 'pr'; id: string; pr?: PullRequest }
+  | { type: 'chat_prs'; id: string; prs: readonly ChatPr[] }
   | { type: 'setup'; id: string; run?: SetupRun }
   | { type: 'search'; search: Partial<SearchState> }
   | { type: 'terminal'; id: string; title?: string }
@@ -320,6 +340,7 @@ export const FALLBACK_MODELS: readonly ModelChoice[] = [
 export const initialWork: WorkState = {
   inbox: [],
   askers: {},
+  agentMutes: {},
   factories: [],
   awayThreads: [],
   models: FALLBACK_MODELS,
@@ -328,6 +349,7 @@ export const initialWork: WorkState = {
   disk: {},
   archiving: {},
   prs: {},
+  chatPrs: {},
   setup: {},
   search: { query: '', hits: [], searched: 0 },
   terminals: {},
@@ -353,11 +375,14 @@ const without = <T>(record: Readonly<Record<string, T>>, key: string): Record<st
   return rest;
 };
 
-/** Someone wrote to you or mentioned you: once you open that conversation the notice has nothing left to say. */
+/** Someone wrote to you or mentioned you. */
 const isMessageNotice = (n: Pick<Notice, 'kind'>): boolean => n.kind === 'mentions';
 
-/** Opening this conversation changes the inbox: something of it is unread, or a message's notice is still listed. */
-export const opensNotices = (inbox: readonly Notice[], channel: string): boolean => inbox.some((n) => n.channel === channel && (!n.read || isMessageNotice(n)));
+/** Once you open its conversation it has nothing left to say. What needs you stays till it's settled, and what a friend ran here stays listed. */
+const leavesOnceOpened = (n: Pick<Notice, 'kind' | 'tag'>): boolean => n.kind !== 'needsYou' && n.tag !== 'ran';
+
+/** Opening this conversation changes the inbox: something of it is unread, or leaves the list. */
+export const opensNotices = (inbox: readonly Notice[], channel: string): boolean => inbox.some((n) => n.channel === channel && (!n.read || leavesOnceOpened(n)));
 
 /** What to read when you open a notice: a message's whole conversation, or just this one. */
 export const openedNotice = (n: Pick<Notice, 'id' | 'kind' | 'channel'>): { readonly channel: string } | { readonly id: number } => (isMessageNotice(n) && n.channel !== undefined ? { channel: n.channel } : { id: n.id });
@@ -365,18 +390,21 @@ export const openedNotice = (n: Pick<Notice, 'id' | 'kind' | 'channel'>): { read
 export function reduceWork(state: WorkState, action: WorkAction): WorkState {
   switch (action.type) {
     case 'notice_add': {
-      const id = (state.inbox[0]?.id ?? 0) + 1;
+      // Never one used before, not even by a notice you cleared or before a restart: a screen hides a cleared one by its id.
+      const id = Math.max((state.inbox[0]?.id ?? 0) + 1, action.ts ?? 0);
       return { ...state, inbox: [{ ...action.notice, id, ts: action.ts ?? 0, read: action.read ?? false }, ...state.inbox].slice(0, INBOX_LIMIT) };
     }
     case 'askers':
       return { ...state, askers: action.askers };
+    case 'agent_mutes':
+      return { ...state, agentMutes: action.mutes };
     case 'factories':
       return { ...state, factories: action.factories };
     case 'away_threads':
       return { ...state, awayThreads: action.threads };
     case 'notice_read': {
       const { id, channel } = action;
-      const kept = id === undefined && channel !== undefined ? state.inbox.filter((n) => n.channel !== channel || !isMessageNotice(n)) : state.inbox;
+      const kept = id === undefined && channel !== undefined ? state.inbox.filter((n) => n.channel !== channel || !leavesOnceOpened(n)) : state.inbox;
       return {
         ...state,
         inbox: kept.map((n) => (n.read || (id !== undefined ? n.id !== id : channel !== undefined && n.channel !== channel) ? n : { ...n, read: true })),
@@ -399,6 +427,8 @@ export function reduceWork(state: WorkState, action: WorkAction): WorkState {
       return { ...state, archiving: action.phase ? { ...state.archiving, [action.id]: action.phase } : without(state.archiving, action.id) };
     case 'pr':
       return { ...state, prs: action.pr ? { ...state.prs, [action.id]: action.pr } : without(state.prs, action.id) };
+    case 'chat_prs':
+      return { ...state, chatPrs: action.prs.length ? { ...state.chatPrs, [action.id]: action.prs } : without(state.chatPrs, action.id) };
     case 'setup':
       return { ...state, setup: action.run ? { ...state.setup, [action.id]: action.run } : without(state.setup, action.id) };
     case 'search':

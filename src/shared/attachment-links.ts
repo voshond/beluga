@@ -1,7 +1,8 @@
-import { ATTACHMENT_SCHEME } from '../core/attachment-share.js';
+import { splitStarters } from './starters.js';
+import { ATTACHMENT_SCHEME_PATTERN, attachmentRest } from '../core/attachment-share.js';
 
 /**
- * Images linked in a chat message ("[📎 image 1 (png, 120K)](klaud-attachment:<owner>/<file>)"),
+ * Images linked in a chat message ("[📎 image 1 (png, 120K)](beluga-attachment:<owner>/<file>)"),
  * for screens that show the pictures themselves. Browser-safe.
  */
 
@@ -16,12 +17,12 @@ export interface LinkedImage {
   readonly detail?: string;
 }
 
-const LINK = new RegExp(`\\[([^\\]\\n]*)\\]\\((${ATTACHMENT_SCHEME}[^)\\s/]+/[^)\\s/]+)\\)`, 'g');
+const LINK = new RegExp(`\\[([^\\]\\n]*)\\]\\((${ATTACHMENT_SCHEME_PATTERN}[^)\\s/]+/[^)\\s/]+)\\)`, 'g');
 
 /** An image link's target as owner and file (undefined for anything else). */
 export function parseAttachmentHref(href: string): { owner: string; file: string } | undefined {
-  if (!href.startsWith(ATTACHMENT_SCHEME)) return undefined;
-  const rest = href.slice(ATTACHMENT_SCHEME.length);
+  const rest = attachmentRest(href);
+  if (rest === undefined) return undefined;
   const at = rest.indexOf('/');
   const owner = rest.slice(0, at);
   const file = rest.slice(at + 1);
@@ -44,7 +45,7 @@ function imageOf(text: string, href: string): LinkedImage | undefined {
  */
 export function splitImages(text: string): { text: string; images: LinkedImage[] } {
   const found = [...text.matchAll(LINK)].flatMap((m) => {
-    // "![alt](klaud-attachment:…)" is a picture in the words (an agent's, see answer-images.ts): it stays there.
+    // "![alt](beluga-attachment:…)" is a picture in the words (an agent's, see answer-images.ts): it stays there.
     if (text[m.index - 1] === '!') return [];
     const image = imageOf(m[1] ?? '', m[2] ?? '');
     return image ? [{ start: m.index, end: m.index + m[0].length, image }] : [];
@@ -106,7 +107,8 @@ export const IMAGE_CHAT_TITLE = 'Image';
  * to 40 characters; "Image" when it is only images; else the fallback.
  */
 export function chatTitleFrom(message: string, fallback = ''): string {
-  const words = withoutImageLinks(message).slice(0, CHAT_TITLE_MAX).trim();
+  // Your own words: not the starter prompts that go with them.
+  const words = withoutImageLinks(splitStarters(message).words).slice(0, CHAT_TITLE_MAX).trim();
   if (words) return words;
   return imageLinksIn(message).length ? IMAGE_CHAT_TITLE : fallback;
 }

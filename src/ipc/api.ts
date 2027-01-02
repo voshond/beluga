@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { RunsWith } from '../shared/factory.js';
+import { LOW_BANDWIDTH } from '../shared/low-bandwidth.js';
 import { Bring } from '../shared/bring.js';
 import { PlaceMentions } from '../shared/place-mentions.js';
 import { EDITABLE_PROMPT_IDS } from '../shared/editable-prompts.js';
@@ -24,6 +25,8 @@ import { CarryPicks } from '../shared/fork-carry.js';
 import { type ArgsRuntime, MAX_AGENT_ARGS, MAX_AGENT_ARG_LENGTH, agentArgsProblem } from '../shared/agent-args.js';
 import { NETWORK_API } from './network-api.js';
 import { ACCOUNT_API } from './account-api.js';
+import { OUTSIDE_API } from './outside-api.js';
+import { PLUGINS_API } from './plugins-api.js';
 import { SLACK_API } from './slack-api.js';
 import { FACTORY_API } from './factory-api.js';
 import { TRIAGE_API } from './triage-api.js';
@@ -136,6 +139,9 @@ export const PrefsPatch = z
     hiddenWhales: z.array(z.string().max(80)).max(500),
     runOn: z.string().regex(RUN_ON),
     lowPower: z.enum(LOW_POWER),
+    lowBandwidth: z.enum(LOW_BANDWIDTH),
+    // null: no longer turned off for a time.
+    lowBandwidthOffUntil: z.number().int().min(0).nullable().optional(),
     selfApproval: z.enum(['never', 'ask']),
     notify: NotifySettings,
     // null: back to the default (JSON can't carry undefined, so "unset" travels as null).
@@ -171,6 +177,7 @@ export const PrefsPatch = z
     heavyWork: HeavyWork,
     chatLimit: z.number().int().min(0).max(CHAT_LIMIT_MAX),
     agentThreads: bool,
+    podLooks: bool,
     moveToWorktree: z.enum(['auto', 'ask']),
     whenDone: z.enum(WHEN_DONE_PICKS),
     threadLimits: ThreadLimitsSchema,
@@ -306,6 +313,8 @@ export const API = {
   'host.cancelSteer': args(id),
   // Stop your Claude in one conversation: → { stopped, returned: your queued prompts, in order }.
   'host.stopRun': args(channel),
+  // Stop one background command the agent left running in a conversation (its row's id): the rest goes on → { stopped }.
+  'host.stopBackground': args(channel, id),
   // A person's Stop on one child thread, from the parent's panel.
   'threads.stop': args(id),
   // A person's Stop All Running on a chat's threads: its own turn goes on → { stopped: how many }.
@@ -396,7 +405,8 @@ export const API = {
   'files.closeViewer': args(),
   'files.readImage': args(),
   // An image a document points at (Markdown's ![](diagram.png)), a PDF or a video (the reader plays it), read the way files.open reads one: → { mediaType, data (base64) }.
-  'files.readImageFile': args(Location),
+  // `small`: a friend's picture may come as a small preview their computer makes (`preview` says what of; BLG-1970).
+  'files.readImageFile': args(Location, opt(z.object({ small: opt(bool) }))),
   // Which version of a file this is, without reading it: → { size, mtime (ms) }. A picture kept by its path is read again once either changes (BLG-749).
   'files.version': args(Location),
   // A picture on this computer by its whole path, in one trip, for a chat on your own screen (BLG-1515): → { size, mtime, mediaType, data (base64) }, or { same: true, size, mtime } when `have` is still its version (no bytes). Never a secret, only pictures, up to 10 MB.
@@ -420,8 +430,8 @@ export const API = {
   'workspaces.newWorktree': args(id, z.string().max(200), opt(z.object({ base: opt(z.string().min(1).max(250)), agent: opt(AgentRef), copy: opt(CopyKindArg) }))),
   // `titleFrom`: the first message its title was cut from, so a small model's title may take its place (prefs.nameChats; left out: the title stays).
   'workspaces.newChat': args(id, z.string().max(200), opt(path.nullable()), opt(z.object({ titleFrom: opt(str) }))),
-  // `terminal`: you see it as its agent's terminal, so that opens on the message (BLG-553). `agent`: start with a non-default agent (BLG-83).
-  'workspaces.startChat': args(id, str, opt(path.nullable()), opt(z.object({ terminal: opt(bool), plan: opt(bool), tasks: opt(bool), agent: opt(AgentRef), vars: opt(EnvRows), starters: StarterPicks, runsWith: opt(RunsWith), builder: opt(BuildWithPick), bring: opt(Bring), places: opt(PlaceMentions), ...OwnPick }))),
+  // `terminal`: you see it as its agent's terminal, so that opens on the message (BLG-553). `stay`: it opens where it was asked for (a plugin's page), the window stays put. `agent`: start with a non-default agent (BLG-83).
+  'workspaces.startChat': args(id, str, opt(path.nullable()), opt(z.object({ terminal: opt(bool), stay: opt(bool), plan: opt(bool), tasks: opt(bool), agent: opt(AgentRef), vars: opt(EnvRows), starters: StarterPicks, runsWith: opt(RunsWith), builder: opt(BuildWithPick), bring: opt(Bring), places: opt(PlaceMentions), ...OwnPick }))),
   // → the new worktree's id. `plan`: its Claude plans first. `tasks`: Plan with Tasks, its conversation is a
   // draft plan's home, written from the first message. `quiet`: started from the phone, the Mac's window stays put.
   // `id`: the id it gets, chosen by the screen that shows it as being made already (BLG-942; taken only when free).
@@ -442,14 +452,15 @@ export const API = {
   // changes not committed (asked about), whether its agent is at work, its project → WorktreeCheck.
   'workspaces.moveCheck': args(id),
   // Packed to go: its branch pushed (or bundled), its conversation; changes not committed only with commit → { token, chunks }.
+  // whole: with all of its history over the link, never to origin: the project there has no git remote (BLG-1905).
   // snapshot (BLG-1538, run_there): a copy to run a command on, while its agent works on; nothing here is archived. noPush: its branch goes over the link, never to origin.
-  'workspaces.movePack': args(id, z.object({ commit: opt(bool), to: z.string().min(1).max(80), snapshot: opt(bool), noPush: opt(bool) }).strict()),
+  'workspaces.movePack': args(id, z.object({ commit: opt(bool), to: z.string().min(1).max(80), snapshot: opt(bool), noPush: opt(bool), whole: opt(bool) }).strict()),
   // A copy of someone else's chat or worktree on a factory you may see (BLG-1768): nothing there changes → { token, chunks, project, chat? }.
   'workspaces.copyPack': args(id),
-  // The project of a chat or worktree here, whole (its branches with their history), for a computer that can't clone it: it has no git remote → { token, chunks }.
+  // The project of a chat or worktree here, whole (its branches with their history), for a computer that can't clone it: it has no git remote, or that computer has no access to it → { token, chunks }.
   'workspaces.moveProject': args(id),
-  // There: it landed in the projects folder, or was there already (token, its name) → its project id.
-  'workspaces.moveProjectLand': args(z.string().uuid(), z.string().trim().min(1).max(200)),
+  // There: it landed in the projects folder, or was there already (token, its name, its git address if it has one) → its project id.
+  'workspaces.moveProjectLand': args(z.string().uuid(), z.string().trim().min(1).max(200), opt(z.string().min(1).max(500))),
   'workspaces.moveChunk': args(z.string().uuid(), z.number().int().min(0).max(200)),
   // There: one piece coming in, then landed as a worktree on its branch in that project → its id (the .env ask follows).
   'workspaces.moveReceive': args(z.string().uuid(), z.number().int().min(0).max(200), z.number().int().min(1).max(201), z.string().max(2 * 1024 * 1024)),
@@ -575,7 +586,7 @@ export const API = {
   'workspaces.diffAhead': args(z.number().int().min(0)),
   // Load (or reload) what changed in a workspace without going to it (the Mac app's Changes panel).
   'workspaces.review': args(id),
-  // A workspace's scratch folder (.beluga/scratch/): where it is and its files, newest first. → { root, dir, files: [{ path, size, mtime }] }
+  // A workspace's scratch folder (.beluga/scratch/): where it is and its files, newest first; `temp`: what its agent saved in the system's temp folder, by full path. → { root, dir, files: [{ path, size, mtime }], temp? }
   'workspaces.scratch': args(id),
 
   // ---- runs, scripts, pull requests, models, search, templates
@@ -605,7 +616,8 @@ export const API = {
    * Then, when the new agent can't read the session (BLG-592): 'quiet' switches now and sends the recent conversation with your next message; 'note' (left out) has the old agent write a handoff note first.
    */
   'workbench.setAgent': args(channel, AgentRef.nullish(), opt(z.enum(HANDOFF_MODES))),
-  'workbench.createPr': args(id, opt(str)),
+  // Create PR with your agent, with anything extra to tell it. original: into the repository the project's origin was forked from.
+  'workbench.createPr': args(id, opt(str), opt(z.object({ original: opt(bool) }).strict())),
   // Create PR without Claude: commit what's left, push, open it titled from the commits → { ok, message, trouble? }.
   // https: push this once over HTTPS with gh's login (the SSH key isn't working; origin stays as it is).
   'workbench.quickPr': args(id, opt(z.object({ draft: opt(bool), https: opt(bool), original: opt(bool), own: opt(bool) }).strict())),
@@ -648,7 +660,17 @@ export const API = {
   'workbench.measureDisk': args(),
   // Check Again (BLG-507): every agent asked now (Claude Code signed in? Codex installed and signed in?) → RuntimeChoice[].
   'workbench.checkAgents': args(),
-  // An agent's own sign-in (claude auth login, codex login), opened in Terminal → true when it opened.
+  // Install an agent's CLI here, in the background → AgentInstallRun, or false when Beluga can't by itself (an older Beluga: true, it opened a console).
+  'workbench.agentInstall': args(z.string().regex(/^[a-z][\w-]{0,31}$/)),
+  // The installs since Beluga started, going or ended → AgentInstallRun[] (asked every second while one goes).
+  'workbench.agentInstalls': args(),
+  // Cancel one.
+  'workbench.agentInstallStop': args(z.string().regex(/^[a-z][\w-]{0,31}$/)),
+  // The sign-ins Beluga does itself, with no terminal (Antigravity's), going or ended → AgentSignInRun[] (asked every second while one goes).
+  'workbench.agentSignIns': args(),
+  // A step of yours in one: paste the code its page showed, use a code in place of the browser, or cancel.
+  'workbench.agentSignInStep': args(z.string().regex(/^[a-z][\w-]{0,31}$/), z.object({ code: z.string().trim().min(1).max(4000).optional(), useCode: z.literal(true).optional(), stop: z.literal(true).optional() }).strict()),
+  // An agent's own sign-in → true when it started: in the background where Beluga can (agentSignIns), else opened in Terminal (claude auth login, codex login).
   'workbench.agentSignIn': args(z.string().regex(/^[a-z][\w-]{0,31}$/)),
   'workbench.search': args(z.string().max(500)),
   'workbench.openHit': args(z.number().int().min(0)),
@@ -711,8 +733,8 @@ export const API = {
   // `only`: the images waiting in the box (others' "[image N]" stay words). `shown`: the number each
   // of them has in the box, which its "[image N]" says (else N is the image's own number).
   'attachments.expand': args(str, channel, opt(z.array(z.number().int().positive()).max(100)), opt(z.array(z.number().int().positive()).max(100))),
-  // An image linked in a message (owner peer id, file name): its bytes to show, or opened in Preview.
-  'attachments.read': args(id, z.string().min(1).max(255)),
+  // An image linked in a message (owner peer id, file name): its bytes to show (`small`: a friend's as a small preview, as files.readImageFile), or opened in Preview.
+  'attachments.read': args(id, z.string().min(1).max(255), opt(z.object({ small: opt(bool) }))),
   'attachments.open': args(id, z.string().min(1).max(255)),
 
   // ---- Beluga itself
@@ -792,6 +814,10 @@ export const API = {
 
   // ---- the Slack bot: a team's app, Connect links, where mentions go (slack-api.ts)
   ...SLACK_API,
+  // ---- whales talked to on GitHub, Linear, Discord and Telegram (outside-api.ts)
+  ...OUTSIDE_API,
+  // ---- your plugins: folders and zips that change Beluga (plugins-api.ts)
+  ...PLUGINS_API,
   // ---- factories: one always-on computer a team works on together (factory-api.ts)
   ...FACTORY_API,
   // ---- supporting Beluga: the star and coffee asks merges bring (support-api.ts)

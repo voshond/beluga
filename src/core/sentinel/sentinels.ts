@@ -1,6 +1,8 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { silentOf, silentWords } from './last-heard.js';
+import { Pod, type PodSources } from './pod.js';
 import os from 'node:os';
 import type { DashboardTools, SentinelTools, ToolTile } from '../../agent/types.js';
 import { type Row, type Source, SourceSchema } from '../../shared/view-spec.js';
@@ -17,10 +19,12 @@ import type { AgentRef } from '../../protocol.js';
 import { EFFORTS, chosenAgent } from '../settings.js';
 import { NO_MODEL, failedOnModel } from './fallback.js';
 import { type NamedChoice, choiceNamed, mindsOf, withNamed } from './minds.js';
-import type { ModelChoice } from './model.js';
+import type { ModelChoice, StepKind } from './model.js';
 import type { AgentPlace } from '../../agent/types.js';
 import { SentinelChats } from './chat.js';
-import { runBehind, saidByYou, startOfTurn, wokenBy } from './run-behind.js';
+import { runBehind, saidByYou, saidOutside, startOfTurn, wokenBy } from './run-behind.js';
+import { Outside, type OutsideAsk, type OutsideDeps, mayLeave } from './outside.js';
+import { OUTSIDE_APPS, type OutsideReach } from '../../shared/outside.js';
 import type { SentinelMark } from '../../shared/sentinel-mark.js';
 import { callsIt } from './bot-names.js';
 import { BOT_NAME_MAX, botChannel, botChatId, botOf, forgottenRuns, autoRemember, dressed, newBot, sentinelOfBotChannel, withBots } from './bot.js';
@@ -41,6 +45,7 @@ import { type ExportFormat, exportName, metricExport } from './data-export.js';
 import { safeName } from '../../net/mesh/files.js';
 import { type Measured, type MetricLine, COMPARE_WORDS, cellRows, describePoints, formatMetric, keptWords, labelOf, measureFrom, metricName, pointOf, readOutput, toNumber } from './metrics.js';
 import { type SentinelTest, type SourcePreview, describePreviews, previewBroken, previewFailed, previewOf } from './preview.js';
+import type { BringPort } from './bring-over/make.js';
 import { LEARNED_AT_MOST, LEARNED_MAX,
   type Bot,
   type ChatSchedule,
@@ -104,7 +109,7 @@ import { agentLabel, agentName } from '../../shared/agent-label.js';
 import { defaultAgentOf } from '../../protocol.js';
 import { dashboardAskBrief, describeSentinels, fence, sentinelAskBrief, sentinelChatBrief, sentinelMaterial, sentinelNote } from './prompt.js';
 import { RECIPES } from './recipes.js';
-import { type ActiveRun, NO_CHAT_WAKE, OUTPUT_KEPT, type RunnerDeps, type SentinelChat, type SentinelClaude, type SentinelWake, type SentinelFriends, type SentinelGitHub, type SentinelPlaces, type SentinelShell, type SourceFetch, type FriendsAgent, SentinelRunner, type YourAnswer, mergePinned, prName, runSentinelShell } from './runner.js';
+import { type ActiveRun, BELUGA_CLOSES, inOwnFolder, NO_CHAT_WAKE, OUTPUT_KEPT, type RunnerDeps, type SentinelChat, type SentinelClaude, type SentinelWake, type SentinelFriends, type SentinelGitHub, type SentinelPlaces, type SentinelShell, type SourceFetch, type FriendsAgent, SentinelRunner, type YourAnswer, mergePinned, prName, runSentinelShell } from './runner.js';
 import { MetricUnitSchema, StepInputSchema, pastOnce } from './schema.js';
 import { withThisChat } from './wake.js';
 import type { ToolDraft, ToolPatch, ToolStep } from './tool-draft.js';
@@ -112,6 +117,8 @@ import { type MendPatch, changeWords, mendOf } from './mend.js';
 import { Triggers, isEventTrigger } from './triggers/index.js';
 import type { TriggerDeps, TriggerEvent } from './triggers/types.js';
 import { newSecret } from './triggers/webhook.js';
+import { type KeptPost, PostInbox } from './triggers/webhook-inbox.js';
+import { type AddressChoice, type AddressWays, staysTheSame } from './webhook-ways.js';
 import { SentinelMover, type SentinelMovePort } from './move-work.js';
 import { THE_COMPUTER, THIS_COMPUTER } from '../../shared/assistant.js';
 import { subscribedModels } from '../../shared/subscriptions.js';
@@ -191,6 +198,8 @@ export interface SentinelsDeps {
   /** How much of your plan is used now, in percent (none: unknown): thinking waits when it is nearly gone. */
   readonly planUsed?: (s: Sentinel) => number | undefined;
   readonly friends?: SentinelFriends;
+  /** One answer with no tools, for someone who asks a whale something outside Beluga and isn't its owner. */
+  readonly answer?: OutsideDeps['answer'];
   /** How often pending checks are looked at again (15 s). */
   readonly pollMs?: number;
   /** How long a merge waits for your Merge (24 hours). */
@@ -229,6 +238,8 @@ export interface SentinelsDeps {
   readonly held?: (s: Sentinel) => boolean;
   /** On a factory: these are standby copies of its members' own sentinels, run while their computer is off (factory/cover-here.ts). */
   readonly covers?: CoverEngine;
+  /** What the pod asks your agent and counts by itself (pod.ts); none: it only keeps loose ends. */
+  readonly podSources?: PodSources;
   /** On a factory: looks after what its whales need there (place-care.ts). */
   readonly care?: PlaceCare;
   /**
@@ -269,7 +280,17 @@ const FIRST_TICK_MS = 10_000;
 /** A run over its runs per day says this. */
 /** The last runs a sentinel looks at to notice something by itself. */
 const NOTICE_RUNS = 6;
+/** A run somebody asked for outside Beluga is waited for this long. */
+const ASKED_RUN_MS = 30 * 60_000;
 const OVER_DAY = 'Over its runs per day';
+/** A run goes on this often after Beluga closed in the middle of it: one that makes Beluga crash ends. */
+const MAX_RESUMES = 3;
+/**
+ * Steps that reach someone or change something outside. Cut in the middle, nobody can tell whether it
+ * happened, so it isn't done again. A script is one: what it does is its own. A merge isn't: it asks
+ * first whether the pull request is merged already.
+ */
+const ONCE_ONLY: ReadonlySet<StepKind> = new Set(['notify', 'message', 'chat', 'friend', 'http', 'pr', 'trigger', 'script']);
 /** How a friend's whale's step says that nobody was here to allow something (launch.ts). */
 export const NEEDED_YES = 'it needed your yes';
 /** A run told later than this after its end is no news any more. */
@@ -293,6 +314,16 @@ const notAlike = (a: Pick<Sentinel, 'name'>, b: Pick<Sentinel, 'name'>): string 
 
 /** On a factory: the member whose sentinels an agent reaches; nobody, when no member asked. */
 export type Scope = AskedBy | 'nobody';
+
+/** What came of a question asked where the whale only stands in: words, or that its computer does it. None: stopped. */
+export type AnsweredThere = { readonly say: string } | { readonly later: true } | { readonly doing: true } | undefined;
+export interface TalkPort {
+  readonly ask: (id: string, question: string, ask: string, signal: AbortSignal) => Promise<AnsweredThere>;
+  readonly found: (s: Sentinel) => string;
+  readonly secrets: (id: string) => Readonly<Record<string, string>>;
+  readonly tellable: (run: Pick<Run, 'id' | 'sentinelId' | 'headline'>) => string | undefined;
+  readonly answer?: NonNullable<SentinelsDeps['answer']>;
+}
 
 export interface RunSentinel {
   readonly tools: SentinelTools;
@@ -344,7 +375,24 @@ interface TurnWord {
   readonly by?: string;
 }
 
+/** The last good runs someone else may ask about, and how much of each one's report. */
+const FOUND_RUNS = 5;
+const FOUND_MAX = 3_000;
+
+/** A run that never started: its post still waits for one. */
+function withoutPost(r: RunSummary): RunSummary {
+  const { post: _post, ...trigger } = r.trigger;
+  return { ...r, trigger };
+}
+
+/** Steps of a run that ended before them: none of them still goes or waits. */
+const unfinished = (steps: RunSummary['steps']): RunSummary['steps'] => steps.map((st) => (st.state === 'running' || st.state === 'waiting' ? { ...st, state: 'skipped' as const } : st));
+
+/** A run Beluga closed in the middle of that doesn't go on. */
+const cutShort = (r: RunSummary, now: number): RunSummary => ({ ...r, state: 'failed', why: 'Beluga closed while it ran', headline: 'Beluga closed while it ran', endedAt: r.endedAt ?? now, steps: unfinished(r.steps) });
+
 export class Sentinels {
+  private readonly outside: Outside;
   private items: Sentinel[] = [];
   /** The index, oldest first. */
   private runs: RunSummary[] = [];
@@ -377,6 +425,8 @@ export class Sentinels {
   private awakeSince: number | undefined;
   /** Scheduled runs that failed on the network, by sentinel: the try it's on, and when the next starts. */
   private readonly retries = new Map<string, { readonly attempt: number; readonly at?: number; readonly retryOf?: string }>();
+  /** Runs Beluga closed in the middle of, that go on once the clock starts (goOn). */
+  private readonly cut = new Set<string>();
   private closed = false;
   /** Listening for changes your other computers should hear of (BLG-1499, account-sync.ts). */
   private readonly changeWatchers = new Set<(c: SentinelChange) => void>();
@@ -403,6 +453,10 @@ export class Sentinels {
   private troubles: Record<string, string> = {};
   private webhook: WebhookState = { ready: false };
   private readonly triggers: Triggers | undefined;
+  /** Webhook posts that were accepted and have no run yet: on the disk, so a restart starts them. */
+  private readonly inbox: PostInbox;
+  /** Those of them that a queued run is for, by sentinel: kept until that run starts (or never will). */
+  private readonly queuedPosts = new Map<string, { readonly runId: string; readonly posts: readonly string[] }>();
   /** The numbers' files (~/.beluga/sentinel/metrics), and each metric as the state shows it. */
   private readonly metricFiles: MetricFiles;
   private metrics: Record<string, Record<string, MetricSeries>> = {};
@@ -419,6 +473,8 @@ export class Sentinels {
   readonly chats: SentinelChats;
   /** What a sentinel says in its own chat by itself (docs/sentinel-bots.md). */
   readonly voice: BotVoice;
+  /** Their loose ends, and what they do together. */
+  readonly pod: Pod;
   /** When old runs were looked over last (tick). */
   private prunedAt = 0;
   /** Sentinels whose sources are being tested now (one test at a time each). */
@@ -438,12 +494,21 @@ export class Sentinels {
     this.cursors = { ...data.cursors };
     this.secrets = { ...data.secrets };
     this.signingSecrets = { ...data.signingSecrets };
+    this.inbox = new PostInbox(deps.covers ? null : deps.dir, this.now);
+    // Closed between a run's start and the end of its post: the post has had its run.
+    this.inbox.done(data.runs.flatMap((r) => (r.trigger.post && r.state !== 'queued' ? [r.trigger.post] : [])));
     const at = this.now();
     // One from before they had characters gets its own now, kept from here on.
     this.items = withBots(data.items).map((s) => (!s.paused && s.trigger.kind === 'schedule' && s.lastScheduledAt === undefined ? { ...s, lastScheduledAt: at } : s));
-    // Runs that were going (or waiting their turn) when Beluga closed or crashed ended there; one
-    // that waits for you (a merge) still does.
-    this.runs = data.runs.map((r) => (r.state === 'running' || r.state === 'queued' ? { ...r, state: 'failed', why: 'Beluga closed while it ran', headline: 'Beluga closed while it ran', endedAt: r.endedAt ?? at, steps: r.steps.map((s) => (s.state === 'running' || s.state === 'waiting' ? { ...s, state: 'skipped' as const } : s)) } : r));
+    // A run that was going when Beluga closed or crashed goes on soon (goOn), or ended there; one that
+    // waited its turn ended too, and one that waits for you (a merge) still does.
+    this.runs = data.runs.map((r) => {
+      if (r.state === 'queued') return cutShort(withoutPost(r), at);
+      if (r.state !== 'running') return r;
+      if (!this.mayGoOn(r)) return cutShort(r, at);
+      this.cut.add(r.id);
+      return { ...r, headline: 'Goes on after Beluga closed' };
+    });
     // A load that lost something (the file set aside, sentinels or runs that didn't read) sweeps
     // nothing: those runs' folders are kept for when the file is mended.
     if (!data.lossy) this.sweepFolders();
@@ -461,7 +526,30 @@ export class Sentinels {
     }, deps.saveDelayMs ?? 300);
     this.chats = new SentinelChats({ store: deps.store, dir: deps.covers ? null : deps.dir, selfId: deps.selfId, now: this.now, sentinelOf: (chat) => this.everyone().find((s) => botChatId(s.id) === chat)?.id });
     const claude = deps.claude;
+    this.pod = new Pod({
+      // A factory keeps none: a member's are on their own computers.
+      file: deps.dir && !deps.covers && !deps.scope ? path.join(deps.dir, 'sentinel-pod.json') : undefined,
+      now: this.now,
+      newId: short,
+      items: () => this.items,
+      chats: this.chats,
+      clean: (id, text) => this.clean(id, text),
+      planUsed: deps.planUsed ? () => (this.items[0] ? deps.planUsed!(this.items[0]) : undefined) : undefined,
+      shows: (pod) => {
+        if (!this.closed) deps.store.dispatch({ type: 'sentinel_pod', pod });
+      },
+      says: (s, end) => this.voice.reminds(s, end),
+      ask: claude ? (prompt, channel, shown) => claude.ask(prompt, channel, shown) : undefined,
+      wait: claude ? (request) => claude.wait(request) : undefined,
+      quietly: claude?.quietly ? (s, prompt) => claude.quietly!(prompt, botChannel(s.id), randomUUID(), s) !== undefined : undefined,
+      asksTrust: (s, sort, times) => this.voice.asksTrust(s, sort, times),
+      changed: (keys) => {
+        for (const w of this.podWatchers) w(keys);
+      },
+      sources: deps.covers || deps.scope ? undefined : deps.podSources,
+    });
     this.voice = new BotVoice({
+      trusts: (id, sort) => this.pod.setAlone(id, sort, true),
       store: deps.store,
       chats: this.chats,
       selfId: deps.selfId,
@@ -487,8 +575,24 @@ export class Sentinels {
       ...(deps.covers ? { kept: deps.covers.said } : {}),
       notify: (e, s) => deps.notify(e, s),
     });
+    this.outside = new Outside({
+      now: this.now,
+      ...(deps.dir && !deps.covers ? { file: path.join(deps.dir, 'sentinel', 'outside.json') } : {}),
+      find: (id) => this.items.find((s) => s.id === id),
+      show: (s, a, text, request) => {
+        const { app, who, where, url, owner } = a;
+        const outside = { app, who, ...(where ? { where } : {}), ...(url ? { url } : {}), owner };
+        this.deps.store.dispatch({ type: 'chat', id: short('out'), from: this.deps.selfId(), text, ts: this.now(), byAgent: false, channel: this.chats.own(s.id), outside, ...(request ? { request } : {}), ...(owner ? {} : { by: { id: `outside:${app}:${who}`, name: who } }) });
+      },
+      says: (s, text) => this.voice.says(s, text, { kind: 'note' }),
+      ...(claude?.quietly ? { ask: (s: Sentinel, prompt: string, request: string) => claude.quietly!(prompt, botChannel(s.id), request, s) !== undefined, wait: (request: string) => claude.wait(request) } : {}),
+      ...(deps.answer ? { answer: deps.answer } : {}),
+      found: (s) => this.foundBy(s),
+      secrets: (s) => this.heldBy(s.id),
+    });
     this.syncOutputs(undefined, false);
     this.runner = new SentinelRunner({
+      ends: (s) => (this.keepsEnds(s) ? this.pod.brief(s) : []),
       now: this.now,
       ...(deps.claude ? { claude: deps.claude } : {}),
       ...(deps.places ? { places: deps.places } : {}),
@@ -500,6 +604,7 @@ export class Sentinels {
       pick: (id) => (deps.covers ? deps.covers.pick(id) : this.chats.stepPick(id)),
       notify: (e, s) => deps.notify(e, s),
       folders: this.folders,
+      flush: () => !this.closed && this.file.flush(),
       whaleFiles: this.whaleFiles,
       project: (id) => {
         const p = deps.store.getState().projects.find((x) => x.id === id);
@@ -543,6 +648,7 @@ export class Sentinels {
       },
     });
     this.thinker = new Thinker({
+      ends: { due: (id) => this.pod.due(id), looked: (ids) => this.pod.lookedAt(ids), brief: (s) => (this.keepsEnds(s) ? this.pod.brief(s) : []) },
       now: this.now,
       awakeSince: () => this.awakeSince ?? this.now(),
       items: () => this.items,
@@ -590,11 +696,14 @@ export class Sentinels {
             this.cursors = { ...this.cursors, [id]: c };
             this.save();
           },
-          fire: (id, e) => this.fireEvent(id, e),
+          fire: (id, e) => void this.fireEvent(id, e),
+          accept: (id, e, live) => this.acceptPost(id, e, live),
           trouble: (id, words) => this.setTrouble(id, words),
           webhookState: (w) => {
             this.webhook = w;
-            if (!this.closed) deps.store.dispatch({ type: 'sentinel_webhook', webhook: w });
+            if (this.closed) return;
+            deps.store.dispatch({ type: 'sentinel_webhook', webhook: w });
+            if (w.ready) this.sayMoved();
           },
           hook: (id) => {
             const s = this.items.find((i) => i.id === id);
@@ -638,7 +747,7 @@ export class Sentinels {
       if (at !== undefined) nextAt[s.id] = at;
     }
     const far = this.guests?.state();
-    return { enabled: true, items: far ? [...this.items, ...far.items] : this.items, runs: far ? [...index, ...far.runs] : index, live: { ...live, ...far?.live }, runAtOnce: this.runAtOnce, nextAt: { ...nextAt, ...far?.nextAt }, asks: this.asks, troubles: { ...this.troubles, ...far?.troubles }, webhook: this.webhook, metrics: { ...this.metrics, ...far?.metrics }, dashboards: this.dashboards.list(), refreshing: this.refreshing, dashboardAsks: this.dashboardAsks, outputs: this.outputs, chats: this.chats.state(), ...(this.coverView ? { cover: this.coverView } : {}) };
+    return { enabled: true, items: far ? [...this.items, ...far.items] : this.items, runs: far ? [...index, ...far.runs] : index, live: { ...live, ...far?.live }, runAtOnce: this.runAtOnce, nextAt: { ...nextAt, ...far?.nextAt }, asks: this.asks, troubles: { ...this.troubles, ...far?.troubles }, webhook: this.webhook, metrics: { ...this.metrics, ...far?.metrics }, dashboards: this.dashboards.list(), refreshing: this.refreshing, dashboardAsks: this.dashboardAsks, outputs: this.outputs, chats: this.chats.state(), pod: this.pod.view(), ...(this.coverView ? { cover: this.coverView } : {}) };
   }
 
   list = (): readonly Sentinel[] => this.items;
@@ -647,6 +756,15 @@ export class Sentinels {
   guests: SentinelGuests | undefined;
 
   /** A sentinel here, or one copied from a factory. */
+  private readonly podWatchers = new Set<(keys: readonly string[]) => void>();
+  /** Something the pod keeps changed here: your other computers want it. → stop. */
+  onPod(fn: (keys: readonly string[]) => void): () => void {
+    this.podWatchers.add(fn);
+    return () => void this.podWatchers.delete(fn);
+  }
+  /** Whether a whale keeps loose ends here. */
+  private keepsEnds = (s: Sentinel): boolean => !this.deps.covers && !this.deps.scope && this.pod.keepsFor(s);
+
   private known = (ref: string): Sentinel | undefined => this.get(ref) ?? this.guests?.find(ref);
 
   /** Every sentinel you have: here, and on the factories you're in. */
@@ -825,13 +943,7 @@ export class Sentinels {
     const summary = live ? toSummary(live.run) : this.runs.find((r) => r.id === runId);
     if (!summary) throw new Error('That run is gone (only the last 200 of each whale are kept)');
     const sentinel = this.items.find((s) => s.id === summary.sentinelId);
-    const saved = this.folders.read(runId, 'trigger.json');
-    let payload: unknown;
-    try {
-      payload = saved ? (JSON.parse(saved) as { payload?: unknown }).payload : undefined;
-    } catch {
-      payload = undefined;
-    }
+    const payload = this.payloadOf(runId);
     const run: Run = live
       ? live.run
       : {
@@ -851,7 +963,7 @@ export class Sentinels {
   // ------------------------------------------------------------------ changing
 
   /** A new sentinel, paused until you Turn It On. */
-  create(draft: SentinelDraft, by: { readonly madeBy?: string } = {}): Sentinel {
+  create(draft: SentinelDraft, by: { readonly madeBy?: string; /** Its first words come from who makes it. */ readonly quiet?: true } = {}): Sentinel {
     if (this.items.length >= MAX_SENTINELS) throw new Error(`Up to ${MAX_SENTINELS} whales: delete one you don’t need first`);
     const at = this.now();
     const past = pastOnce(draft.trigger, at);
@@ -898,8 +1010,23 @@ export class Sentinels {
     this.put(item);
     // A ready one's own choice is not yours: that one is still asked.
     if (draft.notify && !draft.recipe) this.voice.reachSaid(item);
-    this.voice.hello(item);
+    if (!by.quiet) this.voice.hello(item);
     return item;
+  }
+
+  /** Whales from the bots of another app (bring-over/make.ts): what of the pod it needs. */
+  bringPort(): BringPort {
+    return {
+      create: (draft) => this.create(draft, { quiet: true }),
+      say: (s, text) => this.voice.says(s, text, { kind: 'hello' }),
+      learn: (id, learned) => void this.update(id, { learned }),
+      write: (id, name, text) => this.whaleFiles.write(id, name, Buffer.from(text, 'utf8')),
+      variables: (id) => {
+        const names = this.envNames(id);
+        return [...names.own, ...names.yours, ...(names.pod ?? [])];
+      },
+      room: () => MAX_SENTINELS - this.items.length,
+    };
   }
 
   /** The projects it may use the variables of, each once, its own left out. On a factory those are the admins' to give: a member's gets its own project's only. */
@@ -1070,6 +1197,9 @@ export class Sentinels {
     const { [s.id]: _trouble, ...troubles } = this.troubles;
     this.troubles = troubles;
     this.forgetCursor(s.id);
+    this.inbox.forget(s.id);
+    this.queuedPosts.delete(s.id);
+    this.deps.triggers?.address?.forget(s.id);
     // Its numbers go with it; its tiles stay and say "gone" until you remove them.
     const { [s.id]: _metrics, ...metrics } = this.metrics;
     this.metrics = metrics;
@@ -1086,6 +1216,7 @@ export class Sentinels {
     this.save();
     // Its own chat goes with it (one that moved keeps talking to you from there).
     if (!opts.moved) {
+      this.pod.removed(s.id);
       this.deps.stopChat?.(botChannel(s.id));
       void this.chats.deleteChat(botChatId(s.id)).catch(() => undefined);
       this.changed({ ids: [s.id], removed: true });
@@ -1147,12 +1278,18 @@ export class Sentinels {
     if (!this.triggers) return { why: 'Webhooks need the Beluga desktop app' };
     const secret = this.ensureSecret(s);
     const signing = this.signingSecrets[s.id];
-    const signingSecret = signing ? { signingSecret: signing } : {};
+    const address = this.deps.triggers?.address;
     const base = this.triggers.webhooks.base();
+    const about = {
+      ...(signing ? { signingSecret: signing } : {}),
+      ...(address ? { way: address.choice().kind } : {}),
+      ...(base && address?.moved(s.id, base) ? { changed: true as const } : {}),
+      ...(this.triggers.refetches(s.id) ? { refetches: true as const } : {}),
+    };
     const url = base ? `${base}/hook/${s.id}/${secret}` : undefined;
-    if (s.paused) return { ...(url ? { url } : {}), why: 'It’s paused: posts to its URL are refused until you turn it on', ...signingSecret };
-    if (!url) return { why: this.webhook.why ?? 'The tunnel is opening: its URL is here in a moment', ...signingSecret };
-    return { url, ...signingSecret };
+    if (s.paused) return { ...(url ? { url } : {}), why: 'It’s paused: posts to its URL are refused until you turn it on', ...about };
+    if (!url) return { why: this.webhook.why ?? 'The tunnel is opening: its URL is here in a moment', ...about };
+    return { url, ...about };
   }
 
   /** New secrets for a webhook sentinel (the URL's and GitHub's signing one): the old URL stops working at once. → its new address. */
@@ -1169,28 +1306,112 @@ export class Sentinels {
     this.save();
   }
 
+  /** You copied its URL: this is the address it is connected at. */
+  webhookCopied(ref: string): void {
+    const s = this.need(ref);
+    const base = this.triggers?.webhooks.base();
+    if (s.trigger.kind === 'webhook' && base) this.deps.triggers?.address?.connected(s.id, base);
+  }
+
+  /** The ways to an address for webhooks here, and the one in use. */
+  webhookAddress(): Promise<AddressWays> {
+    return this.addresses().ways();
+  }
+
+  /** Another way: this computer's webhook whales all move to it. */
+  setWebhookAddress(choice: AddressChoice): Promise<AddressWays> {
+    const address = this.addresses();
+    address.set(choice);
+    this.triggers?.webhooks.reopen();
+    return address.ways();
+  }
+
+  private addresses(): NonNullable<TriggerDeps['address']> {
+    const address = this.deps.triggers?.address;
+    if (!address) throw new Error('Webhooks need the Beluga desktop app');
+    return address;
+  }
+
+  /** The address is another one than what posts to a whale was given: it says so, once. */
+  private sayMoved(): void {
+    const address = this.deps.triggers?.address;
+    const base = this.triggers?.webhooks.base();
+    if (!address || !base) return;
+    for (const s of this.items) {
+      if (s.paused || s.trigger.kind !== 'webhook' || address.moved(s.id, base) !== 'new') continue;
+      address.told(s.id);
+      const stays = staysTheSame(address.choice().kind);
+      this.voice.says(s, `My address changed, so what you connected to me can’t reach me. Copy the new one in Details › Steps, and paste it where the old one is.${stays ? '' : ' You can also choose an address there that stays the same.'}`, { kind: 'note' });
+    }
+  }
+
+  /** A post came for a webhook whale: kept first, then its run starts. → whether it was kept. */
+  private acceptPost(id: string, e: TriggerEvent, live: boolean): boolean {
+    if (this.closed) return false;
+    let post: KeptPost;
+    try {
+      post = this.inbox.keep(id, e);
+    } catch (err) {
+      console.warn(`sentinel: a webhook post wasn’t kept: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+    // Only a post that came here shows that its sender has this address.
+    const base = live ? this.triggers?.webhooks.base() : undefined;
+    if (base) this.deps.triggers?.address?.connected(id, base);
+    this.startPost(post);
+    return true;
+  }
+
+  /** The run a kept post is for. Not now (another computer has it for a moment): the next tick asks again. */
+  private startPost(post: KeptPost): void {
+    const s = this.items.find((i) => i.id === post.sentinelId);
+    if (s && !s.paused && s.trigger.kind === 'webhook' && (s.away || this.chatsOff(s) || this.held(s))) return;
+    const run = s?.trigger.kind === 'webhook' ? this.fireEvent(s.id, post.event, post.id) : undefined;
+    if (run?.state !== 'queued') return this.hadRun([post.id]);
+    const was = this.queuedPosts.get(run.sentinelId);
+    this.queuedPosts.set(run.sentinelId, { runId: run.id, posts: [...(was?.runId === run.id ? was.posts : []), post.id] });
+  }
+
+  /** The run is on the disk before its post goes: closed in between, the post is known to have had it. */
+  private hadRun(posts: readonly string[]): void {
+    this.file.flush();
+    this.inbox.done(posts);
+  }
+
+  /** Posts whose queued run started, or was dropped, are over; the others that wait start now. */
+  private startPosts(): void {
+    for (const [id, q] of this.queuedPosts) {
+      if (this.queued.get(id)?.id === q.runId) continue;
+      this.queuedPosts.delete(id);
+      this.hadRun(q.posts);
+    }
+    const waiting = new Set([...this.queuedPosts.values()].flatMap((q) => q.posts));
+    for (const post of this.inbox.all()) if (!waiting.has(post.id)) this.startPost(post);
+  }
+
   /** Something an event trigger saw: a run, unless it's paused, or a run of its own (or of a sentinel that led to it) made it. */
-  private fireEvent(id: string, e: TriggerEvent): void {
+  private fireEvent(id: string, e: TriggerEvent, post?: string): RunSummary | undefined {
     const s = this.items.find((i) => i.id === id);
-    if (!s || s.paused || s.away || this.closed || this.chatsOff(s) || this.held(s)) return;
+    if (!s || s.paused || s.away || this.closed || this.chatsOff(s) || this.held(s)) return undefined;
     // Kept on another computer of yours too, and that one watches for it: its event runs there (a Beluga event is this computer's own).
-    if (s.trigger.kind !== 'beluga' && this.deps.scheduledHere && !this.deps.scheduledHere(s.id)) return;
+    if (s.trigger.kind !== 'beluga' && this.deps.scheduledHere && !this.deps.scheduledHere(s.id)) return undefined;
     // On a factory: another member's private work is no event of theirs.
-    if (e.place && actorOf(s) && this.deps.maySee?.(actorOf(s), e.place) === false) return;
+    if (e.place && actorOf(s) && this.deps.maySee?.(actorOf(s), e.place) === false) return undefined;
     let chain: string[] | undefined;
     if (e.from) {
       // The run that made it keeps its chain after it ended (a merge, a task done later).
       const runId = e.from.runId;
       const made = [...this.active.values()].find((a) => a.run.id === runId)?.run ?? this.runs.find((r) => r.id === runId) ?? [...this.queued.values()].find((q) => q.id === runId);
       chain = [...(made?.chain ?? []), e.from.sentinelId];
-      if (chain.includes(s.id) || chain.length >= MAX_CHAIN) return;
+      if (chain.includes(s.id) || chain.length >= MAX_CHAIN) return undefined;
     }
     // The payload is kept, and handed on, at most 64 KB.
     const payload = capPayload(e.payload);
     try {
-      this.start(s.id, 'event', { kind: s.trigger.kind, summary: e.summary, ...(payload !== undefined ? { payload } : {}) }, chain);
+      return this.start(s.id, 'event', { kind: s.trigger.kind, summary: e.summary, ...(payload !== undefined ? { payload } : {}), ...(post ? { post } : {}) }, chain);
     } catch {
       // Deleted or paused meanwhile.
+      return undefined;
     }
   }
 
@@ -1302,10 +1523,67 @@ export class Sentinels {
   private again(id: string, runId: string, thought: string): RunSummary {
     const was = this.runs.find((r) => r.id === runId);
     if (!was) throw new Error('That run is gone');
-    const kept = this.folders.read(runId, 'trigger.json');
-    const { payload } = (kept ? JSON.parse(kept) : {}) as { readonly payload?: unknown };
+    const payload = this.payloadOf(runId);
     const { slot: _slot, retryOf: _retryOf, ...trigger } = was.trigger;
     return this.start(id, was.by, { ...trigger, ...(payload !== undefined ? { payload } : {}), thought, retryOf: runId }, was.chain);
+  }
+
+  /** Whether a run Beluga closed in the middle of may go on: nobody stopped it, it wasn't ending, and its whale is on and has the same steps. */
+  private mayGoOn(r: RunSummary): boolean {
+    const s = this.items.find((i) => i.id === r.sentinelId);
+    if (!s || s.paused || s.away || this.chatsOff(s) || r.left === undefined || Boolean(s.team) !== Boolean(r.team)) return false;
+    return s.steps.length === r.steps.length && r.steps.every((st, i) => st.id === s.steps[i]!.id && (st.state === 'done' || st.state === 'running' || st.state === 'waiting'));
+  }
+
+  /**
+   * The runs Beluga closed in the middle of go on, from the step that was cut: the ones before it stay
+   * done. Not when that step may have reached someone already, nor when Beluga closed on it too often:
+   * then the run ends, and you hear why.
+   */
+  private goOn(): void {
+    for (const id of this.cut) {
+      const r = this.runs.find((x) => x.id === id);
+      const s = r && this.items.find((i) => i.id === r.sentinelId);
+      if (r && s && this.mayGoOn(r)) {
+        // Another run of it goes, or another computer may have it now: after that.
+        if (this.active.has(s.id) || (!s.friend && !this.deps.covers && this.held(s))) continue;
+      }
+      this.cut.delete(id);
+      if (!r || !s || r.state !== 'running') continue;
+      if (!this.mayGoOn(r) || (s.friend && this.held(s))) {
+        this.recordSummary(cutShort(r, this.now()));
+        continue;
+      }
+      const resumed = (r.resumed ?? 0) + 1;
+      const step = s.steps.find((_, i) => r.steps[i]!.state === 'running');
+      if (step && ONCE_ONLY.has(step.kind)) this.endsCut(s, r, `“${step.name}” may have happened already: Beluga closed in the middle of it. It was not done again, and the steps after it did not run`);
+      else if (resumed > MAX_RESUMES) this.endsCut(s, r, `It was cut ${resumed} times because Beluga closed, so it does not go on`);
+      else {
+        const payload = this.payloadOf(id);
+        this.launch(s, { ...r, resumed, trigger: { ...r.trigger, ...(payload !== undefined ? { payload } : {}) } });
+      }
+      this.file.flush();
+    }
+  }
+
+  /** A run Beluga closed in the middle of ends there: told as any that failed, and never tried again by itself (a step of it may have happened). */
+  private endsCut(s: Sentinel, r: RunSummary, why: string): void {
+    const run: RunSummary = { ...r, state: 'failed', why, headline: why, endedAt: this.now(), steps: unfinished(r.steps.map((st) => (st.state === 'running' ? { ...st, state: 'failed' as const, endedAt: this.now(), why } : st))) };
+    this.recordSummary(run);
+    for (const w of this.endWatchers) w(s, run);
+    this.tellEnd(s, run, false);
+  }
+
+  /** What came with a run's trigger, from its folder. */
+  private payloadOf = (runId: string): unknown => this.jsonOf<{ readonly payload?: unknown }>(runId, 'trigger.json')?.payload;
+
+  /** A JSON file in a run's folder; none when it isn't there, or was cut off as Beluga crashed. */
+  private jsonOf<T>(runId: string, name: string): T | undefined {
+    try {
+      return JSON.parse(this.folders.read(runId, name) ?? '') as T;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Its runs since its day began: those that ran (or run now), not skipped and queued ones; on a factory that covers, with those its computer had. */
@@ -1332,7 +1610,9 @@ export class Sentinels {
       this.recordSummary({ ...run, steps: run.steps.map((st) => ({ ...st, state: 'skipped' as const })), state: 'stopped', headline: 'Stopped by you before it started', endedAt: this.now() });
       return true;
     }
-    return false;
+    const cut = this.cut.delete(runId) && this.runs.find((r) => r.id === runId);
+    if (cut) this.recordSummary({ ...cut, steps: unfinished(cut.steps), state: 'stopped', headline: 'Stopped by you', endedAt: this.now() });
+    return Boolean(cut);
   }
 
   /**
@@ -1430,8 +1710,12 @@ export class Sentinels {
     // What another computer had may be this one's again (or the other way round).
     if (this.deps.held) this.watch();
     if (now - this.prunedAt > PRUNE_EVERY_MS) this.prune();
+    // First, so what's due now waits for it.
+    if (!settling) this.goOn();
+    this.startPosts();
     if (!settling) this.retryDue(now);
     if (!settling) this.thinker.tick();
+    if (!settling && !this.deps.covers && !this.deps.scope) this.pod.tick();
     for (const s of this.items) this.owes(s.id);
     for (const s of this.items) {
       if (s.away || s.paused || (s.trigger.kind !== 'schedule' && s.trigger.kind !== 'once') || this.chatsOff(s) || this.held(s)) continue;
@@ -1574,6 +1858,7 @@ export class Sentinels {
         ...(word && word.rights < RIGHTS.asked ? { nobodyAsked: word.rights === RIGHTS.looks || (word.rights === RIGHTS.unasked && own.access === 'look') ? 'look' as const : 'work' as const } : {}),
         ...(!own.from && !own.friend && word?.rights !== RIGHTS.looks ? this.filesTold(own.id) : {}),
         runs: this.runLines(own, 15, scope),
+        ...(this.keepsEnds(own) ? { ends: this.pod.brief(own) } : {}),
         ...(this.thinker.pace(own) === 'off' ? {} : { ahead: this.chats.mindOf(own.id).moments.map((m) => momentLine(m, this.metrics[own.id] ?? {}, this.tzOf(own.id))) }),
         metrics: this.metricList((s) => s.id === own.id) || 'Nothing yet.',
         dashboards: this.dashboards.list().map((d) => `${d.name} (id ${d.id})${dashboardSentinels(d).includes(own.id) ? ': shows some of yours' : ''}`).join('\n') || 'None yet.',
@@ -1632,11 +1917,133 @@ export class Sentinels {
       if (l.channel !== channel) return [];
       // What a run on a friend's computer said is that person's words, not its own.
       if (l.type === 'chat' && l.bot?.runId && theirs.has(l.bot.runId)) return [];
+      // Someone else, somewhere else: not the user's words, and nothing an agent goes by.
+      if (l.type === 'chat' && l.outside && !l.outside.owner) return [];
       const text = l.type === 'chat' ? l.text : l.type === 'agent' && l.status === 'done' ? l.text : '';
       return text?.trim() ? [`[${new Date(l.ts).toLocaleString()}] ${l.type === 'chat' && !l.byAgent ? 'The user' : 'You'}: ${firstLine(text, 300)}`] : [];
     });
     const unread = st.unread[channel] ?? 0;
     return [...said.slice(-most), ...(unread ? [`(The user has not opened your last ${unread}.)`] : [])].join('\n');
+  }
+
+  // ---- talked to from outside Beluga (outside.ts)
+
+  /** Where one can be talked to outside Beluga. Only a person sets it, on a screen: no agent, no run. */
+  setOutside(ref: string, reach: OutsideReach): Sentinel {
+    const was = this.need(ref);
+    if (was.friend) throw new Error(`${was.friend.name} shares it with you: only they can take it elsewhere`);
+    if (was.askedBy || was.team) throw new Error('A whale on a factory is talked to in Beluga only');
+    const { outside: _was, ...rest } = was;
+    const apps = OUTSIDE_APPS.filter((x) => reach.apps.includes(x));
+    const next: Sentinel = { ...rest, ...(apps.length ? { outside: { apps, others: reach.others } } : {}), updatedAt: this.now() };
+    this.replace(next);
+    return next;
+  }
+
+  /** Someone wrote to one outside Beluga → what to post there (none: nothing). The connector checked who wrote it. */
+  heardOutside = (ask: OutsideAsk): Promise<string | undefined> => this.outside.ask(ask);
+  tookOutside = (ask: Pick<OutsideAsk, 'app' | 'key'>): boolean => this.outside.has(ask.app, ask.key);
+  /** What another place that talked for this computer took (factory/talk-home.ts). */
+  tookThere = (keys: readonly string[]): void => this.outside.tookThere(keys);
+  tookHere = (): readonly string[] => this.outside.took();
+
+  /**
+   * What was said to one, and what it answered, while the factory talked for this computer: in its own
+   * chat, at the time it was said. Always marked as written elsewhere, so nothing goes by it as by words
+   * typed here. One that was left → the request its message shows under, for the turn that answers it.
+   */
+  saidThere(m: { readonly id: string; readonly whale: string; readonly app: OutsideAsk['app']; readonly who: string; readonly owner: boolean; readonly text: string; readonly where?: string | undefined; readonly url?: string | undefined; readonly at: number; readonly answer?: string | undefined; readonly answeredAt?: number | undefined; readonly left?: true | undefined }, place: string): string | undefined {
+    const s = this.items.find((x) => x.id === m.whale);
+    if (!s) return undefined;
+    const channel = this.chats.own(s.id);
+    const id = `there_${m.id}`;
+    const was = this.deps.store.getState().log.find((l) => l.type === 'chat' && l.id === id);
+    if (was?.type === 'chat') return was.request;
+    // Of this computer's making: a request the other one named could be one of yours here.
+    const request = m.left ? randomUUID() : undefined;
+    const now = this.now();
+    const at = Math.min(m.at, now);
+    this.deps.store.dispatch({ type: 'chat', id, from: this.deps.selfId(), text: m.text, ts: at, byAgent: false, channel, ...(request ? { request } : {}), outside: { app: m.app, who: m.who, ...(m.where ? { where: m.where } : {}), ...(m.url ? { url: m.url } : {}), owner: m.owner, on: place }, ...(m.owner ? {} : { by: { id: `outside:${m.app}:${m.who}`, name: m.who } }) });
+    if (m.answer) this.voice.says(s, m.answer, { kind: 'note', on: place }, Math.min(m.answeredAt ?? at, now));
+    return request;
+  }
+
+  /** On a factory that covers: what talking for a member needs of the copies (factory/talk-here.ts). */
+  talkPort(): TalkPort {
+    return {
+      ask: (id, question, ask, signal) => this.askedThere(id, question, ask, signal),
+      found: (s) => this.foundBy(s),
+      secrets: (id) => this.heldBy(id),
+      tellable: (run) => this.tellable(run),
+      ...(this.deps.answer ? { answer: this.deps.answer } : {}),
+    };
+  }
+
+  /** Its owner asked it something where it runs for their computer: it looks and answers, or does its own job now. */
+  private async askedThere(id: string, question: string, ask: string, signal: AbortSignal): Promise<AnsweredThere> {
+    const s = this.items.find((x) => x.id === id);
+    if (!s) return undefined;
+    const came = await this.thinker.asked(s, question, signal);
+    if (!came || !('run' in came)) return came;
+    const run = await new Promise<Run | undefined>((resolve) => {
+      let its: string | undefined;
+      let off: () => void = () => undefined;
+      const end = (r?: Run): void => {
+        off();
+        signal.removeEventListener('abort', stop);
+        clearTimeout(timer);
+        resolve(r);
+      };
+      const stop = (): void => end();
+      const timer = setTimeout(stop, ASKED_RUN_MS);
+      timer.unref?.();
+      signal.addEventListener('abort', stop, { once: true });
+      off = this.onRunEnd((_s, r) => {
+        if (r.id === its || r.trigger.ask === ask) end(r);
+      });
+      this.leftAsks.set(ask, end);
+      try {
+        const started = this.start(id, 'claude', { kind: 'manual', summary: 'You asked for it', ask });
+        its = started.id;
+        if (!isLive(started.state)) end();
+      } catch {
+        end();
+      }
+    });
+    this.leftAsks.delete(ask);
+    if (signal.aborted) {
+      const going = this.runs.find((r) => r.trigger.ask === ask && isLive(r.state));
+      if (!going) return undefined;
+      // What only looks starts again on its computer; what may have changed something goes on, and isn't done twice.
+      if (s.access !== 'look') return { doing: true };
+      this.letGo(going.id);
+      return undefined;
+    }
+    // It lacked something there, or didn't get to it: its computer does it.
+    if (!run || run.state === 'needs-you' || run.state === 'skipped') return { later: true };
+    if (run.state !== 'done') return { say: `That didn’t work: ${this.clean(id, firstLine(run.why ?? run.headline, 300))}` };
+    const text = this.tellable(run);
+    return text ? { say: text } : { say: 'I did it. The report has something in it that should not be posted here: it is in my chat in Beluga.' };
+  }
+  /** Runs somebody waits for the end of, by their question: one that is left for its computer ends there. */
+  private readonly leftAsks = new Map<string, () => void>();
+  /** A run that was to answer a question is left for its computer. → whether it was one. */
+  leftAsk(ask: string | undefined): boolean {
+    const end = ask === undefined ? undefined : this.leftAsks.get(ask);
+    end?.();
+    return ask !== undefined;
+  }
+
+  /** A run as it may be posted outside Beluga: its headline and report, masked. None: nothing to say, or it still looks like it holds a key. */
+  tellable(run: Pick<Run, 'id' | 'sentinelId' | 'headline'>): string | undefined {
+    const report = (this.folders.read(run.id, 'report.md') ?? '').trim();
+    return mayLeave(report && !report.startsWith(run.headline) ? `**${run.headline}**\n\n${report}` : report || run.headline, this.heldBy(run.sentinelId));
+  }
+
+  /** What one found in its last runs, for someone who isn't its owner. */
+  private foundBy(s: Sentinel): string {
+    const ended = this.runsOf(s.id).filter((r) => r.state === 'done' && !r.ranBy).slice(0, FOUND_RUNS);
+    return ended.map((r) => `## ${timeText(r.startedAt, this.tzOf(s.id))}: ${r.headline}\n${(this.folders.read(r.id, 'report.md') ?? '').slice(0, FOUND_MAX)}`.trim()).join('\n\n');
   }
 
   /** What a thought's agent has: everything to look with, and one decision. */
@@ -1665,6 +2072,7 @@ export class Sentinels {
     const led = news ?? behind ?? wokenBy(st, this.deps.selfId(), first);
     const by = led?.id ?? own?.id;
     const word = { mark: led ?? (own ? { id: own.id } : {}), ...(by ? { by } : {}) };
+    if (own && saidOutside(st, channel, first)) return { ...word, rights: RIGHTS.follows };
     if (own && this.chats.startedItself(own.id, first)) return { ...word, rights: RIGHTS.looks };
     return { ...word, rights: chat && !led && brings.length ? RIGHTS.follows : RIGHTS.unasked };
   }
@@ -1707,8 +2115,17 @@ export class Sentinels {
     return isSentinelChat(channel) ? this.chats.place(channel, from) : undefined;
   }
 
+  /** It should have looked by now and didn't: when it was last heard, and why. */
+  private silent(s: Sentinel): string | undefined {
+    const now = this.now();
+    const x = silentOf(this.state(), s, now);
+    return x && silentWords(x, now);
+  }
+
   /** A sentinel's last run and next one, in a few words (sentinel_list, the chat's material). */
   private lastLine(s: Sentinel, scope?: Scope): string {
+    const silent = this.silent(s);
+    if (silent) return ` · not watching now: ${silent}`;
     const last = this.runsFor(s, scope)[0];
     const next = s.from ? this.guests?.state().nextAt[s.id] : this.nextAtOf(s);
     return `${last ? ` · last run ${last.state}${last.headline && !last.ranBy ? `: ${last.headline}` : ''}` : ' · never ran'}${next ? ` · next ${new Date(next).toLocaleString()}` : ''}`;
@@ -1953,7 +2370,7 @@ export class Sentinels {
       }, CHECK_MS);
       timer.unref?.();
     });
-    const got = await Promise.race([fetch(source, this.cwdOfProject(projectId), abort.signal, { byClaude, ...(of ? this.ownVars(of) : {}) }).catch((err: unknown) => (err instanceof Error ? err.message : String(err))), timeout]).finally(() => clearTimeout(timer));
+    const got = await Promise.race([fetch(inOwnFolder(source, of ? this.whaleFiles.folder(of) : undefined), this.cwdOfProject(projectId), abort.signal, { byClaude, ...(of ? this.ownVars(of) : {}) }).catch((err: unknown) => (err instanceof Error ? err.message : String(err))), timeout]).finally(() => clearTimeout(timer));
     if (typeof got === 'string') return { stepId, preview: previewFailed(stepId, stepName, 'failed', this.clean(of, got)), found: [] };
     if ('needsYes' in got) return { stepId, preview: previewFailed(stepId, stepName, 'not-checked', `it runs ${firstLine(got.needsYes, 200)}, which waits for the user’s yes: it runs on their Run Now`), found: [] };
     const rows = cellRows(got.rows as Record<string, unknown>[]);
@@ -2025,23 +2442,26 @@ export class Sentinels {
     this.thinker.stop();
     this.closed = true;
     for (const off of this.offs) off();
-    // Nothing reads "running" after a restart: the steps going (or still to come) are skipped, and
-    // the runs waiting their turn are stopped.
-    const unfinished = (steps: RunSummary['steps']): RunSummary['steps'] => steps.map((st) => (st.state === 'running' || st.state === 'waiting' ? { ...st, state: 'skipped' as const } : st));
+    // A run going now is saved as it is, and goes on at the next start (goOn); one you just stopped
+    // stays stopped, and the runs waiting their turn are stopped.
     for (const a of this.active.values()) {
-      a.abort.abort();
       const run = toSummary(a.run);
-      this.recordSummary({ ...run, state: 'stopped', headline: 'Beluga closed while it ran', endedAt: this.now(), steps: unfinished(run.steps) });
+      // What it made by now is kept with it, also when it never goes on.
+      const made = a.filesBefore ? this.madeSince(a.sentinel.id, a.filesBefore) : {};
+      this.recordSummary(a.abort.signal.aborted ? { ...run, state: 'stopped', headline: 'Stopped by you', endedAt: this.now(), steps: unfinished(run.steps), ...made } : { ...run, ...made });
+      a.abort.abort(BELUGA_CLOSES);
     }
     for (const q of this.queued.values()) {
       const { payload: _p, ...run } = q;
-      this.recordSummary({ ...run, state: 'stopped', headline: 'Beluga closed before it started', endedAt: this.now(), steps: unfinished(run.steps) });
+      this.recordSummary({ ...withoutPost(run), state: 'stopped', headline: 'Beluga closed before it started', endedAt: this.now(), steps: unfinished(run.steps) });
     }
     this.active.clear();
     this.queued.clear();
     this.file.flush();
     this.dashboards.flush();
+    this.outside.stop();
     this.chats.stop();
+    this.pod.stop();
     for (const waiters of this.endWaiters.values()) for (const w of waiters) w();
     this.endWaiters.clear();
   }
@@ -2061,7 +2481,8 @@ export class Sentinels {
     const n = (was?.n ?? 0) + 1;
     const headline = `Skipped: ${n} more ${n === 1 ? 'event' : 'events'} while it ran`;
     const prev = was && this.runs.find((r) => r.id === was.runId);
-    const { payload: _p, ...summary } = trigger;
+    // Its post waits with the queued run, not with this note.
+    const { payload: _p, post: _post, ...summary } = trigger;
     if (prev) this.recordSummary({ ...prev, trigger: summary, headline, endedAt: this.now() });
     else {
       const note = this.note(s, 'event', summary, 'it was running, and another run waited already', headline);
@@ -2080,16 +2501,28 @@ export class Sentinels {
   }
 
   private launch(s: Sentinel, run: Run): Run {
-    const active: ActiveRun = { run, sentinel: s, abort: new AbortController(), deadline: this.now() + s.limits.minutes * 60_000, places: {} };
+    const left = run.left ?? s.limits.minutes * 60_000;
+    // One that goes on after Beluga closed: the step it was in, and what its agent had noted by then.
+    const cut = run.steps.find((st) => st.state === 'running')?.id;
+    const measured = run.resumed ? this.jsonOf<Measured[]>(run.id, 'measured.json') : undefined;
+    const filesBefore = this.whaleFiles.seen(s.id, run.resumed ? run.startedAt : undefined);
+    const active: ActiveRun = { run: { ...run, left }, sentinel: s, abort: new AbortController(), deadline: this.now() + left, places: {}, filesBefore, ...(cut ? { cut } : {}), ...(measured ? { measured } : {}) };
     this.active.set(s.id, active);
-    const before = this.whaleFiles.seen(s.id);
+    // Stopped: it doesn't go on, also when Beluga closes before its step has ended.
+    active.abort.signal.addEventListener('abort', () => {
+      if (this.closed) return;
+      const { left: _left, ...rest } = active.run;
+      active.run = rest;
+      this.record(rest);
+      this.file.flush();
+    });
     this.folders.write(run.id, 'trigger.json', `${JSON.stringify(run.trigger, null, 2)}\n`);
-    this.record(run);
+    this.record(active.run);
     // A run is the sentinel's, not the call's that started it (Run Now from a member's app): nothing in it asks as them.
     void (this.deps.care?.before(s, this.pastOf(s.id)).catch(() => undefined) ?? Promise.resolve(undefined))
       .then((why) => (why === undefined || active.abort.signal.aborted ? runAsAsker(undefined, () => this.runner.execute(active, (r) => !this.closed && this.record(r))) : this.waitsFor(active, active.run, why)))
       .catch((err: unknown) => ({ ...active.run, state: 'failed' as const, why: this.clean(active.sentinel.id, err instanceof Error ? err.message : String(err)), headline: 'Something went wrong', endedAt: this.now() }))
-      .then((final) => this.finished(active, { ...final, ...this.madeSince(s.id, before) }));
+      .then((final) => this.finished(active, { ...final, ...this.madeSince(s.id, filesBefore) }));
     return active.run;
   }
 
@@ -2109,8 +2542,8 @@ export class Sentinels {
     const turn = this.turnFiles.get(a.requestId);
     if (!turn || !['done', 'error', 'denied'].includes(a.event)) return;
     this.turnFiles.delete(a.requestId);
-    // While it runs too, what is new is the run's to show.
-    const s = this.active.has(turn.id) ? undefined : this.items.find((x) => x.id === turn.id);
+    // While it runs too: the run may show them again at its end, which is hours away or never comes.
+    const s = this.items.find((x) => x.id === turn.id);
     const { made } = s ? this.madeSince(s.id, turn.seen) : {};
     // After its answer, which this event is putting in the chat right now.
     if (s && made) queueMicrotask(() => !this.closed && this.voice.says(s, made.length === 1 ? `Here is ${baseName(made[0]!.name)}.` : `Here are ${made.length} files.`, { kind: 'note', made }));
@@ -2222,6 +2655,7 @@ export class Sentinels {
       } else if (fresh.paused && q.by !== 'you' && q.by !== 'phone') this.recordSummary({ ...q, state: 'skipped', why: 'paused', headline: 'Skipped: it was paused', endedAt: this.now() });
       else this.launch(fresh, { ...q, trigger: { ...q.trigger, ...(payload !== undefined ? { payload } : {}) }, state: 'running', startedAt: this.now(), headline: '', steps: fresh.steps.map((st) => ({ id: st.id, state: 'waiting' })) });
     }
+    if (this.queuedPosts.has(sid)) this.startPosts();
   }
 
   /** Failed runs on a factory that their whale looks into now, as they ended. */
@@ -2616,6 +3050,7 @@ export class Sentinels {
     this.save();
     if (isEventTrigger(s.trigger) || this.triggers?.watching().includes(s.id)) this.watch();
     this.changed({ ids: [s.id] });
+    this.pod.sawItems();
   }
 
   private changed(c: SentinelChange): void {
@@ -3689,6 +4124,7 @@ export class Sentinels {
               if (u && !u.success) throw new Error('unit is count, currency:USD (any currency code), percent, ms, bytes or plain');
               const m: Measured = { name: metricName(name), value: n, ...(u?.success ? { unit: u.data as MetricUnit } : {}), ...(label?.trim() ? { label: oneLine(label, 80) } : {}) };
               active.measured = [...(active.measured ?? []).filter((x) => x.name !== m.name), m];
+              this.folders.write(active.run.id, 'measured.json', JSON.stringify(active.measured));
               const keeps = active.sentinel.steps.some((st) => st.kind === 'measure' && st.from === 'claude');
               return `Noted ${m.label ?? labelOf(m.name)} = ${formatMetric(n, m.unit)}.${keeps ? ' The Keep the numbers step keeps it when you’re done.' : ' This whale has no Keep the numbers step from the agent, so it isn’t kept: say so in your report.'}`;
             },
@@ -3801,6 +4237,8 @@ export class Sentinels {
     /** The sentinel this conversation is of: its own variables count in a source it tries. */
     const itself = active?.sentinel.id ?? asking ?? sentinelOfBotChannel(this.items, here)?.id;
     const line = (s: Sentinel): string => {
+      const silent = this.silent(s);
+      if (silent) return ` · not watching now: ${silent}`;
       const last = this.runsFor(s, scope)[0];
       const next = s.from ? this.guests?.state().nextAt[s.id] : this.nextAtOf(s);
       return `${last ? ` · last run ${last.state}${last.headline && !last.ranBy ? `: ${last.headline}` : ''}` : ''}${next ? ` · next ${timeText(next, this.tzOf(s.id))}` : ''}`;
@@ -3833,6 +4271,7 @@ export class Sentinels {
             }
           : {}),
       // It sets itself a moment to think again: from a run of its own, or in its chat.
+      ...(me && !external && this.keepsEnds(me) ? { looseEnd: (n) => this.pod.note(this.need(me.id), n, active && !isThought(active) ? active.run.id : undefined), closeEnd: (r, proof) => this.pod.close(this.need(me.id), r, proof) } : {}),
       ...(thinks ? { later: (m) => this.thinker.later(this.need(thinks.id), m, !active) } : {}),
       list: () => describeSentinels([...this.items.filter((s) => visible(s) && this.within(s, scope)).map(this.byItsName), ...(external ? [] : (this.guests?.state().items ?? []))], line),
       create: (given: ToolDraft) => {

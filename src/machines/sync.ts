@@ -33,6 +33,7 @@ export const SYNCED_SETTINGS = [
   'planDefaults',
   'experiments',
   'agentThreads',
+  'podLooks',
   'moveToWorktree',
   'whenDone',
   'selfApproval',
@@ -125,6 +126,9 @@ export const LOCAL_SETTINGS = [
   // Where new work starts is each device's own pick (BLG-1426): your Mac may send to the PC while the PC sends to the Mac.
   'runOn',
   'lowPower',
+  // This computer's own internet link.
+  'lowBandwidth',
+  'lowBandwidthOffUntil',
   // Whether a background fetch is welcome depends on this computer's git keys (#479: a vault that asks each time).
   'fetchEvery',
   'autoUpdateMain',
@@ -144,6 +148,7 @@ export const LOCAL_SETTINGS = [
   'policy',
   // Whether friends' requests may ask to edit outside this computer's shared folders (BLG-1244): its files, its call.
   'outsideEdits',
+  // Trust levels: each friend's follows you on its own (core/trust-sync.ts, BLG-1909), not the whole list at once.
   'people',
   'network',
   'mailbox',
@@ -167,6 +172,7 @@ export const SETTING_LABELS: Readonly<Record<SyncedSetting, string>> = {
   branchPins: 'Pinned buttons',
   experiments: 'Experimental features',
   agentThreads: 'Agent threads',
+  podLooks: 'Look for whales to offer',
   moveToWorktree: 'Move a chat into a worktree',
   whenDone: 'When done',
   selfApproval: 'Ask before risky actions',

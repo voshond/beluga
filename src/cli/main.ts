@@ -53,6 +53,15 @@ export async function run(cmd: ParsedCommand, io: Io): Promise<Exit> {
       if (sub === 'move') return attached(io, (client) => moveProject(projectLinkOf(client), rest.join(' ') || undefined, into, io));
       throw new UsageError(`\`beluga project\` can add, list, move or remove; there's no \`${sub}\`.`, 'project');
     }
+    case 'plugins': {
+      const [sub = 'list', ...rest] = cmd.positionals;
+      const { pluginBookOf, plugins } = await import('./plugins.js');
+      return attached(io, async (client) => {
+        const done = await plugins(pluginBookOf(client), sub, rest.join(' ') || undefined, io, typeof cmd.flags.project === 'string' ? cmd.flags.project : undefined);
+        if (done === undefined) throw new UsageError(`\`beluga plugins\` can list, add, reload, start, log, off or on; there's no \`${sub}\`.`, 'plugins');
+        return done;
+      });
+    }
     case 'web': {
       const { web } = await import('./web.js');
       return web(cmd.positionals, io);

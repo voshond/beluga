@@ -323,10 +323,10 @@ describe('the views of a known Mac', () => {
   });
 
   it('its models are its own subscription’s, with nothing that says which one that is', () => {
-    const on = { ...state, prefs: { ...state.prefs, subscriptions: { claude: { extra: [{ id: 'sub-aaaaaaaa', name: 'Secret Client' }] } } }, projects: state.projects.map((p) => ({ ...p, workspaces: p.workspaces.map((w) => (w.id === 'w1' ? { ...w, subscription: 'claude:sub-aaaaaaaa' } : w)) })), subscriptionState: { 'claude:sub-aaaaaaaa': { usage: { plan: 'Max 20x', updatedAt: 1 }, models: [{ value: '', label: 'Only Theirs', description: '' }] } } };
+    const on = { ...state, prefs: { ...state.prefs, subscriptions: { claude: { extra: [{ id: 'sub-aaaaaaaa', name: 'Secret Client' }] } } }, projects: state.projects.map((p) => ({ ...p, workspaces: p.workspaces.map((w) => (w.id === 'w1' ? { ...w, subscription: 'claude:sub-aaaaaaaa' } : w)) })), subscriptionState: { 'claude:sub-aaaaaaaa': { email: 'maya@example.com', usage: { plan: 'Max 20x', updatedAt: 1 }, models: [{ value: '', label: 'Only Theirs', description: '' }] } } };
     const view = ConvView.parse(viewOf(on, ctx, 'conv:ws:w1'));
     expect(view.agent?.groups[0]?.models.map((m) => m.label)).toEqual(['Only Theirs']);
-    expect(JSON.stringify([view, viewOf(on, ctx, 'home')])).not.toMatch(/Secret Client|sub-aaaaaaaa|Max 20x/);
+    expect(JSON.stringify([view, viewOf(on, ctx, 'home')])).not.toMatch(/Secret Client|sub-aaaaaaaa|Max 20x|maya@example/);
   });
 
   it('BLG-840: commits a worktree’s open PR doesn’t have show on the phone as on the Mac, and its band offers no merge without them', () => {
@@ -346,6 +346,16 @@ describe('the views of a known Mac', () => {
     const pushed = { ...behind, projects: behind.projects.map((p) => ({ ...p, workspaces: p.workspaces.map((w) => (w.id === 'w1' ? { ...w, status: { changed: 0, ahead: 11, behind: 0 } } : w)) })) } as DomainState;
     expect(WorkView.parse(viewOf(pushed, ctx, 'work')).projects.flatMap((p) => p.conversations).find((c) => c.topic === 'conv:ws:w1')?.notOnPr).toBeUndefined();
     expect(ConvView.parse(viewOf(pushed, ctx, 'conv:ws:w1')).branch?.next?.id).toBe('merge_pr');
+  });
+
+  it('offers your agent’s pull request on the original only in a fork', () => {
+    const stepsWith = (fork: object): string[] => {
+      const st = { ...state, prs: {}, projects: state.projects.map((p) => ({ ...p, github: true, ...fork, workspaces: p.workspaces.map((w) => (w.id === 'w1' ? { ...w, branch: 'beluga/auth', status: { changed: 0, ahead: 2, behind: 0 } } : w)) })) } as DomainState;
+      const steps = ConvView.parse(viewOf(st, ctx, 'conv:ws:w1')).branch?.steps ?? [];
+      return steps.map((s) => s.id).filter((id) => id.startsWith('pr_claude'));
+    };
+    expect(stepsWith({})).toEqual(['pr_claude']);
+    expect(stepsWith({ fork: { host: 'github.com', owner: 'example-labs', repo: 'app', url: 'https://github.com/example-labs/app', branch: 'main', forkBranch: 'main' } })).toEqual(['pr_claude', 'pr_claude_original']);
   });
 
   it('a chat whose worktrees are all in another project is listed there once, as on the Mac', () => {

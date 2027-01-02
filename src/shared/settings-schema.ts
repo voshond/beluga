@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LOW_BANDWIDTH } from './low-bandwidth.js';
 import { AgentRef } from '../protocol.js';
 import { AUTO_COMPACT_DEFAULT, AUTO_COMPACT_MAX, AUTO_COMPACT_MIN } from './context-usage.js';
 import { HEAVY_WORK_DEFAULT, HeavyWork } from './heavy-work.js';
@@ -183,6 +184,10 @@ export const Settings = z.object({
   hiddenWhales: z.array(z.string().max(80)).max(500).catch([]).default([]),
   /** Low Power mode: Beluga does less and shows less to save the battery (core/power-saver.ts). */
   lowPower: z.enum(LOW_POWER).default('off'),
+  /** Low-bandwidth mode: one agent at a time and fewer GitHub calls on a slow internet link (core/low-bandwidth). */
+  lowBandwidth: z.enum(LOW_BANDWIDTH).catch('auto').default('auto'),
+  /** It is turned off until then (epoch ms). */
+  lowBandwidthOffUntil: z.number().int().min(0).optional().catch(undefined),
   /** Whether your own Claude asks before shell commands and other risky actions. */
   selfApproval: z.enum(['never', 'ask']).default('never'),
   notify: NotifySettings.default(NotifySettings.parse({})),
@@ -248,6 +253,8 @@ export const Settings = z.object({
   heavyWork: HeavyWork.catch(HEAVY_WORK_DEFAULT),
   /** How many chats Your Pod keeps open (shared/chat-limit.ts); 0: no limit. */
   chatLimit: z.number().int().min(0).max(CHAT_LIMIT_MAX).catch(CHAT_LIMIT_DEFAULT),
+  /** When your week has clear room left near its end, your agent may look once, quietly, for whales to offer on the pod page (core/sentinel/offers.ts). */
+  podLooks: z.boolean().catch(true).default(true),
   /** Your agents may start child threads (core/threads). On until you turn it off. */
   agentThreads: z.boolean().default(true),
   /** You chose agent threads yourself. Older files saved `agentThreads: false` as a default nobody picked, so without this it reads as on. */

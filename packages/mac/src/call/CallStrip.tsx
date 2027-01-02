@@ -5,23 +5,16 @@ import { Icon } from '../components/Icon.js';
 import { Tip, cx } from '../components/ui.js';
 import { type ActionItem, ActionsDropdown } from '../components/SpecMenu.js';
 import type { AudioDevices } from './engine.js';
-import { VOICE_MODELS, type VoiceModelId } from '@beluga/shared/voice-models.js';
+import { languageName } from '@beluga/shared/language-name.js';
+import { TINYASR_KNOWS, VOICE_MODELS, type VoiceModelId } from '@beluga/shared/voice-models.js';
 import { useApp, useBeluga } from '../lib/beluga.js';
 import { CallAvatar } from './CallAvatar.js';
 import { useCallEngine, useCallLive, useCallUnreachable, useConversationCall, useSecond } from './use-call.js';
 import { osName, systemSettingsName } from '../lib/os-words.js';
 import { keyPlatform } from '../lib/shortcuts-model.js';
 import { lineWords } from './ice.js';
+import { namesOf } from './names.js';
 import c from './call.module.css';
-
-/** "bob", "bob and mia", "bob, mia and 2 more". */
-export function namesOf(people: readonly Pick<CallPersonView, 'name'>[]): string {
-  const names = people.map((p) => p.name);
-  if (names.length <= 1) return names[0] ?? 'Nobody';
-  if (names.length === 2) return `${names[0]} and ${names[1]}`;
-  if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]}`;
-  return `${names[0]}, ${names[1]} and ${names.length - 2} more`;
-}
 
 function People({ call }: { call: CallView }) {
   const live = useCallLive();
@@ -38,13 +31,26 @@ function People({ call }: { call: CallView }) {
   );
 }
 
-/** The call's own buttons while you're in it: mute, share, leave. One red button, the rest quiet. */
+/** What the others see of you now, in words; nothing while neither is on. */
+export function sendingWords(me: Pick<CallPersonView, 'camera' | 'sharing'> | undefined): string {
+  if (me?.camera && me.sharing) return 'They see your camera and screen';
+  if (me?.sharing) return 'They see your screen';
+  return me?.camera ? 'They see your camera' : '';
+}
+
+/**
+ * The call's own buttons while you're in it: mute, camera, screen, leave. Camera and screen are
+ * apart from each other, each named for what a click does and filled while it's on.
+ */
 export function CallControls({ call, compact }: { call: CallView; compact?: boolean }) {
   const engine = useCallEngine();
   const me = call.people.find((p) => p.me);
   const muted = me?.muted ?? false;
   const sharing = me?.sharing ?? false;
   const camera = me?.camera ?? false;
+  const other = call.people.find((p) => p.sharing && !p.me);
+  const cameraLabel = camera ? 'Stop Camera' : 'Start Camera';
+  const shareLabel = sharing ? 'Stop Sharing' : 'Share Screen';
   return (
     <span className={cx(c.controls, compact && c.compact)}>
       <Tip label={muted ? 'Unmute' : 'Mute'} keys="⌘⇧M">
@@ -54,18 +60,20 @@ export function CallControls({ call, compact }: { call: CallView; compact?: bool
       </Tip>
       {compact ? null : <DevicesButton />}
       {compact ? null : <NotesButton call={call} />}
-      {compact ? null : (
-        <Tip label={camera ? 'Turn Camera Off' : 'Turn Camera On'}>
-          <button type="button" className={cx(c.control, camera && c.controlOn)} aria-pressed={camera} aria-label={camera ? 'Turn Camera Off' : 'Turn Camera On'} onClick={() => void engine.camera(!camera)}>
+      {/* Small (the sidebar's pill), camera and screen are there only while on: one click stops them. */}
+      {compact && !camera ? null : (
+        <Tip label={camera ? 'Stop your camera. Your screen share isn’t touched' : 'Show yourself, with or without a shared screen'}>
+          <button type="button" className={cx(c.control, !compact && c.controlNamed, camera && c.controlOn)} aria-pressed={camera} aria-label={cameraLabel} onClick={() => void engine.camera(!camera)}>
             <Icon name={camera ? 'video' : 'videoOff'} size={15} />
+            {compact ? null : <span className={c.controlLabel}>{cameraLabel}</span>}
           </button>
         </Tip>
       )}
-      {/* Small (the sidebar's pill), it's there only while you share: one click stops it. */}
       {compact && !sharing ? null : (
-        <Tip label={sharing ? 'Stop Sharing' : 'Share a Window or Screen'}>
-          <button type="button" className={cx(c.control, sharing && c.controlOn)} aria-pressed={sharing} aria-label={sharing ? 'Stop Sharing' : 'Share Screen'} onClick={() => void (sharing ? engine.stopSharing() : engine.share())}>
+        <Tip label={sharing ? 'Stop sharing your screen. Your camera isn’t touched' : other ? `Share a window or screen instead of ${other.name}’s` : 'Share a window or a whole screen'}>
+          <button type="button" className={cx(c.control, !compact && c.controlNamed, sharing && c.controlOn)} aria-pressed={sharing} aria-label={shareLabel} onClick={() => void (sharing ? engine.stopSharing() : engine.share())}>
             <Icon name="screenShare" size={15} />
+            {compact ? null : <span className={c.controlLabel}>{shareLabel}</span>}
           </button>
         </Tip>
       )}
@@ -137,16 +145,7 @@ function DevicesButton() {
   );
 }
 
-/** "Turkish", from "tr" (the code itself if the system doesn't know it). */
-function languageName(code: string): string {
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code;
-  } catch {
-    return code;
-  }
-}
-
-/** Who writes the notes down with what, in words: "Whisper Turbo on yours and Berca’s Macs · in Turkish" (BLG-738). */
+/** Who writes the notes down with what, in words: "TinyASR on yours and Berca’s computers · in Turkish" (BLG-738). */
 export function scribingWords(call: CallView, scribing: { readonly writers: Readonly<Record<string, VoiceModelId>>; readonly language?: string }): string {
   const byModel = new Map<VoiceModelId, string[]>();
   for (const [peerId, model] of Object.entries(scribing.writers)) {
@@ -166,7 +165,11 @@ function NotesButton({ call }: { call: CallView }) {
   const on = live.notes === 'on';
   const label =
     live.notes === 'none'
-      ? 'Notes need a voice model on one of your computers in the call (Settings › Voice)'
+      ? live.scribing.language
+        ? `No computer in this call can write down ${languageName(live.scribing.language)}, so your words aren’t in the notes. TinyASR knows ${TINYASR_KNOWS}`
+        : 'Notes need a voice model on one of your computers in the call (Settings › Voice)'
+      : on && live.scribing.unwritable
+        ? `No computer in this call can write down ${languageName(live.scribing.unwritable)}: what you say in it isn’t in the notes. TinyASR knows ${TINYASR_KNOWS}. Click to pause`
       : on
         ? `Your words go in the call’s notes, written down by the best voice model in the call: ${scribingWords(call, live.scribing)}. Click to pause`
         : 'Notes paused: what you say now stays out';
@@ -197,13 +200,20 @@ export function CallStrip({ id }: { id: string }) {
   if (call.mine === 'in') {
     const alone = !others.length;
     const talking = others.find((p) => live.speaking.has(p.peerId));
+    const sending = alone ? '' : sendingWords(call.people.find((p) => p.me));
     return (
       <div className={cx(c.strip, c.stripIn)} role="region" aria-label="Call">
         <span className={c.liveDot} aria-hidden="true" />
         <span className={c.stripTime}>{alone ? (call.reach === 'calling' ? 'Calling…' : 'Ringing…') : callLength(now - call.startedAt)}</span>
         <People call={call} />
-        <span className={c.stripNote}>{alone ? 'Waiting for them to pick up' : talking ? `${talking.name} is talking` : sharer ? (sharer.me ? 'You’re sharing your screen' : `${sharer.name} is sharing`) : ''}</span>
+        <span className={c.stripNote}>{alone ? 'Waiting for them to pick up' : talking ? `${talking.name} is talking` : sharer && !sharer.me ? `${sharer.name} is sharing` : ''}</span>
         <span className={c.grow} />
+        {sending ? (
+          <span className={c.sending} role="status">
+            <Icon name="eye" size={12} />
+            {sending}
+          </span>
+        ) : null}
         {live.problem ? (
           <span className={c.problem} role="status">
             <Icon name="alert" size={12} />

@@ -1,13 +1,15 @@
 import { execFile } from '../core/proc.js';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { mkdtemp, open, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isArtifact, outputKind } from '../core/claude-code/outputs.js';
+import { isAttachmentName, isOwnImageFile, roomAttachmentsDir } from '../core/attachments.js';
 import { isSecretPath, namesSecret } from '../core/shares.js';
 import { redactSecrets } from '../shared/steps.js';
+import { soundMime } from '../shared/typed-cells.js';
 import { COMPANION_PIECE, type OutputView } from './protocol.js';
-import { THE_COMPUTER } from '../shared/assistant.js';
+import { THE_COMPUTER, YOUR_COMPUTER } from '../shared/assistant.js';
 
 /**
  * Files on the phone travel only as refs: a view hands out `out:<random>` for a path on the Mac,
@@ -41,7 +43,8 @@ export type DocKey =
 
 const docKeyOf = (doc: DocKey): string => (doc.run !== undefined ? `run\u0000${doc.run}\u0000${doc.name}` : doc.file !== undefined ? `file\u0000${doc.sentinelId}\u0000${doc.file}` : doc.history !== undefined ? `history\u0000${doc.sentinelId}\u0000${doc.history}` : `doc\u0000${doc.sentinelId}\u0000${doc.metric}\u0000${doc.column}\u0000${doc.value}`);
 
-type RefEntry = { readonly path: string; readonly cwd?: string; readonly doc?: undefined } | { readonly doc: DocKey; readonly path?: undefined; readonly cwd?: undefined };
+/** `copy`: a picture's copy in Beluga's own folder of them (roomAttachmentsDir), the one place there the phone may read. */
+type RefEntry = { readonly path: string; readonly cwd?: string; readonly copy?: boolean; readonly doc?: undefined } | { readonly doc: DocKey; readonly path?: undefined; readonly cwd?: undefined };
 
 /** A document's bytes, from Sentinel (Sentinels.documentBytes). */
 export type DocumentBytes = (doc: DocKey) => Promise<{ readonly name: string; readonly mime: string; readonly bytes: Uint8Array }>;
@@ -70,7 +73,7 @@ const MIME: Readonly<Record<string, string>> = {
   '.htm': 'text/html',
   '.xml': 'application/xml',
 };
-export const mimeOf = (p: string): string => MIME[path.extname(p).toLowerCase()] ?? (outputKind(p) === 'text' ? 'text/plain' : 'application/octet-stream');
+export const mimeOf = (p: string): string => MIME[path.extname(p).toLowerCase()] ?? soundMime(p) ?? (outputKind(p) === 'text' ? 'text/plain' : 'application/octet-stream');
 
 /** Where a path really is (links resolved), or the path itself when it's gone. */
 const realOf = (p: string): string => {
@@ -106,6 +109,23 @@ export class RefTable {
     this.byPath.set(p, ref);
     this.trim();
     return ref;
+  }
+
+  /**
+   * The copy of a picture Claude showed in an answer others read too (core/answer-images.ts): its link
+   * names only this file. By its name alone here; where it really is, when it's fetched.
+   */
+  copy(file: string): OutputView | undefined {
+    if (!isAttachmentName(file)) return undefined;
+    const p = path.join(roomAttachmentsDir(), file);
+    let ref = this.byPath.get(p);
+    if (!ref) {
+      ref = `out:${this.random()}`;
+      this.byRef.set(ref, { path: p, copy: true });
+      this.byPath.set(p, ref);
+      this.trim();
+    }
+    return { ref, name: file.replace(/^answer-[0-9a-f]{12}-/, '').slice(0, 256), kind: outputKind(file) };
   }
 
   /** The ref for a kept table's typed cell, a run's file or a metric's history: the same one keeps its ref. */
@@ -236,10 +256,12 @@ export class FileServer {
     const entry = this.opts.refs.resolve(ref);
     if (!entry) throw new Error('That file is no longer offered; pull to refresh');
     if (entry.doc) return this.docPiece(entry.doc, variant, off);
-    if (!allowed(entry.path, entry.cwd)) throw new Error("That file can't be opened on the phone");
+    // A copy that isn't there reads as gone; anything else in that folder is refused.
+    if (entry.copy ? existsSync(entry.path) && !isOwnImageFile(entry.path, roomAttachmentsDir()) : !allowed(entry.path, entry.cwd)) throw new Error("That file can't be opened on the phone");
+    if (!existsSync(entry.path)) throw new Error(`That file is no longer on ${YOUR_COMPUTER}`);
     const kind = outputKind(entry.path);
     if (variant === 'thumb') {
-      if (kind !== 'image' && kind !== 'video') throw new Error('Only pictures and videos have thumbnails');
+      if ((kind !== 'image' && kind !== 'video') || soundMime(entry.path)) throw new Error('Only pictures and videos have thumbnails');
       const here = thumbnailersFor();
       const thumb = await this.thumb(entry.path, kind === 'video' ? (this.opts.poster ?? here.poster) : (this.opts.thumbnail ?? here.thumbnail));
       const { bytes, size } = await readPiece(thumb, off, COMPANION_PIECE);

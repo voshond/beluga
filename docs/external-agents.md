@@ -277,6 +277,7 @@ beluga mcp agents
 **Settings › Connections › External agents** lists each agent with its level and when it was last seen, and **Activity** shows what it did and who decided, and also when you stopped, paused or revoked it. A chat that an agent drives shows a strip with its name and **Stop**, and each of its messages says who sent it. The phone can also list, stop and revoke agents.
 
 - **Stop** ends what the agent has going. Its grant stays.
+- **Mute Notifications** in the strip stops the news from that agent's chats for a time you choose, 7 days at most: no notification, no sound, no pop-up, no phone alert, and nothing in Unread or in the bell's count. Only the chat's own row counts it, and the whole row is grey. When a chat needs you (an approval, a question, a plan to approve), it notifies you and shows in Unread as usual. A merge conflict or failing checks do not count as that. **Unmute Notifications** ends it early. A reminder you set yourself still rings.
 - **Pause all agents** refuses every agent, stops what they had going (as **Stop all**), and keeps their grants. Each call then gets 403 (`paused`), so a client does not sign in again.
 
 The command line does the same:
@@ -325,6 +326,8 @@ On Codex, a level below Full holds in the sandbox: your home is denied, your Cod
 Below Full, a run needs Claude or Codex. OpenCode, Copilot, Antigravity and other ACP agents read files without asking Beluga and have no sandbox of Beluga's, so they could reach your home and `.env` files. A launch or a message on one of them is refused (`level_denied`), and `beluga_capabilities` lists them as unavailable with the reason. At Full they run as your own chats do.
 
 `beluga_chat_launch`, `start_worktree` and `start_task` take an optional `model` and `effort` (low, medium, high, xhigh, max, or auto) for the agent they start. The model must be one that the chat's agent lists in `beluga_capabilities` (Claude also takes a full id, like `claude-opus-5-5`). Any other model is refused (`invalid_request`, with the models it has), and nothing is made. Left out, the chat gets your defaults, as a chat you start does. The pick stays on the chat, as the chat's model and effort menus would set it.
+
+**More than the words (`note`).** When `beluga_capabilities` lists `messageNote` in `features`, `beluga_chat_launch` and `beluga_chat_send` take a `note`: `{ "title": "…", "text": "…" }`. The agent gets the text with the message, and you see a small chip under it that you can open. It needs Full trust. At any other level the call answers `level_denied`, and nothing is sent.
 
 `archive_worktree` keeps the conversation, the uncommitted work and a branch with work on it. A branch with nothing on it (no commit or changeset of its own, nothing uncommitted, no pull request or review) is removed, in git and on the Plastic server, and `restore_worktree` makes it again where it started, with `-2` at the end when the name was taken (B2-58). In a Plastic project, when the changeset it started at is gone, `restore_worktree` fails with one sentence that says so, and a second call starts the branch from the newest changeset.
 
@@ -458,9 +461,10 @@ Delete these files:
 - `src/external/`, and `tests/external-*.test.ts`
 - `src/ipc/external-api.ts` and `src/ipc/external-handlers.ts`
 - `src/cli/mcp.ts` and `src/cli/chat.ts`
-- `packages/mac/src/dialogs/ExternalAgentsSettings.tsx` and `packages/mac/src/chat/DrivenStrip.tsx`
+- `packages/mac/src/dialogs/ExternalAgentsSettings.tsx`, `packages/mac/src/chat/DrivenStrip.tsx` and `packages/mac/src/chat/MuteNotifications.tsx`
 - `packages/mac/e2e/external-agents.spec.ts` and `external-card.spec.ts`
 - `packages/companion/app/agents.tsx`
+- `src/shared/agent-mute.ts`
 
 Remove these lines:
 
@@ -471,6 +475,7 @@ Remove these lines:
 - `packages/mac/src/dialogs/Settings.tsx`: the import and the `external` pane. `packages/mac/src/dialogs/settings-index.ts`: the `external` pane entry (line 20) and the `// External agents` block of search rows: `rows('external', …)` with Let other agents connect, Pause all agents and MCP URL; the groups Connect an agent, Connected agents and Activity, each with its `rows('external', …)`. `packages/mac/src/lib/settings-search.ts`: `'external'` in `SettingsPane`. `packages/mac/src/views/ChatView.tsx`: `DrivenStrip` and its line.
 - `packages/companion/app/settings.tsx`: the External agents row and `supportsAgents`. `packages/companion/lib/link/calls.ts`: the `external*` calls. `packages/companion/lib/link/demo/transport.ts`: the `external.*` cases.
 - `docs/parity.md`: the `external.*` rows.
+- The mute: `agentMutes` and its `agent_mutes` action in `src/core/work-store.ts`, `store.ts` and `known-actions.ts`. `mutedByAgent` in `src/core/triage/facts.ts`, with its uses in `notify.ts` and the phone's `host.ts` and `views.ts` (`hushed` in `protocol.ts`, `packages/companion/lib/triage.ts` and `app/(tabs)/chats.tsx`), and `isHushed` in the Mac's `attention-model.ts` with `hushedRow`. The mute of a plugin is the same one: `mutedUntil`, `muteUntil` and `mutes` in `src/plugins/plugins.ts`, and `MuteNotifications` in `packages/mac/src/plugins/PluginStrip.tsx`.
 - `tests/mac-settings-search.test.ts`: the `external` line in `PANE_SOURCES`. `'Nothing yet'` in `NOT_SETTINGS` can stay.
 
 What stays, harmless with no caller:

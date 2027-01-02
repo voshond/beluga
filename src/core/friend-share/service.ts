@@ -32,7 +32,8 @@ import { SCRATCH_DIR } from '../../shared/scratch-dir.js';
 import { type AnyShareMsg, HISTORY_TEXT, HISTORY_TEXT_LONG, type ShareMsg, type WhaleMsg, historyPageOf, isWhaleMsg } from './protocol.js';
 import { whalesOf } from './whales.js';
 import { THIS_COMPUTER } from '../../shared/assistant.js';
-import { ATTACHMENT_SHARE } from '../attachment-share.js';
+import { ATTACHMENT_SHARE, withLegacyLinks } from '../attachment-share.js';
+import { openLinkedImage } from '../linked-images.js';
 import type { SyncStore } from '../../net/mesh/account-sync.js';
 import type { ShareLedger } from '../sync/ledger.js';
 import { OWN_CHANNEL } from '../sync/own.js';
@@ -495,6 +496,42 @@ export class FriendShares implements FriendSharing {
     this.resync();
   }
 
+  /**
+   * A friend's identity moved (BLG-1911; the mesh checked both signatures): what you share with them, and
+   * they with you, goes on under the new id with the same rights. Theirs under the new id already stays.
+   */
+  movePeer(from: string, to: string): void {
+    if (from === to || to === this.opts.mesh.peerId) return;
+    const rename = (p: string): string => (p === from ? to : p);
+    this.courier.movePeer(from, to);
+    this.knocks.movePeer(from, to);
+    for (const map of [this.outgoing, this.incoming, this.handoffsOut, this.handoffsIn, this.checksOut, this.checksIn]) for (const [id, p] of map) if (p === from) map.set(id, to);
+    // Your folders: the ledger tells them, and says so to your other computers.
+    this.ledger.movePeer(from, to);
+    if (Object.values(this.grants).some((byPeer) => byPeer[from]) || this.sent[from]) {
+      this.grants = Object.fromEntries(Object.entries(this.grants).map(([id, { [from]: old, ...rest }]) => [id, old && !rest[to] ? { ...rest, [to]: old } : rest]));
+      for (const s of Object.values(this.sent[from] ?? {})) for (const ws of s.ws) this.setMember(ws, from, undefined);
+      // What went to the old id is sent again: this computer can't know what they have under the new one.
+      const { [from]: _sent, ...sent } = this.sent;
+      this.sent = sent;
+      this.saveOwn();
+      this.publishGrants();
+      this.resync();
+    }
+    const theirs = Object.values(this.received).some((p) => p.owner === from || p.members.some((m) => m.peerId === from));
+    if (!theirs && !Object.values(this.friendFolders).some((f) => f.owner === from)) return;
+    const gone = Object.values(this.received).filter((p) => p.owner === from).flatMap((p) => p.worktrees.map((w) => w.id));
+    const keyed = <T extends { readonly owner: string }>(all: Record<string, T>, id: (x: T) => string): Record<string, T> =>
+      Object.fromEntries([...Object.values(all)].sort((a, b) => Number(b.owner === from) - Number(a.owner === from)).map((x) => [keyOf(rename(x.owner), id(x)), { ...x, owner: rename(x.owner) }]));
+    this.received = Object.fromEntries(Object.entries(keyed(this.received, (p) => p.id)).map(([key, p]) => [key, { ...p, members: p.members.map((m) => ({ ...m, peerId: rename(m.peerId) })) }]));
+    this.friendFolders = keyed(this.friendFolders, (f) => f.name);
+    this.folderAt = Object.fromEntries(Object.entries(this.folderAt).map(([key, at]) => (key.startsWith(`${from}/`) ? [`${to}/${key.slice(from.length + 1)}`, at] : [key, at])));
+    for (const id of gone) this.dispatch({ type: 'shared_remove', owner: from, id });
+    this.publishReceived(true);
+    this.publishFolders();
+    this.saveReceived();
+  }
+
   private setMember(wsId: string, peerId: string, role: WsRole | undefined): void {
     if (this.state.members[wsId]?.[peerId] === role) return;
     this.dispatch({ type: 'member_set', id: wsId, peerId, ...(role ? { role } : {}) });
@@ -631,7 +668,7 @@ export class FriendShares implements FriendSharing {
     const ids = new Set(live.map((l) => l.id));
     return historyFor([...saved.filter((l) => !ids.has(l.id)), ...live], channel, (id) => peerName(state, id), Number.MAX_SAFE_INTEGER, max)
       .filter((h) => h.text.trim())
-      .map((h) => ({ from: h.from.slice(0, 120), text: h.text.slice(0, max), ts: Math.max(0, Math.floor(h.ts)), byAgent: h.byAgent }));
+      .map((h) => ({ from: h.from.slice(0, 120), text: withLegacyLinks(h.text).slice(0, max), ts: Math.max(0, Math.floor(h.ts)), byAgent: h.byAgent }));
   }
 
   /** Scrolling back in a friend's worktree: ask its owner for the page before what you have. */
@@ -900,10 +937,13 @@ export class FriendShares implements FriendSharing {
     const guestAgent = body.kind === 'agent_event' && mine && !m.as && session.sharing.agentMayWrite(from, body.channel, body.requester);
     if (body.kind === 'agent_event' && !theirs && !guestAgent) return;
     if (body.kind === 'fs_list' || body.kind === 'fs_read' || body.kind === 'fs_fetch' || body.kind === 'fs_search' || body.kind === 'ws_diff' || body.kind === 'fs_tree' || body.kind === 'fs_put' || body.kind === 'fs_op' || body.kind === 'fs_chunks') {
+      openLinkedImage(session, from, body);
       if (body.kind === 'ws_diff') {
         if (!mine) return;
       } else if (!this.sharedWith(body.share, from) || !this.isPrivateShare(body.share)) {
-        // Only what's shared with them by name: never a folder you share with a room.
+        // Only what's shared with them by name: never a folder you share with a room. Said, so their screen doesn't wait for it.
+        const kind = body.kind === 'fs_list' ? 'fs_list_result' : body.kind === 'fs_read' ? 'fs_read_result' : body.kind === 'fs_fetch' ? 'fs_chunk' : undefined;
+        if (kind) this.courier.send(from, { k: 'body', b: { kind, reqId: body.reqId, ok: false, error: 'That folder is not shared with you' } }, { reliable: false });
         return;
       } else if (this.relay?.forward(from, body, frameId)) {
         // Kept on another computer of yours (or answered first there): passed there (BLG-1485).

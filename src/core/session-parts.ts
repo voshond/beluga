@@ -1,3 +1,8 @@
+import { codexRolloutOf } from '../agent/imports/codex.js';
+import { claudeTranscriptFile } from './agent-term-sync.js';
+import { savedChatTokens } from './low-bandwidth/large-chat.js';
+import { pluginsOf } from '../plugins/registry.js';
+import { pluginToolsFor } from '../plugins/tools.js';
 import type { AskOwner } from '../external/adapters/mcp-tools.js';
 import { externalOf } from '../external/registry.js';
 import { TransferRegistry } from './transfer/registry.js';
@@ -252,6 +257,20 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
           ? {
               runtimeStatus: async (only?: readonly string[]) => (await import('../agent/runtime/registry.js')).runtimeStatuses({ signInEnv: (id) => subscriptions.defaultEnv(id), ...(only ? { only } : {}) }),
               signInCommand: async (id: string, its?: Readonly<Record<string, string>>) => (await import('../agent/runtime/registry.js')).signInCommand(id, its),
+              // Beluga brings Claude Code itself: signing in waits for it (its download may still run, or have failed at the start).
+              agentReady: async (id: string) => (id === 'claude' ? (await import('../agent/claude-code.js')).claudeCodeReady() : undefined),
+              agentSignIns: async (signedIn: () => Promise<unknown>) => {
+                const [{ AgentSignIns }, { live }, registry] = await Promise.all([import('../machines/agent-install/sign-in.js'), import('../machines/setup.js'), import('../agent/runtime/registry.js')]);
+                return new AgentSignIns({ how: registry.inAppSignIn, spawn: (file, args) => live(file, args, {}), signedIn: async () => (registry.forgetAgent(), signedIn()) });
+              },
+              agentInstalls: async (installed: (id: string) => Promise<unknown>) => {
+                const [{ AgentInstalls }, registry] = await Promise.all([import('../machines/agent-install/installer.js'), import('../agent/runtime/registry.js')]);
+                return new AgentInstalls({
+                  find: async (id) => registry.agentProgram(id),
+                  listed: async (id) => registry.listedInstall(id),
+                  installed: async (id) => (registry.addInstalled(id), installed(id)),
+                });
+              },
             }
           : opts.alsoRuntimes?.some((r) => r.status)
             ? { runtimeStatus: (only?: readonly string[]) => Promise.all(opts.alsoRuntimes!.filter((r) => r.status && (!only || only.includes(r.id))).map(async (r) => ({ id: r.id, ...(await r.status!()) }))) }
@@ -351,6 +370,13 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       },
       ...(opts.movedGraceMs !== undefined ? { movedGraceMs: opts.movedGraceMs } : {}),
       refreshUsage: () => session.refreshUsage(),
+      connectionFailed: (channel) => session.connectionFailed(channel),
+      savedSize: async (channel) => {
+        const ws = channel.startsWith('ws:') ? opts.workspaces?.find(channel.slice(3)) : undefined;
+        if (!ws?.sessionId) return undefined;
+        const file = claudeTranscriptFile(ws.sessionDir ?? ws.path, ws.sessionId) ?? (await codexRolloutOf(ws.sessionId));
+        return file ? savedChatTokens(file) : undefined;
+      },
       canEditIn: (peerId, channel) => invites.canEditIn(peerId, channel),
       // Claude's gh works on origin's repository, as Beluga does: a fork's own, not the original (yours win when set).
       envFor: (channel, dir) => {
@@ -381,6 +407,10 @@ export function createSessionParts(session: Session, opts: SessionOptions): Sess
       },
       sentinel: (channel, from, member, requestId) => (coverHereOf(session)?.engine.runsIn(channel) ? coverHereOf(session)!.engine : sentinelOf(session))?.forRun(channel, from, member, turnOf(requestId)),
       sentinelRights: (channel, requestId) => sentinelOf(session)?.rightsOf(channel, turnOf(requestId)),
+      pluginTools: () => {
+        const plugins = pluginsOf(session);
+        return plugins && pluginToolsFor(plugins);
+      },
       shareFolders: () => ({
         myShares: () => session.myShares,
         shareFolder: (dir, writable, only, o) => session.shareFolder(dir, writable, only, o.sync ? { sync: true } : {}),

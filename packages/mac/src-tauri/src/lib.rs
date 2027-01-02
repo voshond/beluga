@@ -23,16 +23,22 @@ mod factory_lock;
 mod focus;
 mod frame;
 mod i18n;
+#[cfg(target_os = "macos")]
+mod keyboard_layout;
+mod list_keys;
 mod media_access;
 mod menu;
 mod native_menu;
 #[cfg(windows)]
 mod page_failed;
 mod pinch;
+mod plugin_files;
 mod popup;
 #[cfg(target_os = "macos")]
 mod power;
+mod presence;
 mod privacy;
+mod quiet;
 mod quit;
 mod remote;
 mod rename;
@@ -193,46 +199,6 @@ fn set_tray_presence(app: tauri::AppHandle, presence: Option<menu::TrayPresence>
     requests::set_presence(&app, presence);
 }
 
-#[cfg(target_os = "macos")]
-#[link(name = "CoreGraphics", kind = "framework")]
-extern "C" {
-    fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
-}
-
-/// Seconds since you last used the keyboard, mouse or trackpad anywhere on the Mac (for Away
-/// when idle); `None` where the system can't say.
-#[tauri::command]
-fn system_idle_seconds() -> Option<f64> {
-    #[cfg(target_os = "macos")]
-    {
-        // The combined session state (0) and any input event (all bits set): what macOS itself
-        // uses for idle time. SAFETY: a pure query with plain-number arguments.
-        let secs = unsafe { CGEventSourceSecondsSinceLastEventType(0, u32::MAX) };
-        secs.is_finite().then_some(secs)
-    }
-    // Windows: the last input anywhere in this session, against the time since it started (both
-    // wrap after 49 days, together). SAFETY: a struct of the size the call is told, and a pure query.
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::System::SystemInformation::GetTickCount;
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-        let mut info = LASTINPUTINFO {
-            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
-            dwTime: 0,
-        };
-        if unsafe { GetLastInputInfo(&mut info) } == 0 {
-            return None;
-        }
-        let ms = unsafe { GetTickCount() }.wrapping_sub(info.dwTime);
-        Some(f64::from(ms) / 1000.0)
-    }
-    // Linux: X11 and Wayland each keep it to themselves; nothing reliable to ask.
-    #[cfg(not(any(target_os = "macos", windows)))]
-    {
-        None
-    }
-}
-
 /// "Beluga · 2 waiting for you · 3 new · 1 Claude working", leaving out what's zero.
 fn tray_tip(waiting: u32, working: u32, unread: u32) -> String {
     let mut parts = vec!["Beluga".to_string()];
@@ -272,6 +238,7 @@ fn focus_window(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    daemon::since_opened();
     // Beluga Pre: its own home and channel, before anything reads them (BLG-1649).
     channel::apply_env();
     // The quiet relaunch after an update installed while you were away: no window, no focus.
@@ -348,7 +315,8 @@ pub fn run() {
             window_ctl::edit_keys,
             set_vibrancy,
             take_pending_links,
-            system_idle_seconds,
+            presence::system_idle_seconds,
+            presence::computer_presence,
             sounds::sound_install,
             sounds::sound_prune,
             sounds::sound_play_system,
@@ -377,6 +345,10 @@ pub fn run() {
             export::save_image,
             clipboard_image::copy_image_data
         ]))
+        // Your plugins' mods: the only scripts besides the app's own that its window may run.
+        .register_uri_scheme_protocol(plugin_files::SCHEME, |_ctx, request| {
+            plugin_files::answer(&daemon::beluga_home(), request.uri().path())
+        })
         .manage(quit::Quitting::default())
         .manage(updater::Updates::default())
         .manage(requests::TrayState::default())
@@ -437,11 +409,14 @@ pub fn run() {
             voice_pill::voice_pill_listening,
             voice_pill::voice_pill_copy,
             voice_pill::voice_pill_hide,
+            voice_pill::voice_pill_history,
+            voice_pill::voice_pill_settings,
             voice_pill::voice_pill_paste,
             call_overlay::set_call_overlay,
             call_overlay::call_overlay_state,
             audio_name::name_audio_sessions,
-            system_idle_seconds,
+            presence::system_idle_seconds,
+            presence::computer_presence,
             take_pending_links,
             focus_window,
             remote::client_config,
@@ -573,12 +548,6 @@ pub fn run() {
                     }
                 }
             }
-            // Start Beluga's daemon right away, so the window has something to show (never in server mode).
-            if run_here {
-                tauri::async_runtime::spawn(async move {
-                    let _ = daemon::ensure(&handle, &[]).await;
-                });
-            }
             updater::start(app.handle());
             // Start Beluga when you sign in: on by default (once), and kept pointing at this copy.
             std::thread::spawn(sign_in::start);
@@ -612,6 +581,16 @@ pub fn run() {
         })
         .build(context)
         .expect("Beluga couldn't start");
+
+    // Start Beluga's daemon right away, while the window is still being made (`run` makes it, then
+    // calls `setup`): making a web view takes a while on Windows. A second Beluga never gets here,
+    // the single-instance plugin has ended it in `build`. Never in server mode.
+    if run_here {
+        let handle = app.handle().clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = daemon::ensure(&handle, &[]).await;
+        });
+    }
 
     app.run(|app, event| match event {
         // Clicking the Dock icon brings the window back.

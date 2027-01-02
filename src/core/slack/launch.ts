@@ -7,7 +7,8 @@ import { computerName } from '../computer-name.js';
 import { belugaHome } from '../home.js';
 import { watchNetwork } from '../network.js';
 import type { Session } from '../session.js';
-import { type Action, type LogItem, type Store, busyChannels, workEnded } from '../store.js';
+import { type Action, type LogItem, type Store, busyChannels, whenProjectsLoaded, workEnded } from '../store.js';
+import type { PullRequest } from '../work-store.js';
 import type { Workspace } from '../../workspaces/types.js';
 import { familyIds } from '../threads/family.js';
 import { type EndingDeps, type Leaving, SlackEndings } from './endings.js';
@@ -21,9 +22,12 @@ import { ownWorkOf } from '../../machines/own-work.js';
 import type { Mesh } from '../../net/mesh/mesh.js';
 import { slackFile } from './files.js';
 import { findKeys } from '../../shared/key-detect.js';
-import { SlackTurns, answerOf, asksForReply, chatTranscript, endReply, openLink, shipLine, toMrkdwn } from './report.js';
+import { SLACK_DONE_MAX, SlackTurns, answerOf, asksForReply, chatTranscript, endReply, openLink, shipLine, toMrkdwn, withPrs } from './report.js';
 import { type SlackNet, SlackService } from './service.js';
 import { existsSync } from 'node:fs';
+import { demoSlack } from './demo-slack.js';
+import { SlackWeb } from './web.js';
+import { launchSlackWhales } from './whales/launch.js';
 import { deviceId } from '../../companion/devices.js';
 import { currentAsker, runAsAsker } from '../client-context.js';
 import { machinesOf } from '../../machines/registry.js';
@@ -37,8 +41,8 @@ import type { MentionRef, SlackMine } from './protocol.js';
 /**
  * Start the Slack bot for the daemon (docs/slack.md): its tokens from ~/.beluga/slack.json, the
  * friends network for passing mentions on (when it's on), your computers for picking where one
- * starts, worktrees for the work, and the thread for what happened. The demo keeps it off: it has
- * no Slack.
+ * starts, worktrees for the work, and the thread for what happened. The demo's Slack is a pretend one
+ * (demo-slack.ts).
  */
 
 /** Reports remembered as sent (one per run's end, per approval, per question). */
@@ -90,11 +94,18 @@ export function launchSlack(host: { readonly session: Session; readonly store: S
   const turns = new SlackTurns(KEEP_SENT);
   // This Beluga is a factory: its members' mentions run here (factory-mentions.ts).
   const factory = host.demo || !existsSync(path.join(belugaHome(), 'factory', 'factory.json')) ? undefined : factorySlack(session, turns);
-  const service = new SlackService({
+  // The demo's Slack answers without the network.
+  const demo = host.demo ? demoSlack() : undefined;
+  // A factory's whales are its members', so none has a Slack user from there.
+  const whales = factory ? undefined : launchSlackWhales({ session, store, demo, slack: () => service.here(), sendOwn: (channel, payload, to) => void mesh?.sendOwn(channel, payload, to) });
+  const service: SlackService = new SlackService({
+    ...(demo ? { seed: demo.seed, web: (token: string) => new SlackWeb(token, demo.web), connect: demo.connect } : {}),
+    ...(whales ? { whales: whales.port } : {}),
     dispatch: (action) => store.dispatch(action),
     file: host.demo ? null : slackFile(belugaHome()),
     net,
     projects,
+    origins: () => Object.fromEntries(store.getState().projects.filter(isRealProject).flatMap((p) => (p.origin ? [[p.name, p.origin]] : []))),
     start: async (project, brief, ask, msg, where) => {
       const ctl = session.workspaces;
       const p = store.getState().projects.find((x) => x.name === project && isRealProject(x));
@@ -152,9 +163,11 @@ export function launchSlack(host: { readonly session: Session; readonly store: S
   });
 
   const onSlack = (from: string, payload: unknown): void => service.heardFriend(from, payload);
-  const onOwn = (e: { readonly from: string; readonly channel: string; readonly payload: unknown }): void => void service.heardOwn(e.from, e.channel, e.payload);
+  const onOwn = (e: { readonly from: string; readonly channel: string; readonly payload: unknown }): void => void (whales?.service.heardOwn(e.channel, e.payload) || service.heardOwn(e.from, e.channel, e.payload));
   const onSibling = (e: { readonly address: string; readonly up: boolean }): void => {
-    if (e.up) service.sibling(e.address);
+    if (!e.up) return;
+    service.sibling(e.address);
+    whales?.service.sibling(e.address);
   };
   const unwatch = watchNetwork(session, (svc) => {
     if (mesh) {
@@ -181,6 +194,7 @@ export function launchSlack(host: { readonly session: Session; readonly store: S
   // Nobody at a factory can answer for a member, so nothing is asked there.
   const offEndings = factory ? undefined : session.workspaces?.setEndSummaries(endSummaries(session, service, endings));
   service.start();
+  whales?.start();
   const offResume = whenProjectsLoaded(store, () => endings.resume((leaving) => leaveAgain(session, leaving)));
   return () => {
     offResume();
@@ -194,6 +208,7 @@ export function launchSlack(host: { readonly session: Session; readonly store: S
       mesh.off('own', onOwn);
       mesh.off('sibling', onSibling);
     }
+    whales?.stop();
     service.stop();
     if (factory) attachFactoryExtension(session, undefined, 'slack');
     all.delete(session);
@@ -239,7 +254,8 @@ function endingDeps(session: Session, store: Store, service: SlackService, linkO
     read: (chat) => familyTranscript(session, store, chat),
     write: async (job) => {
       const written = await session.slackSummary(`${job.lead}\n\n${job.content}`).catch(() => undefined);
-      return toMrkdwn(safeAnswer(written ?? '') || job.lead);
+      // The lead is Slack's markup already.
+      return withPrs(toMrkdwn(safeAnswer(written ?? '')) || job.lead, prsOf(store, job.chat, everyWorkspace(session)));
     },
     post: (job) => {
       const link = job.leaving?.how === 'delete' ? undefined : linkOf(job.chat);
@@ -285,17 +301,6 @@ function leaveAgain(session: Session, { id, how, told }: Leaving): Promise<unkno
   return how === 'archive' ? ctl.archive(id, false, { quiet: true }) : ctl.remove(id, { quiet: true, told });
 }
 
-/** Run `then` once, when the projects are in. → stop. */
-function whenProjectsLoaded(store: Store, then: () => void): () => void {
-  if (store.getState().projectsLoaded) return then(), () => undefined;
-  const off = store.subscribe(() => {
-    if (!store.getState().projectsLoaded) return;
-    off();
-    then();
-  });
-  return off;
-}
-
 /** A chat's work with its threads', oldest first: from the log, and from disk for what isn't open now. */
 function familyTranscript(session: Session, store: Store, chat: string): string {
   const id = chat.slice(3);
@@ -305,6 +310,17 @@ function familyTranscript(session: Session, store: Store, chat: string): string 
   const known = new Set(live.map((l) => l.id));
   const saved = ids.flatMap((x) => session.workspaces?.savedHistory(x) ?? []).filter((l) => !known.has(l.id));
   return chatTranscript([...saved, ...live].sort((a, b) => a.ts - b.ts), channels);
+}
+
+/** At most this many pull requests are linked under a summary. */
+const PRS_SHOWN = 3;
+
+/** The pull requests of a chat's work and its threads' (one that was closed isn't its result). */
+function prsOf(store: Store, chat: string, all: readonly Workspace[]): PullRequest[] {
+  const { prs } = store.getState();
+  const id = chat.slice(3);
+  const found = [id, ...familyIds(all, id)].flatMap((x) => prs[x] ?? []).filter((p) => p.state !== 'CLOSED');
+  return [...new Map(found.map((p) => [p.url, p])).values()].slice(0, PRS_SHOWN);
 }
 
 /** What reportBack needs from the daemon besides the store. */
@@ -371,7 +387,8 @@ function reportBack(store: Store, service: SlackService, turns: SlackTurns, deps
       return;
     }
     void service.reactions.set(msg, end);
-    void service.report(chat, endReply(end === 'done' ? 'done' : 'error', safeAnswer(answer), deps.linkOf(chat), service.ownerName()));
+    const text = endReply(end === 'done' ? 'done' : 'error', safeAnswer(answer), deps.linkOf(chat), service.ownerName(), SLACK_DONE_MAX);
+    void service.report(chat, end === 'done' ? withPrs(text, prsOf(store, chat, allWorkspaces(store))) : text);
   };
   /**
    * A run ended somewhere under a chat whose first summary waits: send it once nothing there works.

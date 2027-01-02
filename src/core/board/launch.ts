@@ -45,13 +45,16 @@ import { PlanDecisions } from '../plans/decisions.js';
 import { roleAgent } from '../plans/model.js';
 import { AutopilotStandIn } from '../autopilot/stand-in.js';
 import { launchTeam } from '../team/launch.js';
+import { trackerRec } from '../team/tracker-key.js';
 import { BRAKE_WINDOW_MS, TeamBoardSync } from '../team/board-sync.js';
 import { TeamAssign } from '../team/assign.js';
 import { TeamContext } from '../team/context-share.js';
 import { TeamKnocks } from '../team/knock.js';
+import { ProjectKeys, TeamInvites } from '../team/project-invites.js';
 import { TeamPlans } from '../team/plan-share.js';
 import { attachTeamEnv } from '../team/env-registry.js';
 import { TeamEnv } from '../team/env-share.js';
+import { PluginTeamPart } from '../../plugins/team/team-part.js';
 import { envRecord } from '../../shared/env-vars.js';
 import { blackbox } from '../blackbox/recorder.js';
 
@@ -183,12 +186,13 @@ export function launchBoard(host: BoardHost): () => void {
   });
   attachAfterDeploy(session, afterDeploy);
   afterDeploy.start();
-  // Two-way sync with Linear or Jira, per project. The demo has pretend ones and keeps keys in memory only;
-  // BELUGA_LINEAR_API and BELUGA_JIRA_API point the real ones at a fake tracker.
+  // Two-way sync with Linear, Jira or YouTrack, per project. The demo has pretend ones and keeps keys in memory only;
+  // BELUGA_LINEAR_API, BELUGA_JIRA_API and BELUGA_YOUTRACK_API point the real ones at a fake tracker.
   const linearBase = belugaEnv('LINEAR_API');
   const jiraBase = belugaEnv('JIRA_API');
-  const pretend = host.demo ? { linear: demoTracker('linear'), jira: demoTracker('jira') } : undefined;
-  const sync = new TaskSync({ store, board, ...(pretend ? { file: null, provider: (kind) => pretend[kind] } : {}), ...(linearBase ? { linear: { base: linearBase } } : {}), ...(jiraBase ? { jira: { base: jiraBase } } : {}) });
+  const youtrackBase = belugaEnv('YOUTRACK_API');
+  const pretend = host.demo ? { linear: demoTracker('linear'), jira: demoTracker('jira'), youtrack: demoTracker('youtrack') } : undefined;
+  const sync = new TaskSync({ store, board, ...(pretend ? { file: null, provider: (kind) => pretend[kind] } : {}), ...(linearBase ? { linear: { base: linearBase } } : {}), ...(jiraBase ? { jira: { base: jiraBase } } : {}), ...(youtrackBase ? { youtrack: { base: youtrackBase } } : {}) });
   attachSync(session, sync);
   sync.start();
   // Plans: drafted in a conversation, approved onto the board, run milestone by milestone.
@@ -263,13 +267,20 @@ export function launchBoard(host: BoardHost): () => void {
     tell: (channel, text) => void session.askOwnClaude(text, channel, false, false),
   });
   // Team boards: friends on the same GitHub repository keep one board (core/team), once both say yes.
+  const projectKeys = new ProjectKeys(host.demo ? null : dir);
   const stopTeam = launchTeam({
     session,
     store,
     dir: host.demo ? null : dir,
     repoOf: async (id) => (host.demo ? (projectOf(id) ? demoRepo(projectOf(id)!.name) : undefined) : session.workspaces?.mainSync.githubRepo(id)),
+    // And friends whose board syncs with the same Linear team, Jira or YouTrack project (BLG-1942).
+    trackerOf: (id) => {
+      const tracked = sync.tracked(id);
+      return tracked && trackerRec(tracked);
+    },
     // Friends on the same Plastic repository too.
     plasticOf: async (id) => (host.demo ? undefined : session.workspaces?.manager.plasticTeamRepo(id)),
+    invitedOf: (id) => projectKeys.of(id),
     notify: (e) => session.notifier.notify(e),
     toast: (text, level) => session.toast(text, level),
     parts: (team) => {
@@ -314,7 +325,7 @@ export function launchBoard(host: BoardHost): () => void {
         log: (line) => blackbox.record('log', line),
       });
       attachTeamEnv(session, teamEnv);
-      return [teamSync, new TeamAssign(team, { board, sync: teamSync, dir: teamDir }), teamPlans, new TeamContext(team, board), knocks, teamEnv];
+      return [teamSync, new TeamAssign(team, { board, sync: teamSync, dir: teamDir }), teamPlans, new TeamContext(team, board), knocks, teamEnv, new TeamInvites(team, projectKeys), new PluginTeamPart(team, session)];
     },
   });
   let stopSeed = (): void => undefined;

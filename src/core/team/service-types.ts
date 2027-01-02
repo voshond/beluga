@@ -44,10 +44,10 @@ export interface TeamMesh {
   /** Your computers, this one first. */
   ownDevices?(): ReadonlyArray<{ readonly address: string; readonly self: boolean; readonly linked: boolean }>;
   on(event: 'team', fn: (from: string, payload: unknown) => void): unknown;
-  on(event: 'link', fn: (peerId: string) => void): unknown;
+  on(event: 'link' | 'can', fn: (peerId: string) => void): unknown;
   on(event: 'own', fn: (m: OwnMessage) => void): unknown;
   off(event: 'team', fn: (from: string, payload: unknown) => void): unknown;
-  off(event: 'link', fn: (peerId: string) => void): unknown;
+  off(event: 'link' | 'can', fn: (peerId: string) => void): unknown;
   off(event: 'own', fn: (m: OwnMessage) => void): unknown;
 }
 
@@ -58,8 +58,12 @@ export interface TeamDeps {
   readonly dir: string | null;
   /** A project's GitHub repository, from its origin remote. */
   readonly repoOf: (projectId: string) => Promise<GitHubRepo | undefined>;
+  /** The tracker project a board syncs with, as a team's key and name (tracker-key.ts, BLG-1942). None: it doesn't sync. */
+  readonly trackerOf?: (projectId: string) => { readonly key: string; readonly label: string } | undefined;
   /** A Plastic project's repository as a key and a name (none: not a Plastic project). */
   readonly plasticOf?: (projectId: string) => Promise<{ readonly key: string; readonly label: string } | undefined>;
+  /** A project's key from an invitation (project-invites.ts): its team's, while it has one, before its repository's. */
+  readonly invitedOf?: (projectId: string) => { readonly key: string; readonly label: string } | undefined;
   readonly notify?: (e: NoticeEvent) => void;
   readonly toast?: (text: string, level: 'info' | 'success' | 'warn' | 'error') => void;
   /** Someone on a team of yours asked to be friends (BLG-510): shown like a friend request from a room. */
@@ -77,10 +81,12 @@ export interface TeamDeps {
 /** One pair of teammates on one project of this computer: the id both Macs use for it. */
 export interface TeamLink {
   readonly id: string;
+  /** Its other ids (BLG-1907): it was saved more than once, and they may still use one of these. */
+  readonly also?: readonly string[];
   readonly peerId: string;
   /** This computer's project with the team's repository. */
   readonly projectId: string;
-  /** The repository's key (fingerprint.ts): the same on every computer of yours that has it. */
+  /** The repository's key (fingerprint.ts), or the tracker project's (tracker-key.ts): the same on every computer of yours that has it. */
   readonly repo: string;
   /** Their project's name on their Mac (their Claude's requests name it). */
   readonly theirProject: string;
@@ -113,12 +119,18 @@ export type TeamRoute = 'here' | 'siblings' | { readonly to: string };
 export interface TeamPart {
   /** A link formed (or was there at start): catch up with that teammate. */
   joined?(link: TeamLink, fresh: boolean): void;
+  /** What was kept under link id `from` is this link's now: two were merged, or they use another of its ids. */
+  relinked?(from: string, link: TeamLink): void;
   /** A link went (someone left). */
   left?(link: TeamLink): void;
   /** The projects whose board your own computers keep in step now, teamed or not: project id → repository (BLG-1901). */
   ownBoards?(projects: ReadonlyMap<string, string>): void;
+  /** A teammate's identity moved (BLG-1911): what's kept under `from` is `to`'s. Told again at each start: it does nothing the second time. */
+  movePeer?(from: string, to: string): void;
   /** A teammate's Mac came online. */
   linkUp?(peerId: string): void;
+  /** A teammate's Beluga says it does more than a moment ago: what it couldn't take on `linkUp` it may now. */
+  canMore?(peerId: string): void;
   /** A message this part handles; true when it took it. */
   receive?(from: string, m: TeamMsg): boolean;
   /** Which computer of yours should take this message (undefined: not this part's, or this one). */

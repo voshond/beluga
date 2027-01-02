@@ -16,6 +16,7 @@ fn main() {
             "set_vibrancy",
             "take_pending_links",
             "system_idle_seconds",
+            "computer_presence",
             "sound_install",
             "sound_prune",
             "sound_play_system",
@@ -60,6 +61,7 @@ fn pe_checksum() {
 /// The desktop widgets' reload (src/widgets.rs): WidgetCenter is Swift only, so a tiny Swift file
 /// (packages/mac/widgets/WidgetShim.swift) becomes a static library linked here. Without swiftc
 /// (not a Mac, no Xcode tools) Beluga builds without it and widgets redraw on their own schedule.
+#[allow(clippy::disallowed_methods)] // A Mac's build tools, never the app.
 fn widgets_shim() {
     println!("cargo:rustc-check-cfg=cfg(widgets_shim)");
     let shim = std::path::Path::new("../widgets/WidgetShim.swift");

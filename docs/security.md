@@ -85,7 +85,7 @@ Claude Code asks Beluga before every step it takes, so the rules above are check
 On Linux, runs that keep your home private (a friend's task below Full trust, an external agent below Full trust, and quick side calls) start with Codex's minimal system-tool reads and explicit grants for the run's folders and your git config. Other user folders stay unreadable. This also keeps read-only shared folders usable: Codex 0.164's Linux sandbox cannot reopen them beneath a denied home directory. Beluga omits redundant nested masks while retaining secret denials inside readable shared folders. Tool-free side calls skip project instruction files, using only the instructions supplied with the call. Your own runs and other platforms keep their existing baseline.
 
 - Writes go only to the run's own folders. A plan while it's being made is read only. A project's main folder is read only: a change request in a main-folder chat moves that chat into a new worktree. Syncing main is the exception (any command, any file).
-- A chat with no project has a folder of its own in `~/.beluga/chats`, with its scratch folder. Your own run writes there without asking. It can't write the other files in `~/.beluga`, other chats' folders included, and of those it reads only what was handed over to your agents (`proof` and `scratch`). Codex keeps that also after you approve a command. On Windows' unelevated sandbox it can read them (see below). A project you add from inside that folder keeps its main folder read-only, and a worktree in there keeps its `.git` file. Anyone else's run only reads the folder, and so does a plan while it's being made and a talk between agents. A `.git` file in that folder opens no git folder elsewhere.
+- A chat with no project has a folder of its own in `~/.beluga/chats`, with its scratch folder. Your own run writes there without asking. It can't write the other files in `~/.beluga`, other chats' folders included, and of those it reads only what was handed over to your agents (`proof`, where tasks' files and handed-over files are, and `scratch`). Codex keeps that also after you approve a command. On Windows' unelevated sandbox it can read them (see below). A project you add from inside that folder keeps its main folder read-only, and a worktree in there keeps its `.git` file. Anyone else's run only reads the folder, and so does a plan while it's being made and a talk between agents. A `.git` file in that folder opens no git folder elsewhere.
 - `.env` files, keys and credential stores (`.ssh`, `.aws`, the GitHub CLI's token, the keychains, Beluga's own files in `~/.beluga`, Codex's and Claude's logins) can't be read at all, so no command reaches them however it's written. Templates like `.env.example` are hidden too: the sandbox can't tell them apart. On macOS, where your home is readable, two files in those stores that hold no secret read again: `~/.ssh/known_hosts` and the GitHub CLI's `config.yml` (its token, in `hosts.yml`, stays hidden).
 - Your own run in a worktree may write that worktree's git folders in the main repository's `.git` (its own one under `worktrees/`, and the shared objects and refs), so it can commit and add a worktree. Its hooks and config stay read-only there: nothing it writes makes code run later. Anyone else's run can't write them.
 - A friend's task runs with the network off, without your own Codex MCP servers, plugins, hooks and sub-agents (Codex's multi-agent), and without your environment's tokens. It can never ask to go past the sandbox. Beluga's own tools (the room, the board) still check each call against the friend's limits.
@@ -166,6 +166,40 @@ What was once a person's alone, such as trust, a plan's approval, the phone's ac
 A new API method does not compile until it is classified in `src/external/coverage.ts`.
 
 **What is kept.** Tokens as hashes only, in `~/.beluga/external-agents.json` (0600). Access tokens last 1 hour and stay in memory. Refresh tokens rotate, and a spent one that comes back ends the grant. `~/.beluga/external-audit.jsonl` (0600) has one record per call and decision: agent, tool, class, target, decision, who decided, result, a hash of the arguments and a short summary, never argument values. Beluga has no outside monitoring, so this log is the monitoring.
+
+## Plugins
+
+A plugin ([docs/plugins.md](plugins.md)) is someone else's code in Beluga. There are two kinds.
+
+- **Contained** (styles, sidebar changes, pages). Its pages load from a loopback server under a random key, in a sandboxed frame with no origin of its own. So a page reaches neither the window, nor the daemon's token, nor another plugin's pages or storage. Its policy lets it load its own files and the addresses in its manifest, nothing else. WebRTC is off in its policy and taken out of the page; not every browser engine knows that rule, so count it as a second fence. `openExternal` asks you, unless the manifest names the address. What it asks of Beluga goes through one checked list (`packages/mac/src/plugins/calls.ts`). Its styles are checked first: `@import` and addresses outside its folder are left out, so a style can't report what is on the screen. A backslash is refused too, but in strings of character codes, because an escape can hide an address. No plugin's styles are in the window while the sheet that turns one on is open, and a contained plugin with `chats` has none while an approval waits.
+- **Full trust** (a mod, programs, or the `beluga` permission). It can do what you can do, and the sheet says so before you turn it on.
+
+**Beluga's own parts over a page.** The chat, the toolbar, the menu and the dialog that a page asks for are drawn in the window (`page-parts.tsx`). The page says where and what, and gets back only the id that a person picked: never a chat's words. The chat is always whole and inside the page: a page can't leave only its Allow button on the screen. It takes no click for a third of a second after it came or moved, or after an approval or a question came. A page puts words in the message box, but only you send them, and a contained page can't move the keyboard there. A dialog that a page asks for names the plugin, and never takes the place of one that is open. Only a plugin with `beluga` can add a note to what you send, and the message shows it.
+
+**Files, copy and dictation in a page** (`page-powers.ts`). A page saves, copies or listens only right after your own click or key in it. You pick where a file is saved. While Beluga listens, the window draws its own sign: strings, esc and a check over the page's box (`PageVoice.tsx`), or the pill when that box is not whole on the screen. A page can’t cover either. The page gets the words, never the sound. A file reaches a page only when you drop it there: the page gets its name and what is in it, never its folder. Private files, such as `.env` and keys, are refused.
+
+**Typing into the dictation history over another app** (`src-tauri/src/list_keys.rs`). Off unless you turn the history on (Settings › Voice). While its list is open on the voice pill, the keys you type search it instead of going to the app in front. Beluga holds them as system shortcuts, so it never reads other keys, needs no permission to watch the keyboard, and keeps or logs nothing of what you type. They go back when the list closes: on esc or a pick, when you go to another app or field, after a minute without use, and when the pill stops answering.
+
+**A plugin and a project's team** (`src/plugins/team/`). A plugin with `team` keeps data that teammates get too. Four things hold:
+
+- **Your yes, for each project.** Without it nothing is sent, and what arrives is dropped. Only Beluga's own screens can say it (`plugins.share`): no page, program, agent or other computer reaches it. Teammates hear which plugins you share on that project, never which others you have.
+- **What arrives is checked, and is data.** Each message has a fixed shape and size (`core/team/protocol.ts`), and only the plugin it names reads it, on a project you share it for. As on a team board, teammates are trusted friends: one can claim another's name in what they send. A notification always names the plugin and the person, and there is a limit to how many come.
+- **A program's address** (`program-api.ts`) listens on 127.0.0.1, with a new random token for each program and project. It refuses a request with an `Origin` or another `Host`, so a web page can't use it. The token ends with the program.
+- **A plugin for a teammate** goes only after your click. `.env` files, keys, links and git history stay out. On the other side it takes the place of no plugin that is read from a folder, and it is off. The file comes without a question only when that person was asked for that plugin.
+
+**A program's line to Beluga's tools** (`src/external/plugin-line.ts`) is the one external agents have, with no port to open and no pairing: to turn the plugin on was the yes. It listens on 127.0.0.1 with a new random token for each program and project, and reaches only that project. With `beluga` it acts at Full trust. With only `chats` it acts at Trusted, so its runs ask you. All it does is in the same audit log under its name. A reload ends the tokens, and to turn the plugin off also stops its runs. `chats.start` and `chats.send` of a page go the same way, so they never run a slash command as you.
+
+What holds for both:
+
+- A plugin starts off, and only a person turns it on, in the app. The app sends the list that was on the screen: when the plugin wants something else by then, the daemon refuses. A reload that wants more waits for a new yes, and so does a zip that takes the place of another.
+- **An update** (`src/plugins/updates.ts`) runs new code without a question, for a plugin from a Git clone whose switch is on. The new manifest is read from the fetched commit first: one that wants more waits for a yes, and the old version goes on. Git only fast-forwards, runs no hooks, and moves no folder with changes or commits of its own. In the folder of a contained plugin, Git runs only when the folder's settings name no command. Only the app's own screens can turn the switch on.
+- **Make a Plugin** turns on Beluga's own starter with your click: a page, and your projects' names. Whatever the agent adds after that waits for a yes, as in any plugin.
+- What a plugin kept stays after it is removed, unless you delete it too. A later plugin with the same `id` finds it: remove the data when you don't trust the next one.
+- An agent can add and reload a plugin, and read what one keeps, under your usual approvals. It has no way to turn one on. Friends, external agents, your other computers and a factory's members reach no `plugins.*` action.
+- The window runs scripts from the app itself, and from `beluga-plugin:` (`src-tauri/src/plugin_files.rs`): only files inside the folder of a mod you turned on, by its key. `script-src` names no other address.
+- A zip is checked before a file is written: no path outside, no links, no name twice, at most 5,000 files and 200 MB.
+- Programs get a plain environment: your `PATH`, none of the keys Beluga keeps.
+- **Help › Reload Without Plugins** and `beluga plugins off` work when a plugin breaks the window. A mod that stopped the window as it started is turned off at the next start.
 
 ## Web access
 
@@ -320,6 +354,7 @@ The Antigravity CLI (`agy acp`) asks before its commands, its writes and its MCP
 A friend's whale may run on your computer while theirs is away, once you accepted it ([the pod](sentinel-bots.md#11-shared-with-a-friend), `src/core/friend-share/whales.ts`). A friend wrote what it does, so it is held to what a friend may do here:
 
 - **Nothing before your yes.** The card shows every step, all of what each would run, the project it works in, its limits, its access and what is missing. **Accept** and **Use It** are on the computer only: the phone never has the code, so it tells you and can say no.
+- **Its files are part of the yes.** The definition names each file with the SHA-256 of its content, so **Accept** and **Use It** are to that content. Until then the files wait apart, in `~/.beluga/whale-files-in/`, bounded for each friend and gone after 14 days. The card shows what is in each. A piece whose content doesn't match never counts. Names are checked: a file lands only in the whale's own folder, never through a link. Only the whale's owner says which files go along. A later version goes only of a file they let go; a new one waits for their yes, also with Full trust.
 - **None of your variables.** Its scripts, service calls, sources and triggers get the variables the whale holds itself and the basics (`PATH`, `HOME`, language, temp folder, its time zone). Your shell's, your projects', Settings' and Beluga's connections' stay out. The mark that says so is on the whale itself, not only in the list of shares: without the list it runs nothing.
 - **Its agent steps are a friend's request.** They run through the gateway (`TaskServer.runHere`) with your trust in that friend, your capabilities and rules, the approval cards, the folder limits and the scrubbed environment. When a step needs a yes and nobody is there, the run is left for their computer. Its Pod tools reach that one whale only. It gets no Beluga tools, no board and no threads.
 - **No secrets by file.** A script or a command that names a credential file is refused.
@@ -339,7 +374,7 @@ A script step you accepted runs as you, as a command from a friend you approved 
 
 A clone is a one-time message with the whale's definition ([the pod](sentinel-bots.md#clone), `src/core/sentinel/clone.ts`).
 
-- **Nothing of the giver's by accident.** No variable's value, file, run, number, chat or learned fact is in it. Email addresses, the giver's name, home paths and long numbers are taken out, and shown to the giver first. A step with a key in it isn't sent. The finder knows patterns, not meaning, so the sheet shows every step.
+- **Nothing of the giver's by accident.** No variable's value, run, number, chat or learned fact is in it. Its files go only as the sheet lists them: never a secret, a file with a key in it or a link, and without the same private details. Email addresses, the giver's name, home paths and long numbers are taken out, and shown to the giver first. A step with a key in it isn't sent. The finder knows patterns, not meaning, so the sheet shows every step.
 - **Nothing before a yes, and nothing runs after it.** The friend's card shows all of each step. An accepted clone sleeps until its new owner wakes it.
 - **It is then theirs in full.** Unlike a mirrored whale, it uses their variables and their sign-ins, with no friend's limits: that is what makes it their own. So the yes is given on the computer, where all of it shows, never on the phone.
 
@@ -589,6 +624,17 @@ state that this member's app is sent, and lets a send through by the rule of a m
 member can't see and one that doesn't exist have the same answer. The message is marked as an agent's: it is
 no message of the member's own hand, so it gives the agent there no way to the member's computer and changes no
 settings, archives nothing and moves no work. The factory takes who sent it from the link, never from the message, and counts the limits itself.
+
+**Keys for whales that answer while your computers are off.** One switch, off at first
+(`sentinel.setCoverTalk`: refused to agents, phones and outside tools), gives the factory that covers for
+a member the connections of their whales: bot tokens, a Linear key, the tokens of the whales' own Slack
+users. They are in `~/.beluga/factory/cover/talk`, one folder for each member (0600). They are in no
+state, list, log or telemetry, and on no screen, but **an admin with a shell on the factory can read
+them, and so can a run there**, as every run is one Linux user. The Slack key that makes apps never goes.
+GitHub uses only the member's own token there. The keys are deleted when the switch goes off, when the
+member picks another factory, leaves or is removed, and with their whales' copies. What was said there is
+another computer's word at home: each message is read by itself, only for the member's own whales where
+they let them, and never counts as typed by the member (`src/factory/talk-home.ts`).
 
 **Sign-in stores.** A member's own Claude, Codex or OpenCode sign-in on the factory is kept in its
 own folder there. Beluga never shows it again, and never puts it in a prompt, a log or the phone.

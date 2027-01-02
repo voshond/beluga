@@ -3,7 +3,7 @@ import { agentLabel } from '@beluga/shared/agent-label.js';
 import { agentMark } from '@beluga/shared/agent-marks.js';
 import { planForHome } from '@beluga/core/plans/model.js';
 import { ASSISTANT_TITLE, THIS_COMPUTER } from '@beluga/shared/assistant.js';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useContext, useEffect, useRef, useState } from 'react';
 import { agentOfWorktree, agentTitle, isAgentWorktree } from '../claude-code/subagents-model.js';
 import { activityOf, chatWorktreesOf, findWorkspace, severalWorktreesOf, stateOf } from '@beluga/ui/workspace-models.js';
 import { describePr } from '@beluga/shared/format.js';
@@ -36,6 +36,7 @@ import { ProjectIcon } from '../components/ProjectIcon.js';
 import { projectColor } from '../lib/row-colors.js';
 import { usePhoneLayout } from '../lib/phone-layout.js';
 import { navBack, navForward, useNavAbility } from '../lib/nav.js';
+import { FrameContext } from './frame.js';
 import { panelFits } from '../lib/panel-model.js';
 import { mod } from '../lib/system.js';
 import { NotificationBell } from './NotificationCenter.js';
@@ -52,9 +53,15 @@ import { friendWaits } from '../sentinel/friend/SideFriends.js';
 import { sentinelSubtitle } from '../sentinel/sentinel-model.js';
 import { CallButton } from '../call/CallStrip.js';
 import { useProjectIcon } from '../lib/projects.js';
-import { AppMenu } from './AppMenu.js';
+import { AppMenu, hasAppMenuButton } from './AppMenu.js';
 import { LinuxWindowControls } from './LinuxWindowControls.js';
 import { WebBack } from './WebBack.js';
+import { ScreenProject } from '../plugins/ScreenTitle.js';
+import { PluginButtons, PluginTabs } from '../plugins/PluginToolbar.js';
+import { useToolbar } from '../plugins/toolbar.js';
+import { setBuilder, useBuilder } from '../plugins/builder.js';
+import { webServed } from '../lib/boot.js';
+import { Slot } from '../plugins/slots.js';
 import { DraftWorktreeSubtitle } from '../chat/WorktreeDraft.js';
 
 /** Room the title keeps, and the window buttons on the right (search, bell, panel). */
@@ -143,17 +150,19 @@ function Shell({ title, subtitle, center, right, headerRef }: { title: ReactNode
   const fits = panelFits(view);
   // A phone (BLG-6): the browser has back and forward of its own, and the drawer has the menu; the title gets the room.
   const phone = usePhoneLayout();
+  // Work has the whole window: the toolbar starts at its left edge, as with the sidebar hidden.
+  const wide = useContext(FrameContext).corner !== undefined;
   // Only what every view needs: search, what's new, the panel. The terminal (⌘J) is a panel tab,
   // and everything you can do is ⌘K and the menu bar.
   return (
-    <header ref={headerRef} className={cx(s.toolbar, !prefs.sidebar && s.noSidebar)} data-tauri-drag-region="deep">
-      {prefs.sidebar ? null : (
+    <header ref={headerRef} className={cx(s.toolbar, (!prefs.sidebar || wide) && s.noSidebar)} data-tauri-drag-region="deep">
+      {prefs.sidebar && !(wide && hasAppMenuButton()) ? null : (
         <span className={s.lead}>
           {/* The sidebar's menu-bar button (a browser's), beside it while the sidebar is hidden. */}
           <LinuxWindowControls />
           {phone ? null : <AppMenu />}
           {phone ? null : <WebBack />}
-          <IconButton size="large" icon="sidebar" label="Show sidebar" keys={shortcutKeys('toggle-sidebar')} onClick={() => setPrefs({ sidebar: true })} />
+          {prefs.sidebar ? null : <IconButton size="large" icon="sidebar" label="Show sidebar" keys={shortcutKeys('toggle-sidebar')} onClick={() => setPrefs({ sidebar: true })} />}
         </span>
       )}
       {phone ? null : <NavButtons />}
@@ -176,6 +185,7 @@ function Shell({ title, subtitle, center, right, headerRef }: { title: ReactNode
           <SearchButton />
           <NotificationBell />
         </AtHome>
+        <Slot name="toolbar.end" />
         {/* Chats side by side (BLG-1498): another chat beside this one; once they are, the window to themselves. */}
         {phone ? null : <SplitButtons view={view} />}
         {/* No panel here, no button for it: a button that can only say so is nothing to click. */}
@@ -211,6 +221,7 @@ function toolbarPick(full: AppState) {
     // A chat's worktrees: each with its own branch, pull request and merge.
     worktrees: ws?.kind === 'chat' ? chatWorktreesOf(full.projects, ws).map((w) => ({ ws: w, project: full.projects.find((p) => p.id === w.projectId)?.name ?? '', name: several.find((x) => x.ws.id === w.id)?.name, branch: toolbarActions(full, w).branch })) : [],
     projects: full.projects,
+    plugins: full.plugins,
     prs: full.prs,
     plans: full.plans,
     shared: full.shared,
@@ -587,7 +598,40 @@ export function Toolbar() {
     return <Shell headerRef={headerRef} title={project ? <ProjectName id={project.id} name={project.name} crumb={false} /> : 'Project'} subtitle={<span className={s.meta}>{project?.scripts?.copy?.mode === 'turns' ? 'Tasks take turns in the main folder, one at a time' : 'Work happens in worktrees · the main folder is for questions'}</span>} />;
   }
 
+  if (view.kind === 'plugin') return <PluginBar view={view} plugins={state.plugins} projects={state.projects} headerRef={headerRef} />;
+
   return <Shell headerRef={headerRef} title={TITLES[view.kind] ?? 'Beluga'} />;
+}
+
+/** A plugin's screen: its project and name, and what its page put here (`beluga.toolbar`). Its plugins are the window's (a page on another computer has none). */
+function PluginBar({ view, plugins, projects, headerRef }: { view: Extract<View, { kind: 'plugin' }>; plugins: AppState['plugins']; projects: AppState['projects']; headerRef: React.RefObject<HTMLElement | null> }) {
+  const toolbar = useToolbar(view.plugin, view.screen);
+  const changing = useBuilder(view.plugin);
+  const plugin = plugins.items.find((p) => p.id === view.plugin);
+  const screen = plugin?.manifest?.screens.find((x) => x.id === view.screen);
+  const project = view.projectId ? projects.find((p) => p.id === view.projectId) : undefined;
+  const picker = project && screen && screen.layout !== 'beside';
+  const title = screen?.title ?? plugin?.name ?? 'Plugin';
+  return (
+    <Shell
+      headerRef={headerRef}
+      title={
+        <span className={cx(picker && s.atMiddle)}>
+          {picker ? <ScreenProject plugin={view.plugin} screen={screen} project={project} projects={projects} /> : project ? <ProjectName id={project.id} name={project.name} /> : null}
+          {/* Its tabs say what it is. */}
+          {picker && toolbar?.tabs.length ? null : <span className={s.name}>{toolbar?.title || title}</span>}
+        </span>
+      }
+      {...(screen?.subtitle ? { subtitle: <span className={s.meta}>{screen.subtitle}</span> } : {})}
+      {...(toolbar?.tabs.length ? { center: <PluginTabs toolbar={toolbar} title={title} /> } : {})}
+      right={
+        <>
+          {toolbar?.buttons.length ? <PluginButtons toolbar={toolbar} /> : null}
+          {plugin && !webServed() ? <IconButton size="large" icon="wand" label={`Change ${plugin.name}`} active={changing} onClick={() => setBuilder(plugin.id, !changing)} /> : null}
+        </>
+      }
+    />
+  );
 }
 
 /** A conversation with friends or a group: who it's with, their status, the group's people. */

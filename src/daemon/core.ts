@@ -40,7 +40,9 @@ import { coverHomeOf } from '../factory/cover-home.js';
 import { sentinelOf } from '../core/sentinel/registry.js';
 import { startDemoPlaces } from '../factory/places-demo.js';
 import { startSentinelMirror } from '../factory/sentinel-launch.js';
+import { launchOutside } from '../core/outside/launch.js';
 import { launchSlack } from '../core/slack/launch.js';
+import { launchPlugins } from '../plugins/launch.js';
 import { launchTriage, sendAutomatic } from '../core/triage/launch.js';
 import { AutoContinue } from '../core/auto-continue.js';
 import { launchAssistant } from '../core/assistant/launch.js';
@@ -48,6 +50,7 @@ import { launchThreads, threadsOf } from '../core/threads/launch.js';
 import { launchChat } from '../core/chat/launch.js';
 import { launchFriendAsks } from '../core/friend-asks.js';
 import { launchMoves } from '../core/moves.js';
+import { launchTrustSync } from '../core/trust-sync.js';
 import { launchCalls } from '../core/calls/launch.js';
 import { launchGateway } from '../core/gateway/launch.js';
 import { launchFriendShares } from '../core/friend-share/launch.js';
@@ -288,7 +291,10 @@ async function publish(config: Config, room: Room, session: Session, isClosing: 
 }
 
 /** What only a screen (or the process showing it) can do for the core. */
-export type CoreHooks = Pick<SessionOptions, 'copy' | 'desktopNotify' | 'deviceNotify' | 'adminsNotify' | 'zoom' | 'raise' | 'open' | 'openPage' | 'drawPreview' | 'shutdown'>;
+export type CoreHooks = Pick<SessionOptions, 'copy' | 'desktopNotify' | 'deviceNotify' | 'adminsNotify' | 'zoom' | 'raise' | 'open' | 'openPage' | 'drawPreview' | 'shutdown'> & {
+  /** Whether a plugin's open pages may load again now: why not, in words. */
+  readonly askPages?: (plugin: string) => Promise<string | undefined>;
+};
 
 export interface Core {
   readonly config: Config;
@@ -466,6 +472,7 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopReportBack = (): void => undefined;
   let stopFriendAsks = (): void => undefined;
   let stopMoves = (): void => undefined;
+  let stopTrustSync = (): void => undefined;
   let stopCalls = (): void => undefined;
   let stopFriendShares = (): void => undefined;
   let stopBoard = (): void => undefined;
@@ -473,6 +480,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
   let stopSentinel = (): void => undefined;
   let stopInitiatives = (): void => undefined;
   let stopSlack = (): void => undefined;
+  let stopOutside = (): void => undefined;
+  let stopPlugins = (): void => undefined;
   let stopTriage = (): void => undefined;
   let stopAutoContinue = (): void => undefined;
   let stopAssistant = (): void => undefined;
@@ -563,6 +572,8 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     if (opts.network) stopFriendAsks = launchFriendAsks({ session, store, notify: (e) => session.notifier.notify(e) });
     // A friend's identity moved to another (BLG-1477): the trust level you chose follows them.
     if (opts.network) stopMoves = launchMoves({ session, people: session.people });
+    // Who you trust, and who you blocked, is the same on every computer of yours (BLG-1909).
+    if (opts.network) stopTrustSync = launchTrustSync({ session, people: session.people, dir: demo ? null : belugaHome() });
     // Calls in a conversation with friends: ringing, who's in, and WebRTC setup between windows (core/calls).
     if (opts.network) stopCalls = launchCalls({ session, store, demo: Boolean(demo), identity: you.identity });
     // Projects, worktrees and folders shared with friends over the network, nobody hosting.
@@ -591,6 +602,10 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     if (demoCall && demoSentinels) startSentinelMirror({ store, sentinels: demoSentinels, home: null, call: (_f, method, args) => Promise.resolve(demoCall(method, args)), notify: () => undefined });
     // The Slack bot: a mention of @Beluga in your team's Slack starts work on your computer used last (docs/slack.md).
     if (opts.network) stopSlack = launchSlack({ session, store, demo: Boolean(demo) });
+    // Whales talked to on GitHub, Linear, Discord and Telegram (docs/outside.md): after the pod, which answers.
+    if (opts.network) stopOutside = launchOutside({ session, store, demo: Boolean(demo) });
+    // Your plugins (docs/plugins.md): the folders and zips that change this app.
+    if (opts.network) stopPlugins = launchPlugins({ session, store, ...(hooks.askPages ? { askPages: hooks.askPages } : {}) });
     // A run that stopped on your usage limit is told to continue once the limit resets (shared/auto-continue.ts).
     if (opts.network) {
       // A child thread (core/threads) a stop reached is not sent on; one it sends on owes that turn to its parent.
@@ -719,10 +734,13 @@ export async function buildCore(input: Config, hooks: CoreHooks, opts: { readonl
     stopReportBack();
     stopFriendAsks();
     stopMoves();
+    stopTrustSync();
     stopFriendShares();
     stopAssistant();
     stopThreads();
     stopInitiatives();
+    stopOutside();
+    stopPlugins();
     stopSlack();
     stopSentinel();
     stopTriage();

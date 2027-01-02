@@ -4,6 +4,8 @@ import type { AskedBy } from '../shared/asked-by.js';
 import type { NotifySettings } from './settings.js';
 import { type DomainState, type LogItem, type Store, isRunning } from './store.js';
 import { opensNotices } from './work-store.js';
+import { allNeeds } from '../companion/needs-you.js';
+import { ENDS_ON, endedNotices } from './notice-ends.js';
 import { dndActive } from '../shared/quiet.js';
 import { isSentinelChat } from './sentinel/model.js';
 import { botOf, sentinelOfBotChannel } from './sentinel/bot.js';
@@ -13,24 +15,30 @@ import { type Plan, checkerOf, planById, planForHome, planTitle, stuckLine } fro
 import { type MilestoneView, planView } from './plans/progress.js';
 import { isDecisionQid } from './plans/decisions.js';
 import { ASSISTANT_TITLE, isAssistant } from '../shared/assistant.js';
-import { allNeeds, needMatches } from '../companion/needs-you.js';
 import { type AgentRef, defaultAgentOf } from '../protocol.js';
 import { isExternalRequester } from './trust.js';
 import { agentLabel, agentName } from '../shared/agent-label.js';
 import { triageInChat } from './triage/guests.js';
-import { laterUntil, mutedByLater, mutedChat } from './triage/facts.js';
+import { laterUntil, mutedByAgent, mutedByLater, mutedChat } from './triage/facts.js';
 import { isQuietPlan } from './plans/owner.js';
 import { followUpNews } from './initiatives/watch-notices.js';
 import { isWatchChat } from './initiatives/watches.js';
 import { promptFrom } from './prompts/model.js';
 import { askedByOfChannel, ringsElsewhere } from '../machines/attention.js';
 import { decodeFailure } from '../shared/run-failure.js';
+import { movedOn } from '../shared/joined-turns.js';
 
 /** The groups you can switch on or off in Settings → Notifications. */
 export type NoticeKind = 'done' | 'needsYou' | 'problems' | 'people' | 'pr' | 'mentions' | 'background';
 
 /** What exactly happened, when the kind alone doesn't say (screens pick an icon by it). */
 export type NoticeTag = 'approval' | 'question' | 'plan' | 'milestone' | 'conflict' | 'joined' | 'left' | 'invited' | 'mention' | 'message' | 'task' | 'test' | 'sentinel' | 'woke' | 'ran';
+
+/**
+ * What a notice tells of, when that can be over before you look: a run (the next one there ends it),
+ * failing checks (they pass, or run again), a failed setup (it worked after all). See notice-ends.ts.
+ */
+export type NoticeAbout = 'run' | 'checks' | 'setup';
 
 export interface NoticeEvent {
   readonly kind: NoticeKind;
@@ -58,6 +66,9 @@ export interface NoticeEvent {
   readonly need?: string;
   /** What happened, once: a notice with the same key is never raised again (a plan's milestone passing…). */
   readonly key?: string;
+  readonly about?: NoticeAbout;
+  /** Told once as it happens (a desktop notification) and never listed in the inbox: there is nothing to do about it later. */
+  readonly fleeting?: boolean;
   /** Worth a desktop notification even while a screen in front shows its conversation (a long run of yours ended there). */
   readonly watched?: boolean;
 }
@@ -105,15 +116,17 @@ export function remindLaterNotice(state: DomainState, e: Pick<NoticeEvent, 'kind
 
 /**
  * About a conversation you muted (BLG-76): anything, your agent asking too, goes into the inbox already
- * read, with no sound, banner or pop-up. Except a reminder you set yourself (Remind Me Later): it rings.
+ * read, with no sound, banner or pop-up. The same for the news of an external agent you muted for a
+ * while, but what needs you there still rings. So does a reminder you set yourself (Remind Me Later).
  */
-export function mutedNotice(state: Pick<DomainState, 'triage' | 'projects' | 'shared' | 'plans' | 'board' | 'sentinel' | 'prefs'>, e: Pick<NoticeEvent, 'channel' | 'plan' | 'tag'>): boolean {
+export function mutedNotice(state: Pick<DomainState, 'triage' | 'projects' | 'shared' | 'plans' | 'board' | 'sentinel' | 'prefs' | 'agentMutes'>, e: Pick<NoticeEvent, 'kind' | 'channel' | 'plan' | 'tag'>, now = Date.now()): boolean {
   if (e.tag === 'woke') return false;
-  return (e.channel !== undefined && mutedChat(state, e.channel)) || (e.plan !== undefined && mutedChat(state, `plan:${e.plan}`));
+  const muted = (place: string): boolean => mutedChat(state, place) || (e.kind !== 'needsYou' && mutedByAgent(state, place, now));
+  return (e.channel !== undefined && muted(e.channel)) || (e.plan !== undefined && muted(`plan:${e.plan}`));
 }
 
-/** Where what waits for you lives (companion/needs-you.ts reads these). */
-const WAITING = ['approvals', 'questions', 'gateway', 'plans', 'board', 'knocks', 'network', 'team', 'chatKnocks', 'whales', 'sentinel', 'dismissedNeeds'] as const satisfies ReadonlyArray<keyof DomainState>;
+/** Notices get old without anything changing: looked at this often, with whatever changes next. */
+const AGE_EVERY_MS = 10 * 60_000;
 
 /** Runs that end like this were your own doing, so they're not worth a notification. */
 const QUIET_ERRORS = /^(Interrupted by a newer message|Cancelled by owner|Stopped by owner|Stopped: its worktree was (archived|deleted))/;
@@ -186,8 +199,10 @@ function scopeToPlan(state: Pick<DomainState, 'plans' | 'board' | 'prefs'>, e: N
   if (!place || place.plan.status === 'draft' || (!place.issue && place.plan.status !== 'active')) return e;
   const who = place.issue ? `${planTitle(place.plan)} · ${place.issue.key}` : planTitle(place.plan);
   const at = { plan: place.plan.id, ...(place.task ? { planTask: place.task } : {}) };
+  // Of a plan's own work, only what went wrong is worth listing: the rest it does by itself.
+  const passing = e.kind === 'done' || e.kind === 'pr' || e.kind === 'background' ? { fleeting: true } : {};
   // Paused or archived (BLG-75): it goes into the inbox under the plan without a sound.
-  if (isQuietPlan(place.plan)) return { ...e, ...at, title: `${who}: ${e.title}`, quiet: true };
+  if (isQuietPlan(place.plan)) return { ...e, ...at, title: `${who}: ${e.title}`, quiet: true, ...passing };
   if (e.kind === 'needsYou') {
     if (e.tag === 'question') return { ...e, ...at, title: `${who} ${e.ref && isDecisionQid(e.ref) ? 'needs your call' : 'asks'}: ${e.body}`, body: 'Answer it to keep the plan going' };
     if (e.tag === 'plan') return { ...e, ...at, title: `${who} has a plan`, body: e.body };
@@ -195,7 +210,7 @@ function scopeToPlan(state: Pick<DomainState, 'plans' | 'board' | 'prefs'>, e: N
   }
   if (e.tag === 'conflict') return { ...e, ...at, title: `${who}: ${e.title}` };
   if (!planMilestonesOnly(state.prefs.notify)) return e;
-  return { ...e, ...at, title: `${who}: ${e.title}`, quiet: true };
+  return { ...e, ...at, title: `${who}: ${e.title}`, quiet: true, ...passing };
 }
 
 /** A milestone you pass yourself: its tasks are finished and it waits for your click (Step by step, Check-ins; autopilot passes its own). */
@@ -288,11 +303,13 @@ function finishedRuns(prev: DomainState, next: DomainState): NoticeEvent[] {
     const mine = item.owner === selfId;
     // A friend's Claude matters when it was working for you.
     if (!mine && item.requesterName !== selfName) continue;
+    // It only moved into a worktree: the run there tells you. (A friend's next run isn't told here, so theirs still is.)
+    if (mine && movedOn(item, next.log)) continue;
     const who = mine ? agentName(item.agent ?? defaultAgentOf(next.self)) : agentLabel(item.agent, item.ownerName, false);
     const where = placeName(next, item.channel);
-    if (item.status === 'done') out.push({ kind: 'done', title: `${who} finished in ${where}`, body: firstLine(item.text) || 'Done', channel: item.channel, ...(mine && allDone(next, item) ? { watched: true } : {}) });
+    if (item.status === 'done') out.push({ kind: 'done', title: `${who} finished in ${where}`, body: firstLine(item.text) || 'Done', channel: item.channel, about: 'run', ...(mine && allDone(next, item) ? { watched: true } : {}) });
     // A stop in the middle of a step keeps its plain reason in midStep (shared/run-failure.ts).
-    else if (!QUIET_ERRORS.test(decodeFailure(item.text)?.midStep ?? item.text)) out.push({ kind: 'problems', title: `${who} stopped in ${where}`, body: firstLine(item.text) || item.status, channel: item.channel });
+    else if (!QUIET_ERRORS.test(decodeFailure(item.text)?.midStep ?? item.text)) out.push({ kind: 'problems', title: `${who} stopped in ${where}`, body: firstLine(item.text) || item.status, channel: item.channel, about: 'run' });
   }
   return [...out, ...finishedTasks(next, before)];
 }
@@ -322,10 +339,11 @@ function finishedTasks(next: DomainState, before: ReadonlyMap<string, AgentItem>
     const old = before.get(item.id);
     if (!old || old.subagents === item.subagents) continue;
     for (const task of item.subagents) {
-      if (task.kind !== 'background' || task.status === 'running') continue;
+      // One that was stopped didn't fail, and whoever stopped it knows.
+      if (task.kind !== 'background' || task.status === 'running' || task.stopped) continue;
       if (old.subagents.find((t) => t.id === task.id)?.status !== 'running') continue;
       const verb = task.status === 'done' ? 'finished' : 'failed';
-      out.push({ kind: 'background', tag: 'task', title: `A background task ${verb} in ${placeName(next, item.channel)}`, body: firstLine(task.title), channel: item.channel });
+      out.push({ kind: 'background', tag: 'task', title: `A background task ${verb} in ${placeName(next, item.channel)}`, body: firstLine(task.title), channel: item.channel, fleeting: true });
     }
   }
   return out;
@@ -336,7 +354,7 @@ function finishedSetups(prev: DomainState, next: DomainState): NoticeEvent[] {
   if (prev.setup === next.setup) return [];
   return Object.entries(next.setup)
     .filter(([id, run]) => run.status === 'done' && prev.setup[id]?.status === 'running')
-    .map(([id, run]) => ({ kind: 'background', tag: 'task', title: `${placeName(next, `ws:${id}`)} is set up`, body: run.command, channel: `ws:${id}` }));
+    .map(([id, run]) => ({ kind: 'background', tag: 'task', title: `${placeName(next, `ws:${id}`)} is set up`, body: run.command, channel: `ws:${id}`, fleeting: true }));
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -415,7 +433,8 @@ function networkMessages(prev: DomainState, next: DomainState, now: number): Not
     if (fresh.length > MESSAGE_BURST * 4) continue;
     const group = conversation.startsWith('group:') ? after.groups.find((g) => `group:${g.id}` === conversation) : undefined;
     for (const m of fresh) {
-      const who = m.claude ? agentLabel(m.claude.agent, m.name, false) : m.name;
+      const agent = m.claude ?? m.wrote;
+      const who = agent ? agentLabel(agent.agent, m.name, false) : m.name;
       const title = group ? (mention.test(m.text) ? `${who} mentioned you in ${group.name}` : `${who} in ${group.name}`) : who;
       const body = firstLine(m.text) || (m.files?.length ? `Sent ${m.files.map((f) => f.name).join(', ')}` : '');
       out.push({ kind: 'mentions', tag: group && mention.test(m.text) ? 'mention' : 'message', title, body, channel: conversation, ...(quiet ? { quiet: true } : {}) });
@@ -527,10 +546,10 @@ export function detectNotices(prev: DomainState, next: DomainState, now = Date.n
     const seen = new Set(prev.peers.map((p) => p.peerId));
     const still = new Set(next.peers.map((p) => p.peerId));
     const selfId = next.self?.peerId;
-    for (const p of next.peers) if (!seen.has(p.peerId) && p.peerId !== selfId) out.push({ kind: 'people', tag: 'joined', title: `${p.name} joined`, body: p.agent ? `They brought their ${agentName(defaultAgentOf(p))}` : 'Say hi in the group chat', channel: 'room' });
+    for (const p of next.peers) if (!seen.has(p.peerId) && p.peerId !== selfId) out.push({ kind: 'people', tag: 'joined', title: `${p.name} joined`, body: p.agent ? `They brought their ${agentName(defaultAgentOf(p))}` : 'Say hi in the group chat', channel: 'room', fleeting: true });
     // Only while you're still in the room: losing the room isn't news about each person.
     if (next.status === 'connected' && next.peers.some((p) => p.peerId === selfId)) {
-      for (const p of prev.peers) if (!still.has(p.peerId) && p.peerId !== selfId) out.push({ kind: 'people', tag: 'left', title: `${p.name} left`, body: p.agent ? `Their ${agentName(defaultAgentOf(p))} left with them` : 'They left the room', channel: 'room' });
+      for (const p of prev.peers) if (!still.has(p.peerId) && p.peerId !== selfId) out.push({ kind: 'people', tag: 'left', title: `${p.name} left`, body: p.agent ? `Their ${agentName(defaultAgentOf(p))} left with them` : 'They left the room', channel: 'room', fleeting: true });
     }
   }
   if (prev.shared !== next.shared) {
@@ -589,6 +608,7 @@ export class Notifier {
   private queue: NoticeEvent[] = [];
   private timer?: NodeJS.Timeout;
   private lastSent = 0;
+  private agedAt = 0;
   /** Keys of what was already announced (a plan's milestone passing…): never twice. */
   private readonly told = new Set<string>();
   private banners: NoticeEvent[] = [];
@@ -629,10 +649,9 @@ export class Notifier {
     const prev = this.prev;
     this.prev = next;
     if (prev === next) return;
-    // Opening a conversation reads its notices (its messages' leave the inbox); answering something reads the notice about it.
+    // Opening a conversation takes its notices out of the inbox; so does what they're about being settled, here or on another screen.
     if (prev.attention !== next.attention) this.markSeen(next);
-    if (prev.approvals !== next.approvals || prev.questions !== next.questions) this.markAnswered(next);
-    if (WAITING.some((k) => prev[k] !== next[k]) && next.inbox.some((n) => !n.read && n.need !== undefined)) this.markSettled(prev, next);
+    this.dropEnded(prev, next);
     const events = detectNotices(prev, next, this.now());
     if (events.length) this.handle(events, next);
   }
@@ -643,20 +662,14 @@ export class Notifier {
     }
   }
 
-  private markAnswered(state: DomainState): void {
-    const open = new Set([...state.approvals.map((a) => a.id), ...state.questions.map((q) => q.qid)]);
-    for (const n of state.inbox) if (!n.read && n.ref !== undefined && !open.has(n.ref)) this.deps.store.dispatch({ type: 'notice_read', id: n.id });
-  }
-
-  /** A notice about something that waited for you (a team-up, a friend's question…) is read once it's settled, here or on another screen. */
-  private markSettled(prev: DomainState, next: DomainState): void {
-    const was = allNeeds(prev).map((x) => x.id);
-    const now = allNeeds(next).map((x) => x.id);
-    for (const n of next.inbox) {
-      const need = n.need;
-      if (n.read || need === undefined) continue;
-      if (was.some((id) => needMatches(id, need)) && !now.some((id) => needMatches(id, need))) this.deps.store.dispatch({ type: 'notice_read', id: n.id });
-    }
+  /** Takes out every notice whose subject is settled, or that got old (notice-ends.ts). */
+  private dropEnded(prev: DomainState, next: DomainState): void {
+    if (!next.inbox.length) return;
+    const now = this.now();
+    const aged = now - this.agedAt >= AGE_EVERY_MS;
+    if (!aged && !ENDS_ON.some((k) => prev[k] !== next[k]) && !(prev.log !== next.log && next.inbox.some((n) => n.about === 'run'))) return;
+    if (aged) this.agedAt = now;
+    for (const id of endedNotices(prev, next, now)) this.deps.store.dispatch({ type: 'notice_clear', id });
   }
 
   private handle(events: readonly NoticeEvent[], state: DomainState, direct = false): void {
@@ -673,20 +686,21 @@ export class Notifier {
       const askedBy = askedByOfChannel(state, e.channel);
       // On a factory, what a member put off or muted is on their own record.
       const theirs = askedBy?.kind === 'member' ? triageInChat(state, askedBy.id, e.channel) : state;
-      const muted = mutedNotice(theirs, e);
+      const muted = mutedNotice(theirs, e, this.now());
       // A screen in front shows it: a direct notice (it isn't in the chat) still shows as a toast.
       // A long run of yours ending there still reaches the desktop (you may have looked away), not the bell.
-      if (e.channel !== undefined && state.attention.visible.includes(e.channel)) {
+      // A direct one from a muted external agent goes into the inbox instead: no toast, and it isn't lost.
+      if (e.channel !== undefined && state.attention.visible.includes(e.channel) && !(direct && muted && mutedByAgent(theirs, e.channel, this.now()))) {
         if (direct) this.deps.toast?.(`${e.title}${e.body ? `: ${e.body}` : ''}`, e.kind === 'problems' ? 'warn' : 'info');
         else if (e.watched && prefs.doneHere !== false && desktop && !e.quiet && !muted) this.queue.push(e);
         continue;
       }
-      const { kind, tag, ref, title, body, channel, plan, planTask, need, key } = e;
+      const { kind, tag, ref, title, body, channel, plan, planTask, need, key, about } = e;
       // A plan's task speaking quietly: it's in the inbox under the plan, already read.
       const hushed = remindLaterNotice(theirs, e, this.now()) || muted;
       const read = Boolean(e.quiet && plan) || hushed;
       const asked = askedBy ? { askedBy, ...(this.deps.hereName ? { runsOn: this.deps.hereName() } : {}) } : {};
-      this.deps.store.dispatch({ type: 'notice_add', notice: { kind, ...(tag ? { tag } : {}), ...(ref ? { ref } : {}), title, body, channel, ...(plan ? { plan } : {}), ...(planTask ? { planTask } : {}), ...(need ? { need } : {}), ...(key ? { key } : {}), ...asked }, ...(read ? { read } : {}) });
+      if (!e.fleeting) this.deps.store.dispatch({ type: 'notice_add', notice: { kind, ...(tag ? { tag } : {}), ...(ref ? { ref } : {}), title, body, channel, ...(plan ? { plan } : {}), ...(planTask ? { planTask } : {}), ...(need ? { need } : {}), ...(key ? { key } : {}), ...(about ? { about } : {}), ...asked }, ...(read ? { read } : {}) });
       if (hushed) continue;
       // Its asker is linked: it rings there, and here it waits in the inbox without a sound. An asker
       // whose link just went can't hear it, so it rings here after all (BLG-1426): a question never goes silent.

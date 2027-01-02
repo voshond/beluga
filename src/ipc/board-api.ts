@@ -86,7 +86,8 @@ export const BOARD_API = {
   'board.comment': { args: z.tuple([ref, z.string().min(1).max(8000)]) },
   // What waits on what: blocked_by, blocks, related; false takes it back.
   'board.relate': { args: z.tuple([ref, z.enum(['blocked_by', 'blocks', 'related']), ref, z.boolean()]) },
-  'board.addProof': { args: z.tuple([ref, z.object({ kind: z.enum(['image', 'url', 'file', 'graph', 'text']), title: z.string().min(1).max(120), path: z.string().min(1).max(4096).optional(), url: z.string().url().max(2000).optional(), body: z.string().max(60_000).optional(), context: z.boolean().optional() })]) },
+  // A file added for the work. The name is from when tasks had proof too: apps drive other computers' daemons of other versions, so it stays.
+  'board.addProof': { args: z.tuple([ref, z.object({ kind: z.enum(['image', 'file']), title: z.string().min(1).max(120), path: z.string().min(1).max(4096), context: z.literal(true) })]) },
   'board.removeProof': { args: z.tuple([ref, z.string().min(1).max(40)]) },
   'board.remove': { args: z.tuple([ref]) },
   // Who works a task (BLG-498): an agent (and model), or null for your default. It takes effect at the
@@ -124,7 +125,7 @@ export const BOARD_API = {
   'board.setPipeline': { args: z.tuple([boardId, z.array(z.object({ id: z.string().min(1).max(40).optional(), name: z.string().min(1).max(MAX_STAGE_NAME), status })).max(MAX_STAGES)]) },
   // A Plastic project's finished tasks: merge into their branch, or a Plastic code review.
   'board.setFinish': { args: z.tuple([projectId, z.enum(['merge', 'review'])]) },
-  // Sync with another tracker (Linear, Jira), per project. Check a key → { ok: true, workspace?, teams } or { ok: false, error }.
+  // Sync with another tracker (Linear, Jira, YouTrack), per project. Check a key → { ok: true, workspace?, teams } or { ok: false, error }.
   'board.syncTeams': { args: z.tuple([provider, trackerKey]) },
   // Link a project to a team (the key stays on this computer) and sync now → { ok: true, team } or { ok: false, error }.
   'board.syncConnect': { args: z.tuple([projectId, z.object({ provider, key: trackerKey, teamId: z.string().min(1).max(200), auto: z.boolean().optional(), pushExisting: z.boolean().optional() })]) },
@@ -134,4 +135,6 @@ export const BOARD_API = {
   'board.syncNow': { args: z.tuple([projectId.optional()]) },
   // Autosync: every minute, and shortly after a change here.
   'board.syncAuto': { args: z.tuple([projectId, z.boolean()]) },
+  // Who's in the tracker's team or project, to invite them to Beluga → { ok: true, people: { id, name }[] } or { ok: false, error }.
+  'board.syncPeople': { args: z.tuple([projectId]) },
 } as const;

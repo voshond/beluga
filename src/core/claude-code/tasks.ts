@@ -27,7 +27,7 @@ const clip = (s: string, max: number): string => (s.length > max ? `${s.slice(0,
 
 /** A tool call that starts a background command or a watch → what it is (undefined: anything else). */
 export function bgLaunchOf(toolUseId: string, name: string, input: Readonly<Record<string, unknown>>, ts: number): BgLaunch | undefined {
-  const kind: TaskKind | undefined = name === 'Monitor' ? 'monitor' : name === 'Bash' && input.run_in_background === true ? 'command' : undefined;
+  const kind: TaskKind | undefined = name === 'Monitor' ? 'monitor' : (name === 'Bash' || name === 'PowerShell') && input.run_in_background === true ? 'command' : undefined;
   if (!kind) return undefined;
   const command = redactSecrets(typeof input.command === 'string' ? input.command : '');
   const said = typeof input.description === 'string' ? oneLine(redactSecrets(input.description)) : '';
@@ -36,7 +36,7 @@ export function bgLaunchOf(toolUseId: string, name: string, input: Readonly<Reco
 
 const ID = /^[\w-]{1,64}$/;
 const ID_IN_TEXT = /(?:in background with ID:|started \(task)\s*([\w-]{1,64})/;
-const OUTPUT_IN_TEXT = /Output is being written to: (\S+?\.output)(?=[.\s]|$)/;
+const OUTPUT_IN_TEXT = /Output is being written to: (.+?\.output)(?=[.\s]|$)/;
 
 /** The task id Claude Code gave a background command or watch (from its result). */
 export function taskIdOf(toolUseResult: unknown, text: string): string | undefined {

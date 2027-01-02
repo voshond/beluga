@@ -17,7 +17,9 @@ describe('the table of what your app may do on a computer', () => {
       [
         ...WEB_ADMIN,
         // They open that computer's own microphone.
-        'voice.claude', 'voice.claudeWarm', 'voice.claudeStart', 'voice.claudeWords', 'voice.claudeStop', 'voice.claudeCancel',
+        'voice.claude', 'voice.languages', 'voice.claudeWarm', 'voice.claudeStart', 'voice.claudeWords', 'voice.claudeStop', 'voice.claudeCancel',
+        // Plugins change that computer's own app and run programs there.
+        ...METHODS.filter((m) => m.startsWith('plugins.')),
         'web.ways',
         'web.sessions.list',
         'account.status',

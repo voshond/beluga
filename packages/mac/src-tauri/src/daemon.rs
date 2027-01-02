@@ -7,16 +7,20 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 #[cfg(unix)]
-use std::sync::{mpsc, OnceLock};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 use tauri::{AppHandle, Manager};
 
 use crate::service;
 use crate::AppState;
 
-/// How long Beluga gets to start before we give up.
-const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long Beluga gets to start before we give up. Long: the first start after an install waits
+/// on a virus scanner reading the engine's files, and stopping it then only starts that over. One
+/// that quits while starting is noticed at once.
+const START_TIMEOUT: Duration = Duration::from_secs(90);
+/// How often we look whether it's ready (a small file, read only once it's there).
+const START_POLL: Duration = Duration::from_millis(40);
 /// How long a daemon gets to quit on its own before it's forced.
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long your shell gets to say what your PATH is.
@@ -53,6 +57,12 @@ impl From<Info> for Endpoint {
             token: info.token,
         }
     }
+}
+
+/// How long ago the app opened (the first call, at the top of `run`, starts the clock).
+pub fn since_opened() -> Duration {
+    static OPENED: OnceLock<Instant> = OnceLock::new();
+    OPENED.get_or_init(Instant::now).elapsed()
 }
 
 /// Lock a mutex even if another thread panicked while holding it (the data is still fine here).
@@ -219,7 +229,7 @@ fn parent_of(_pid: u32) -> Option<u32> {
 
 #[cfg(unix)]
 fn parent_of(pid: u32) -> Option<u32> {
-    let out = Command::new("/bin/ps")
+    let out = crate::quiet::command("/bin/ps")
         .args(["-o", "ppid=", "-p", &pid.to_string()])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -344,7 +354,7 @@ fn shell_path() -> Option<String> {
     };
     let shell = std::env::var("SHELL").unwrap_or_else(|_| fallback.into());
     let script = format!("printf '{PATH_MARK}%s{PATH_MARK}' \"$PATH\"");
-    let mut child = Command::new(shell)
+    let mut child = crate::quiet::command(shell)
         .args(["-ilc", &script])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -447,7 +457,7 @@ fn log_tail(from: u64) -> String {
 /// when a launcher like `npx` sits in between).
 fn base_command(app: &AppHandle) -> Result<(Command, bool), String> {
     if let Some((node, script)) = bundled(app) {
-        let mut c = Command::new(node);
+        let mut c = crate::quiet::command(node);
         c.arg(script);
         return Ok((c, true));
     }
@@ -458,7 +468,7 @@ fn base_command(app: &AppHandle) -> Result<(Command, bool), String> {
 #[cfg(debug_assertions)]
 fn dev_command() -> Result<Command, String> {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let mut c = Command::new(if cfg!(windows) { "npx.cmd" } else { "npx" });
+    let mut c = crate::quiet::command(if cfg!(windows) { "npx.cmd" } else { "npx" });
     c.current_dir(&repo).args(["tsx", "src/cli.ts"]);
     c.env("BELUGA_ALLOW_ORIGINS", "http://localhost:1420");
     Ok(c)
@@ -504,12 +514,6 @@ async fn start(app: &AppHandle, args: &[String]) -> Result<Endpoint, String> {
     } else {
         cmd.stdin(Stdio::null());
     }
-    // No console window for it on Windows.
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
     let log = log_file();
     let log_from = log
         .as_ref()
@@ -522,6 +526,7 @@ async fn start(app: &AppHandle, args: &[String]) -> Result<Endpoint, String> {
         cmd.stderr(Stdio::from(f));
     }
     let began = SystemTime::now();
+    let spawned = Instant::now();
     let child = cmd
         .spawn()
         .map_err(|e| format!("Couldn't start Beluga: {e}"))?;
@@ -552,9 +557,14 @@ async fn start(app: &AppHandle, args: &[String]) -> Result<Endpoint, String> {
             ));
         }
         if let Some(info) = up().filter(ours) {
+            note(&format!(
+                "start: the engine answered {} ms after it was started, {} ms after the app opened",
+                spawned.elapsed().as_millis(),
+                since_opened().as_millis()
+            ));
             return Ok(info.into());
         }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(START_POLL).await;
     }
     let child = app
         .try_state::<AppState>()
@@ -594,14 +604,12 @@ async fn terminate_child(mut child: Child) -> bool {
 fn force(child: &mut Child) -> bool {
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
         let root = std::env::var_os("SYSTEMROOT").unwrap_or_else(|| "C:\\Windows".into());
-        let _ = Command::new(PathBuf::from(root).join("System32").join("taskkill.exe"))
+        let _ = crate::quiet::command(PathBuf::from(root).join("System32").join("taskkill.exe"))
             .args(tree_kill_args(child.id()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .creation_flags(0x0800_0000)
             .status();
     }
     child.kill().is_ok() && child.wait().is_ok()
@@ -736,7 +744,7 @@ async fn wait_for_service(old: Option<u32>) -> Option<Info> {
         if let Some(info) = up().filter(|i| i.service && Some(i.pid) != old) {
             return Some(info);
         }
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        tokio::time::sleep(START_POLL).await;
     }
     None
 }

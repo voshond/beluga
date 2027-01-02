@@ -164,7 +164,7 @@ to set one up, and what the server's agents may ask of it (device reach): [docs/
 | `lib/files.ts` `revealInFinder`, `openWithDefaultApp`, `saveFile` | Finder, the default app, the Save panel | a file is downloaded; a folder's path is copied and said | `files` the browser's: downloaded from the server |
 | `lib/save-text.ts` Save As… (tables) | the Save panel | a browser download | `saveText` the browser's: a download |
 | `lib/save-image.ts` a graph's Save as Image… | the Save panel | a browser download | `saveImage` the app's: the Save panel on the computer you sit at (`save_image`); a client app from before it downloads |
-| `tasks/TaskSections.tsx` Add Files, Proof › Picture or File… | the Open panel | the browser's file picker, uploaded | `taskFiles` the browser's: uploaded |
+| `tasks/TaskSections.tsx` Add Files | the Open panel | the browser's file picker, uploaded | `taskFiles` the browser's: uploaded |
 | `tasks/use-task-drop.tsx` | Finder drops on a task, its card or row | the browser's drop on the same places, uploaded | `taskDrop` the browser's: uploaded |
 | `layout/Sidebar.tsx` folder drop | folders dropped on the sidebar become projects | not offered (as Add Project) | `sidebarDrop` the browser's: not offered |
 | `network/AddFriendSheet.tsx` paste a code | the app's clipboard | `navigator.clipboard.readText()` | `friendPaste` the app's clipboard |

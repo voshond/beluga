@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ArchivePreview } from '@beluga/workspaces/archive.js';
 import { formatBytes } from '@beluga/shared/format.js';
 import type { EnvChange } from '@beluga/workspaces/env.js';
@@ -14,6 +14,7 @@ import type { NativeMenuProps } from './index.js';
 import { count, usePick } from './pick.js';
 import { DELETE_CHECK_MS, useFamilyNotice } from './FamilyNotice.js';
 import { FamilyCloses, WhatCloses, useLeavePreview } from './WhatCloses.js';
+import type { DockerChoice } from '@beluga/shared/docker-choice.js';
 import { useDockerPicks } from './DockerCloses.js';
 import s from './menus.module.css';
 
@@ -91,10 +92,12 @@ function useDeletePlan(id: string, worktree: boolean): DeletePlan | null | undef
  * yours (uncommitted work too) and says how much space it frees; env changes the main folder
  * doesn't have are listed and copied back if you like.
  */
-export function ConfirmAlert({ menu, close }: NativeMenuProps<'confirm'>) {
+export function ConfirmAlert({ menu, close, away = false, setAway }: NativeMenuProps<'confirm'>) {
   const api = useApi();
-  const { client } = useBeluga();
+  const { client, ui } = useBeluga();
   const dockerPicks = useDockerPicks();
+  // What you had picked for its containers as it stepped aside: the rows you picked in go with the dialog.
+  const pickedBefore = useRef<ReadonlyMap<string, (leaving: 'archive' | 'delete') => DockerChoice>>(new Map());
   const family = useFamilyNotice(menu.id, menu.action);
   const pick = usePick(menu);
   const pickDelete = usePick({ kind: 'confirm', action: 'delete', id: menu.id, told: family.told });
@@ -136,10 +139,15 @@ export function ConfirmAlert({ menu, close }: NativeMenuProps<'confirm'>) {
   const withEnv = copyEnv && env.length > 0 && !others.length;
   const all = withEnv && removeToo && env.some((c) => c.removed.length) ? '-all' : '';
   /** Carry its variables and save in Beluga first (it reads the worktree's files, so before they go), then the option. */
-  const go = (option: string, from = pick): void => {
+  const go = (option: string, from = pick, before?: () => Promise<void>): void => {
     // Read now: the picks go with the dialog.
     const leaving = option.startsWith('confirm-delete') ? 'delete' : 'archive';
-    const docker = [...dockerPicks.current].map(([id, choice]) => [id, choice(leaving)] as const);
+    const docker = [...new Map([...dockerPicks.current, ...pickedBefore.current])].map(([id, choice]) => [id, choice(leaving)] as const);
+    // Asked before anything is done, so a Cancel there leaves all as it was.
+    family.ask(close, (answer) => void (before?.() ?? Promise.resolve()).then(() => leave(option, from, docker, answer)));
+  };
+  const leave = (option: string, from: typeof pick, docker: ReadonlyArray<readonly [string, DockerChoice]>, answer: () => void): void => {
+    const leaving = option.startsWith('confirm-delete') ? 'delete' : 'archive';
     const first = [...(carry && ownVars.length ? [api.env.carryWorktree(menu.id)] : []), ...(saveEnv && env.length ? [api.workspaces.saveEnvInBeluga(menu.id)] : [])];
     void Promise.allSettled(first)
       .then(async () => {
@@ -155,18 +163,33 @@ export function ConfirmAlert({ menu, close }: NativeMenuProps<'confirm'>) {
       .then(() => Promise.all(docker.map(([id, choice]) => api.workspaces.chooseDocker(id, choice))))
       .then(
         () => {
-          family.answer();
+          answer();
+          // Picking closes the dialog on screen: with this one out of your way, that is another one.
+          const other = away ? ui.get().menu : undefined;
           from(option);
+          if (other) ui.patch({ menu: other });
+          if (away) close();
         },
-        (err: unknown) => toast(client, `Nothing was ${leaving === 'delete' ? 'deleted' : 'archived'}: Beluga couldn’t save what to do with its containers. ${err instanceof Error ? err.message : String(err)}`, 'error'),
+        (err: unknown) => (setAway?.(false), toast(client, `Nothing was ${leaving === 'delete' ? 'deleted' : 'archived'}: Beluga couldn’t save what to do with its containers. ${err instanceof Error ? err.message : String(err)}`, 'error')),
       );
+  };
+  /** Delete pressed while it's still checked: the dialog goes at once, and comes back only with work you would lose. */
+  const askDelete = (): void => {
+    setDeleteAsked(true);
+    if (!setAway) return;
+    pickedBefore.current = new Map(dockerPicks.current);
+    setAway(true);
+    toast(client, `Checking “${ws?.name ?? 'it'}” for work you would lose, then deleting it`);
   };
   const remove = (): void => go(withEnv ? `confirm-delete-env${all}` : 'confirm-delete', pickDelete);
   useEffect(() => {
     // Nothing would be lost: delete now. Work would be lost, or Beluga could not tell: the dialog says so, and you choose again.
     if (!deleteAsked || lose === undefined || !family.checked) return;
-    if (lose === null && !family.loses) remove();
-    else setDeleteAsked(false);
+    if (lose === null && !family.loses) return remove();
+    // Something to tell you first.
+    setDeleteAsked(false);
+    pickedBefore.current = new Map();
+    setAway?.(false);
   }, [deleteAsked, lose, family.checked, family.loses]);
   if (!ws) return null;
   // A worktree's lists what closes with it: wide, so its rows and commands read on one line.
@@ -182,6 +205,8 @@ export function ConfirmAlert({ menu, close }: NativeMenuProps<'confirm'>) {
       </>
     ) : null;
   // A task in the main folder itself leaves its files there: Delete loses none of them.
+  // Still mounted: what it has in Docker is asked for and kept as its own settings say.
+  if (away) return <div hidden>{closes}</div>;
   const changed = inMainFolder(ws) ? 0 : (ws.status?.changed ?? 0);
   const envs = [...(env.length ? [{ id: ws.id, name: ws.name, env }] : []), ...others.filter((o) => o.env.length)];
   const vars = [...ownVars, ...others.flatMap((o) => o.vars)];
@@ -322,7 +347,7 @@ export function ConfirmAlert({ menu, close }: NativeMenuProps<'confirm'>) {
         // A thread's work would go: as with its own unpushed commits, the way that keeps it is the main button.
         {...(careful
           ? { confirm: ws.archived ? { label: 'Keep It', onClick: close } : { label: 'Archive Instead', onClick: archiveInstead }, alternative: { label: 'Delete Anyway', destructive: true, onClick: remove } }
-          : { confirm: { label: waiting ? 'Deleting…' : 'Delete', destructive: true, disabled: waiting, onClick: asking ? () => setDeleteAsked(true) : remove }, ...(late && !ws.archived ? { alternative: { label: 'Archive Instead', onClick: archiveInstead } } : {}) })}
+          : { confirm: { label: waiting ? 'Deleting…' : 'Delete', destructive: true, disabled: waiting, onClick: asking ? askDelete : remove }, ...(late && !ws.archived ? { alternative: { label: 'Archive Instead', onClick: archiveInstead } } : {}) })}
         onCancel={close}
         wide={wide}
       >
@@ -400,15 +425,14 @@ export function ConfirmAlert({ menu, close }: NativeMenuProps<'confirm'>) {
   // With env changes, "copy them first" goes before whichever way you archive.
   const archive = (): void => go(archiveOption);
   const commitOwn = Boolean(changed) && !ws.plasticTask;
-  const commitAndArchive = async (): Promise<void> => {
-    close();
-    // The worktrees that go with it first. One that can't commit is archived with its changes kept, as on its own.
-    for (const id of family.commits) await api.workspaces.commit(id).catch(() => undefined);
-    // Its own only when it has some: a chat's folder can be the project's main folder.
-    if (!commitOwn) return go(archiveOption);
-    if (withEnv) await api.workspaces.applyEnvBack(menu.id, Boolean(all));
-    go('confirm-commit-archive');
-  };
+  // Its own only when it has some: a chat's folder can be the project's main folder.
+  const commitAndArchive = (): void =>
+    go(commitOwn ? 'confirm-commit-archive' : archiveOption, pick, async () => {
+      close();
+      // The worktrees that go with it first. One that can't commit is archived with its changes kept, as on its own.
+      for (const id of family.commits) await api.workspaces.commit(id).catch(() => undefined);
+      if (commitOwn && withEnv) await api.workspaces.applyEnvBack(menu.id, Boolean(all));
+    });
   return (
     <Alert
       icon="archive"
@@ -417,7 +441,7 @@ export function ConfirmAlert({ menu, close }: NativeMenuProps<'confirm'>) {
       message={message}
       table={table}
       confirm={{ label: 'Archive', onClick: archive, ...(stuck ? { disabled: true } : {}) }}
-      {...(commitOwn || family.commits.length ? { alternative: { label: 'Commit & Archive', onClick: () => void commitAndArchive() } } : {})}
+      {...(commitOwn || family.commits.length ? { alternative: { label: 'Commit & Archive', onClick: commitAndArchive } } : {})}
       onCancel={close}
       wide={wide}
     >

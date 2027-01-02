@@ -224,8 +224,6 @@ describe('Claude and the board', () => {
     expect(run.tools!.relate(undefined, 'blocks', 'BOB-3')).toBe('BOB-2 now blocks BOB-3');
     expect(run.tools!.list({})).toContain('BOB-3 · Ready · Expired sessions');
     expect(run.tools!.get('bob-3')).toContain('Blocked by: BOB-2');
-    expect(() => run.tools!.attachProof(undefined, { kind: 'file', title: 'env', path: '/tmp/add-auth/.env' })).toThrow(/secrets/);
-    expect(run.tools!.attachProof(undefined, { kind: 'url', title: 'Preview', url: 'https://preview.example' })).toBe('Attached “Preview” to BOB-2');
   });
 
   it('task_start runs the task on the agent that started it, unless the task picks its own', async () => {

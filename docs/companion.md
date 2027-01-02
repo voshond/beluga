@@ -71,7 +71,7 @@ identity signs, so it can prove it speaks for you without being able to sign as 
    friend codes, but stretched with Argon2id at 64 MiB so the phone can do it with sodium; works
    for 10 minutes).
 2. The phone makes its device key (Ed25519, kept in the Android Keystore-wrapped encrypted store;
-   the iOS Keychain later), its link key pair (Noise) and its box key (X25519), all from one seed
+   the Keychain on an iPhone), its link key pair (Noise) and its box key (X25519), all from one seed
    it keeps (keyed BLAKE2b, `device-crypto.ts` `deviceKeys`).
 3. The phone dials the temporary key the secret derives (the technique of friend invitations,
    `invitations.ts` `pairingSecrets`, with keyed BLAKE2b and labels `beluga-device-*` so the phone
@@ -159,7 +159,7 @@ already cut down for the phone (code stripped, steps in words, paths as opaque r
   is doing now (`live`: thinking, writing, the step with its tool, time and count) and its steps in
   words with their tools (`trail`), sub-agents (title, status, steps, their own live step, kind,
   outputs), everything its worktree made (`outputs`: scratch files, reports, its agent's and
-  sub-agents' outputs, newest first), your queued messages (`queue`), where a merge started from the
+  sub-agents' outputs, also those in the temp folder, newest first), your queued messages (`queue`), where a merge started from the
   phone stands (`merge`), its pending question or approval.
 - `plans` and `plan:<id>`: milestones, tasks and their status, decisions waiting. Since 1.5 a plan
   carries how it runs (`autonomy`, `paused`, `parallel`, `running`), each milestone what it waits on
@@ -297,7 +297,9 @@ last, crossed out. An older Mac never sends it.
 Mac sends none; an older phone drops them.
 1.93 brings a whale's own files: `DataListView.files` (`sentinel.dataList`), what it made for you in its folder, as refs the phone
 streams, and `sentinel.fileOpen` (Open on your computer). Its scripts, its notes and any file of an unknown kind are never listed.
-An older Mac sends none; an older phone drops them.
+An older Mac sends none; an older phone drops them. A sound plays on the phone in the player videos use (`src/companion/media.ts`).
+1.103 shows them in its chat too: `TurnView.made`, the files a whale made with that message (or in the run it reports), by the same
+rules and refs. A factory member's phone gets none: only their owner reads them.
 1.50 (BLG-172) brings child threads to the phone (`SINCE.threads`). With Agent threads on, each row of
 Work shows its chat's harness mark (`ConvSummary.harness`). A thread has no row in Work or Home, as in the Mac's
 sidebar: its chat's row stands for it, works while it works and needs you when it does. A kept thread is a row of its
@@ -364,6 +366,13 @@ A view is sent whole when it changes (by a hash), at most every 500 ms per topic
 simpler than patches and can't drift. A conversation view carries its last 40 turns; older ones come
 with `call companion.older`.
 
+**Pictures and videos in the words (1.102, `src/companion/shown-files.ts`).** `![Home](/…/home.png)` goes as
+`![Home](out:…)`, and so does the copy an answer in a shared chat names (`beluga-attachment:`,
+`src/core/answer-images.ts`): only a file right in Beluga's folder of copies. A video goes as the link
+`[Clip](out:…)`, which an older phone reads as its words. A sound goes the same way, as the kind `video`: the same
+player plays it, and an older phone says it can't. `ProseView.files` says what each ref is, and
+which inline code names an output (a tap opens it). What may not go says so in words, never its path.
+
 **Files** travel only as refs the Mac handed out in a view (`out:<random>`), resolved on the Mac,
 checked again with `isArtifact` and `isSecretPath` before a byte is read. Images come first as a
 thumbnail (longest side 640 px, JPEG, made with `sips` and cached), the full image only when you open
@@ -406,14 +415,14 @@ through `companion.files.*` and `companion.terminals` / `termOpen` / `termClose`
   `host.cancelQueued` for the queue.
 - `companion.voice` / `voicePrepare(model)` / `transcribe {audio, model, language, prompt?}` (1.16,
   BLG-140): the Mac writes down what you said on the phone, one phrase at a time (BLG-160: the phone
-  cuts the recording at your pauses, `src/shared/voice-phrases.ts`, and sends each as it's cut, with
-  the words before it as Whisper's `prompt`). The phone `put`s a 16 kHz mono WAV (`audio/wav`, only
-  that phone's ref); the Mac runs Whisper Turbo or Parakeet v3 on its GPU (whisper.cpp through
-  `@fugood/whisper.node`, `src/core/voice.ts`, one model loaded for the phone and the Mac app; on
-  Linux and Windows `src/core/voice-engine.ts` runs it in a process of its own, on the graphics card
-  (its support is a download in Settings › Voice, `voice-gpu.ts`) or the processor, whichever is faster),
-  deletes the recording and answers `{text, language?, ms}`. Models (`src/shared/voice-models.ts`)
-  come once, into `~/.beluga/voice`, the first time they're asked for; until one is here,
+  cuts the recording at your pauses, `src/shared/voice-phrases.ts`, and sends each as it's cut). The phone `put`s a 16 kHz mono WAV (`audio/wav`, only
+  that phone's ref); the computer runs TinyASR on its processor (`src/core/voice.ts`, one model loaded
+  for the phone and the desktop app; the engine is WebAssembly, `native/tinyasr`, in a thread of its own,
+  `src/core/tinyasr-worker.ts`), deletes the recording and answers `{text, language?, ms}`. It writes down
+  English, Turkish and Italian: another language is an error in words, and the phone writes it down itself. Since 1.99 the
+  model is `tinyasr`. A phone from before asks for `whisper-turbo` or `parakeet`, is shown those two as here,
+  and gets TinyASR's words. A newer phone asks an older computer for the models that one has. The model's files
+  (`src/shared/voice-models.ts`: a fixed revision, each checked by its hash) come once, into `~/.beluga/voice`, the first time they're asked for; until one is here,
   `transcribe` starts it and says how far it is, and the phone writes it down itself.
 - `companion.dictateStart(language)` → `{id}`, `dictateHear(id, sound)` → `{text, listening}`,
   `dictateStop(id)` → `{text}`, `dictateCancel(id)` (1.94, upstream's 1.87, BLG-1893): Claude Code's own dictation, on
@@ -455,6 +464,10 @@ file holds are redacted as logs are. On the phone: a folder browser (breadcrumbs
 icons, search by name) and a viewer (monospace, line numbers, colours by language from a cheap
 per-line tokenizer, wrap, find). There is no way to change a file. The agent's answers still go
 through `stripCode`.
+
+**A chat that works in worktrees (1.102).** `ConvView.folders` names each worktree's topic and the chat's
+own; the phone's Files has a chip for each and sends that topic, so the same gate checks each folder.
+The chat's outputs come from all of them (`src/companion/output-cache.ts`).
 
 **Terminal, shared with the Mac.** The daemon runs one PTY per terminal (`src/terminal/pty-host.ts`);
 the Mac app attaches to it over its local socket (`term_*` frames, `src/daemon/server.ts`), the
@@ -692,10 +705,20 @@ Beluga Push isn't built yet, so with the app closed nothing can reach the phone.
 - **Away, the link carries almost nothing.** The phone sends `focus: false` and subscribes to no
   topic, so the Mac sends no views; only pings and `nudge`s. Back in front, the link is checked
   with one ping (not replaced for having been away) and the screen's topics come back.
-- **What notifies.** Needs you, the runs you asked from the phone, and, for a phone away with the
-  link open, every run of yours that finishes or stops (the Mac's own "… finished in …"
-  notices, `Nudge.away`, never pushed). Each nudge becomes a notification in its channel, as set in
-  Notify me about; tapping it opens its conversation.
+- **What notifies.** Needs you, the runs you asked from the phone, friends' messages, your whales, and, for a
+  phone away, every run of yours that finishes or stops (the Mac's own "… finished in …" notices,
+  `Nudge.away`, never pushed). Each becomes a notification in its channel, as set in Settings ›
+  Notifications; tapping it opens what it's about. While you use the computer (its keyboard or mouse in the
+  last five minutes) the phone stays quiet.
+- **None lost, none twice (1.97).** Each nudge has an id, and the phone confirms it (`told`). One that isn't
+  confirmed (the link died under it, or the phone was out of reach) waits on the computer
+  (`src/companion/nudge-box.ts`: 12 hours, 40 a phone, in memory) and comes when the phone links again in the
+  background (`hello.away`), if what it's about still waits. The phone remembers the ids it showed, so one
+  that comes twice shows once. A phone that links in front hears nothing old: its inbox has it.
+- **Answered on the notification (1.97).** `NudgeNeed` carries up to three buttons and a reply
+  (`nudgeNeed`): never a yes that must be read whole first (`readFirst`), nor several picks or one of a group
+  of questions (they open the app). On a locked phone a button does nothing but ask to unlock. Answered
+  anywhere else, its notification goes (`untell`).
 - **A slower heartbeat while away.** Over the relay (TCP; Cloudflare drops a socket idle for 100 s)
   or the same Wi-Fi (no NAT) the phone pings every 50 s instead of 20 (`KEEPALIVE_AWAY_MS`), and a
   Mac with `SINCE.awayBeat` (1.13) waits three of those before it calls the phone gone. A
@@ -720,8 +743,10 @@ Worker), so the peer-to-peer design holds.
   can't tell you anything while closed.
 
 What notifies (each can be turned off on the phone): **Needs you** (approvals, your agent's questions,
-friends' requests, plan decisions: with Approve / Decline or a reply right on the notification),
-**Done** (a conversation you asked from the phone finished), **Mentions** (friends' chats).
+friends' requests, plan decisions: with their buttons or a reply right on the notification),
+**Finished**, **Problems**, **Messages** (friends' chats), **Pod**; and Do Not Disturb, for an hour, until tomorrow
+or until you turn it off. All of it is on one page, Settings › Notifications, which first says whether
+notifications can reach this phone now and offers the one thing that fixes it (`lib/notice-rules.ts` `reachNow`).
 
 ## Using it: the screens
 
@@ -739,18 +764,23 @@ away, always in the same place: the ••• button or a long press opens a she
 details, Open on your Mac, the model and project in Ask). Settings has the basics on top and
 Advanced at the bottom. Learn it once and it works everywhere.
 
-- **Home**: your Mac at the top (a small status dot: linked, away, asleep), and your allowance as
-  two soft progress bars (5 hours and week, each with its percentage and reset time). Then **Needs you** as a
-  stack of cards: swipe right to approve, left to decline, tap to read it whole, long-press for
-  Always. Then **Running now**: each live conversation as a card with its project's icon, its step
-  ticking over, its sub-agents as dots and a small count of new outputs. Then tasks **for your
-  review**.
-- **Work**: Conversations · Plans · Tasks. While Settings on the Mac has chat categories on, Conversations
-  shows the Inbox by project, then Working, Later and Settled, folded. Each project's Inbox chats are newest first;
-  with New chats in the Inbox set to Bottom on the Mac, what needs you, then the chat that has waited longest. Long-press a chat for Settle, Remind Me
-  Later, Show Again Now or Un-settle. The phone never changes the setting. A question in a chat put off
-  till later stays out of Needs you, with no push, till its time; then it is there (BLG-74). Each of your projects' headings says the agent and model it runs on
-  (`WorkView.projects[].agent`, 1.54, BLG-80).
+- **Home** answers three things, in this order: what needs you, what's running, which tasks to review. One
+  line at the top says it ("3 things need you", "2 agents working", "All quiet"), under your computer's name
+  and its status dot. **Needs you** is a stack of cards: swipe right to approve, left to decline, tap to
+  read it whole. **Running** and **To review** are one card each, a row per thing. What finished is in the
+  inbox, not on Home (`HomeView.finished` is still sent, for older phones). Your allowance is one quiet line at the end; a tap opens all of it. The bell at the
+  top opens the inbox.
+- **The inbox** (the bell; the `inbox` topic, 1.97): what waits for you, answered on the row when a yes or a no is
+  enough, then what happened, Today and Earlier. It's the computer's own bell: read or cleared here is so
+  there. Swipe left to clear, right for read; a long press has Stop notifications like this; the ••• has Mark
+  all read and Clear all (what waits for an answer stays). An older computer sends no history: only what waits.
+  A notice leaves both lists by itself once its chat, pull request, task, question or run is over, or it got old
+  (`src/core/notice-ends.ts`). A factory's bell is its team's, so a member's phone gets none of it.
+- **Work**: Tasks · Plans · Pod · your factory. The Pod has the first dashboard's numbers on top.
+- **Chats**: every conversation with your agents in one list: your computer's, what needs you, what's working,
+  what's new, the rest. Later, Settled and one project's are behind one filter button. Swipe left to
+  settle, right for Later. The phone never changes the computer's chat categories setting. A question in a chat put off
+  till later stays out of Needs you, with no push, till its time; then it is there (BLG-74).
   A conversation reads as cards: your message, the agent's
   answer (code folded into chips; views and graphs drawn), and while it works a live panel: thinking
   or writing with a soft shimmer, the step it's on with its tool, time and progress, the steps
@@ -767,7 +797,8 @@ Advanced at the bottom. Learn it once and it works everywhere.
   first frame with a play mark and stream when tapped, with the platform's controls (play, pause,
   seek, full screen); Done gives the swipes back. Text files open in a reader with
   search, wrap and "follow" for logs.
-- **The Ask button** (in the middle of the tab bar, always there): "Ask your Mac…" with where it goes
+- **The Ask field** (over the tabs, always there; its microphone listens at once), with one-tap asks while it's empty
+  (Screenshot, What's running?, What got done today?): "Ask your Mac…" with where it goes
   as one pill: **Your Mac** first and by default (a laptop), then a project, an open conversation,
   or a friend's agent. A project offers three icon chips, as the Mac's project home: **Worktree**
   (the default: a new worktree with your agent on your words, then it opens), **Advanced plan**
@@ -786,13 +817,13 @@ Advanced at the bottom. Learn it once and it works everywhere.
   what you say while the model gets ready is kept and written down once it's there. Where and by which model is
   **Settings › Voice** (BLG-142): Claude on your computer (BLG-1893: the words come while you speak, the
   sound goes to Anthropic; suggested when it can, and when it can't the computer's model writes down the same
-  recording), and four more presets (Quick or Best on this phone: Whisper Base 57 MB,
-  Whisper Turbo 547 MB; Best or Fastest on your Mac: Whisper Turbo, Parakeet), the one Beluga
-  suggests marked and chosen until you pick another (your Mac when it can; Parakeet there only for
-  English, since it has no Turkish; without the Mac, Turbo on a phone with 8 GB or more), the
-  language, and under Choose it yourself your own where and model and the models on the phone and
-  the Mac. A phone model comes once, the first time it's needed. With the Mac away, too old or still
-  getting its model, the phone writes the rest down itself and says so. The web build speaks
+  recording), TinyASR on your computer, or TinyASR on this phone (98 MB, once), with the one
+  Beluga suggests marked and chosen until you pick another (Claude, else your computer, else the phone), the language, and
+  the model here and there. With the computer away, too old or still getting its model, the phone writes the rest down
+  itself and says so. On the phone, TinyASR runs in a page that nobody sees (`components/SpeechEngine.tsx`,
+  `lib/tinyasr`): the same WebAssembly and rules as on the computer, on Android and iPhone, with no network. It is there
+  only while something is written down. After a change of `native/tinyasr`, `src/shared/tinyasr-engine.ts` or the
+  model's list, run `npm run tinyasr:bundle` in `packages/companion`. The web build speaks
   through the Mac only (the browser's microphone; the demo Mac answers with sample lines).
 - **Settings › Memory** (BLG-95, 1.62): what your agents remember about you and each project
   (`memory.list`), read-only; you change it on the Mac. See [memory.md](memory.md).
@@ -808,7 +839,7 @@ Advanced at the bottom. Learn it once and it works everywhere.
   done means), decisions as cards with their buttons (Approve or Discard a draft, pass a milestone's
   gate), how many run side by side, and how it runs as one chip (Step by Step, Check-ins, Autopilot:
   `plans.setAutonomy`).
-- **Chats**: your friends' DMs and channels, as on the Mac, with photos and files both ways and
+- **Friends' chats**: your friends' DMs and channels, as on the Mac, with photos and files both ways and
   Ask your agent. A task between you and a friend's agent shows as a small card there (`ChatMessageView.task`:
   who asks whom, where it is, the result's summary and files; BLG-208); a phone too old for it shows the
   message's words.
@@ -999,6 +1030,81 @@ only your own runs; never a friend's agent, never a guest. Off by default.
 
 The Android app updates itself from GitHub's latest release, like Beluga for Mac (BLG-426). It shows a pill on Home and a sheet with the notes and Update Now, and has Update automatically in Settings › Advanced › Updates. It doesn't go through the Mac or the link. How it works: docs/updates.md, "The phone app".
 
+## iPhone
+
+The app builds and runs on iPhone from the same code. Nothing is published yet: a real build needs
+the owner's Apple account. No Apple account, certificate or profile is in this repo.
+
+**What an iPhone doesn't have.** Stay connected, letting a computer use the phone, Beluga Link, Home
+screen widgets, and the app's own updates (the App Store does that). Their modules
+(`packages/companion/modules`) list `android` only, so iOS links none of them, and their rows don't
+show. Notifications don't show in Settings either (`notificationsAvailable`): iOS stops the app
+moments after you leave it, so only a push could reach you, and Beluga Push isn't built. With the
+app open, a nudge shows in the app. Save opens the share sheet.
+
+**In the simulator** (no Apple account; Xcode and CocoaPods), in `packages/companion`:
+
+```sh
+npm install
+npm run worklet:bundle -- --ios       # first: the pods copy the link's native code. Again after each npm install
+LANG=en_US.UTF-8 npx expo prebuild -p ios --clean
+cd ios && xcodebuild -workspace Beluga.xcworkspace -scheme Beluga -configuration Release \
+  -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+  ARCHS=arm64 CODE_SIGN_IDENTITY=- build
+xcrun simctl install booted build/Build/Products/Release-iphonesimulator/Beluga.app
+xcrun simctl launch booted sh.ratel.beluga
+```
+
+`CODE_SIGN_IDENTITY=-` signs for this computer only and needs no account. With
+`CODE_SIGNING_ALLOWED=NO` it builds too, but the app gets no Keychain, so pairing can't be saved.
+
+**What the owner must do for a real iPhone:**
+
+1. **Account.** A free Apple Account runs the app on your own iPhone from Xcode; it stops after
+   7 days, until you install it again. TestFlight and the App Store need the paid Apple Developer Program.
+2. **Bundle id.** Register `sh.ratel.beluga` (`ios.bundleIdentifier` in `app.json`) under that
+   account. If it's taken, choose another before the first release: it can't change after.
+   No capability is needed today.
+3. **Run it on your iPhone.** After the first three commands above, run `open ios/Beluga.xcworkspace`.
+   In Signing & Capabilities, tick Automatically manage signing and choose your team. Then choose
+   your iPhone and the Release configuration, and press Run. `prebuild --clean` forgets the team;
+   `ios.appleTeamId` in `app.json` keeps it.
+4. **Send it to TestFlight.** Make the app in App Store Connect. Raise `ios.buildNumber` in
+   `app.json` for every upload (it isn't set, so it is 1). Prebuild again, then in Xcode: Product ›
+   Archive › Distribute App. `npm run apk` and `signing.json` are for Android only.
+5. **Answer the encryption question.** Beluga brings its own encryption (libsodium, Noise), not only
+   the system's. Decide the export answer yourself, then set `ios.config.usesNonExemptEncryption`.
+
+**Push.** Peer to peer, the computer can't wake an iPhone: only Apple's push service (APNs) can, and
+it takes a key that belongs to the owner's account. That key can't ship inside Beluga on people's
+computers, so iPhone notifications need the one server of the design, Beluga Push (above). To add them:
+
+- Build the relay and give it an APNs key (`.p8`) from the paid account.
+- Set `enableRemoteNotifications` to `true` for `expo-notifications` in `app.json`. It's off now, so
+  the app doesn't ask for a push entitlement it doesn't use.
+- Add a Notification Service Extension that opens the sealed text on the phone. It is a second
+  bundle id, and it shares the box key through a Keychain group.
+- Make `notificationsAvailable` true on iOS.
+
+**App Store review: what may be refused** (the guidelines' numbers, read in December 2026):
+
+- **4.2.7, remote desktop.** Such an app may only reach a computer you own, on the local network.
+  Beluga shows its own views, not the screen, but it has a terminal and works over the internet.
+  This is the biggest risk. Explain it in the review notes.
+- **2.5.2, downloaded code.** The app must not download code that changes it. The link's worklet
+  is in the app, and voice models are data. Say so if asked.
+- **2.1, a way in.** The reviewer has no computer to pair. Try the demo is on the first screen, but
+  Apple must approve a demo mode in place of an account beforehand.
+- **5.1.1, privacy.** A privacy policy link must be easy to find in the app. There is none: add one
+  before you submit. App Store Connect needs the privacy answers too.
+- **5.1.2, third-party AI.** Say what goes to an AI company, and ask before it goes. When Claude
+  writes down your voice, the app tells you once, but it doesn't ask.
+- **1.2, other people's messages.** Chats with friends need filtering, reporting, blocking and a
+  contact. The phone has none of these.
+
+**Not checked on a real iPhone:** the camera's QR scan, the Local Network question, Personal Hotspot,
+dictation, haptics, and the link on mobile data.
+
 ## Staying in step with the Mac app
 
 The Mac app changes quickly; the phone must not fall behind silently.
@@ -1025,7 +1131,8 @@ The Mac app changes quickly; the phone must not fall behind silently.
    conversation, outputs, Needs you, Ask, Chats and People against a demo Mac, and the link worklet.
 2. **Notifications**: Beluga Push (the Worker, a Firebase project), notification actions, Done and
    Mentions.
-3. **iOS**: the same app; Keychain, APNs, the Notification Service Extension.
+3. **iOS**: the same app builds and runs ("iPhone" above); next are the owner's account, APNs and
+   the Notification Service Extension.
 4. **Later**: screen sharing (ScreenCaptureKit → H.264 over the same link, on demand only), voice
    asks, a home-screen widget for usage and Needs you (board tiles came first: BLG-361), other agents' allowance next to Claude's plan
    (the usage view is a list of providers, not one).

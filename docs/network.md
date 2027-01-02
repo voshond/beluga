@@ -97,7 +97,7 @@ to the blackbox log. A relayed link is retried directly now and then and replace
 `proto: 1`; unknown kinds are ignored): `hello`, `presence`, `dm`/`dm_ack`/`dm_seen`,
 `dm_sum`/`dm_have`/`dm_fill` (a friend fills your gaps, below), `acct` (only between your own computers),
 `av_get`/`av_data` (profile pictures), `g_heads`/`g_sync`/`g_entries`, `tun_open`/`tun_in`/`tun_data`/`tun_close`, `gw` (the gateway), `share`
-(sharing with friends), `team` (team boards: friends on the same GitHub repository, see docs/tasks-and-plans.md phase 3).
+(sharing with friends), `team` (team boards: friends on the same GitHub repository or tracker project, see docs/tasks-and-plans.md phase 3).
 
 **After a wake or a network change** (`net-watch.ts`, BLG-1594). The DHT node keeps what it learned
 about the network it started on (its public address, whether it sits behind a firewall), and dht-rpc
@@ -373,10 +373,12 @@ Being friends means sharing three numbers a day with each other, for Usage › L
 characters you wrote to your agents, the pull requests merged, and your agents' working time (the
 run's whole time, tests and waits included). Beside them goes the tokens your agents spent a day
 (BLG-1257): a race of its own, and points on a slow scale (12 a day for each 10× more tokens, from
-1 million), so someone spending billions doesn't drown the other numbers. Nothing else goes: no projects, prompts or agents.
+1 million), so someone spending billions doesn't drown the other numbers. How long you dictated a day (ms, never the
+words or the sound) goes too, for the typing and speaking card in Usage › What you did: with no points. A friend whose
+Beluga doesn't send it is named as not known yet, never shown as zero. Nothing else goes: no projects, prompts or agents.
 `src/core/leaderboard/` sends your last 400 days as a `stats` frame (`{ v: 1, at, days: { "2026-11-09":
-[chars, prs, agentMs] }, tokens: { "2026-11-09": 2400000 } }`, checked in `protocol.ts`; `tokens` is
-optional, and Macs before it drop it and take the rest) when a friend's link comes up and again when
+[chars, prs, agentMs] }, tokens: { "2026-11-09": 2400000 }, dictation: { "2026-11-09": 720000 } }`, checked in
+`protocol.ts`; `tokens` and `dictation` are optional, and a Beluga before them drops them and takes the rest) when a friend's link comes up and again when
 your numbers changed (looked at every 5 minutes); only friends' frames are taken. What each friend sent
 last is kept in `~/.beluga/leaderboard.json` so they still show while away, and dropped once they're no
 longer a friend. Macs that do it say `stats.board`; a friend's Beluga without it shows as needing an
@@ -504,7 +506,14 @@ takeover). Its identity changes, and its friends would keep writing to an id nob
   new id's link (`planMove`: the link must be `to`'s, with the key on `to`'s card). Their Mac folds what
   it still keeps under the old id (the chat, its unread count, trust, team links and rosters) into the
   new id. A move never adds a friend.
-- **Limits.** Groups still list the old id until its members are added again. When the account's
+- **Everything under the old id follows** (BLG-1911, `core/moves.ts`): your rules about them and tasks
+  between you, projects, folders and whales shared either way, tasks given to them, shared plans, knocks,
+  `.env` shares, and what waits in each outbox. Each start goes over the moves taken before, so a word a
+  teammate still says about the old id ends up on the new one.
+- **On every computer of yours.** The computer that took the move passes the signed notice to the others
+  (the `moves` store, `move-log.ts`), and each checks both signatures again before it moves anything. Each
+  applies a move once. `~/.beluga/friend-moves.json` keeps them.
+- **Limits.** Moves taken before BLG-1911 weren't kept, so what stayed on an old id then stays there. Groups still list the old id until its members are added again. When the account's
   network runs on another computer, the move waits until this computer runs it. A friend's Mac from
   before BLG-1477 ignores `moved` and keeps the old id.
 
@@ -865,7 +874,7 @@ conversation, and it's the same chat.
   friends stopped hearing each other since: until a call between two Macs proves its Web Audio
   track reaches the other side, the line sends the microphone itself. If the audio engine won't
   start, or stops and won't resume, the plain microphone goes on instead and the menu says it can't run.
-- **The chat where it can't be seen.** Full Screen and Face to Face cover the chat, so what the
+- **The chat where it can't be seen.** Full Screen covers the chat and Hide the Chat puts it away, so what the
   others write from then on pops up on the right, dissolves once there was time to read it, and a
   line under it answers in the same chat (call/ChatPops.tsx). Messages that were already there
   never pop up; timing counts from when each message reached this Mac, not its sender's clock.
@@ -873,7 +882,7 @@ conversation, and it's the same chat.
   window, or one whole display, any of them with several monitors. A whole app (all its windows)
   isn't something WebKit's capture offers.
 - **The sharer.** Sharing, you're likely looking at another app, not Beluga. While you are, the
-  floating card says you're sharing, in the call's colour, with Stop, and tucks away for the rest
+  floating card says you're sharing (and that your camera is on), in the call's colour, with Stop for each, and tucks away for the rest
   of that share (˄), leaving only the frame; a click-through window
   covers the shared screen (src-tauri/src/call_overlay.rs) with a soft frame around it, the
   others' sketches, pointers and clicks where they made them, and what they write in the chat
@@ -890,18 +899,31 @@ conversation, and it's the same chat.
   nothing. Found, the overlay covers just that window and follows it (looked up again every 400
   ms); not found, the frame and the ink stay off and the chat still pops up. A window's capture
   never has the overlay in it, so there's nothing to probe. In Beluga, the strip, the stage and the sidebar's pill say
-  you're sharing, and the pill can stop it. In full screen the stage's bar floats over the
+  you're sharing, and the pill can stop it. In full screen the bar, with the call's buttons, floats over the
   bottom and steps aside after a couple of seconds without the pointer moving.
 - **Calls of 5–10.** Each Mac measures what it can send (WebRTC's own estimate per line) and says so
   with `here`; the share tree puts the best uploads closest to the sharer, each feeding as many as
   its upload carries (one to five), and weak connections only watch (`shareTreeBy`). Each window
-  says how big it shows each camera (face to face or a small collage: big; a tile: small; not on
-  screen: none), and each sender splits its upload by that, sending nothing to whoever doesn't look.
+  says how big it shows each camera (420 px wide or more, four at most: big; else small; call
+  not on screen: none), and each sender splits its upload by that, sending nothing to whoever doesn't look.
 - **Cameras** (BLG-714). Each camera goes to everyone in the call, smaller as it grows (full size
   for two, about a third of the bitrate past four). A line says once on the data channel which of
-  its streams is the camera and which the screen. Faces show as a band under the strip, or a
-  filmstrip over a shared screen. Face to Face puts the call over the whole window, like FaceTime:
-  one other person fills it, a group is a collage, and you're a picture you drag to any corner.
+  its streams is the camera and which the screen.
+- **The pictures** (BLG-1983, call/CallArea.tsx). Cameras and the shared screen are tiles in one
+  area: one big with the rest floating over it, or a grid. Drag a floating one anywhere and pull
+  its corner to resize it; drag one onto another in the grid to swap them; click any, your own too,
+  to make it big. Places are fractions of the area (call/arrange.ts), kept while the call lasts. The
+  line between the area and the chat drags, and is remembered (`callChatWidth`, `callScreenPart`,
+  `callFacesPart`): a shared screen sits beside the chat, cameras alone or a narrow window above it.
+  Hide the Chat leaves the pop-ups below. Full Screen moves the area's element to the page itself:
+  the conversation's pane is a layer under the sidebar, and nothing inside it can cover them.
+- **Two sharers** (BLG-1986). Whoever started last has the stage. The roster doesn't say who did, so
+  each window goes by what it sees: someone starting while you share stops yours (`yieldsShare`).
+- **Pointing and drawing** (BLG-1988, call/StageTools.tsx). Look, Point, Draw and Box, by name, with
+  a line that says what the one in your hand does and who sees it. It starts on Look: nothing is sent
+  or drawn. V, P, D and B pick one while the mouse is over the pictures, Esc goes back to Look. A
+  card explains them once to a viewer and once to a sharer (More › How Pointing Works shows it
+  again). The sharer's overlay says who can point for the first seconds of a share.
 - **Notes** (BLG-715, BLG-718). Only once someone else is in the call: a call nobody picked up is
   never written down and leaves no notes. Nobody records anyone else: each Mac records only its own
   microphone (the call's echo-cancelled stream), cut at its pauses into phrases, keeping no sound
@@ -912,9 +934,10 @@ conversation, and it's the same chat.
   the phrase's WAV goes in parts (`clip`) to the soonest one, which sends the words back
   (`clip-text`). So someone with no model, or a slow or busy Mac, still gets notes.
   **The best model, one language** (BLG-738): each Mac also says which voice models it has, and a
-  phrase goes to the best one in the call for its language (Whisper Turbo over Parakeet, which
-  doesn't know Turkish; a lesser model only when the best is far behind), its own Mac when that's
-  among the best. Each Mac counts how many seconds of its phrases came out in which language and
+  phrase goes to the best one in the call for its language (TinyASR in English, Turkish and Italian; a computer with an
+  older Beluga may have Whisper or Parakeet; a lesser model only when the best is far behind), its own
+  computer when that's among the best. A language that no computer in the call can write down is said on
+  the Notes button and in the notes, in place of your words. Each Mac counts how many seconds of its phrases came out in which language and
   says so too (`langs`); once one language clearly leads across the call (8 s heard, 60% of it),
   every phrase is written down in it (`lang` on `clip`), so a short Turkish phrase can't come out
   as Russian, and the early phrases that came out in another language are written down again. A
@@ -1274,6 +1297,16 @@ offers no Files, Diff, copy or fork. They follow its conversation and Scratch an
 worktree. It has no project folder: their `fs_*` requests reach only its Scratch folders (`core/plain-chat-files.ts`,
 checked in `Session.handle`, so a person in your room it's shared with gets the same), and anything else (`fs_search`,
 `ws_diff`, a link out of Scratch) is answered "A chat has no project files: only its Scratch is shared".
+What your agent saved in the temp folder shows in your own Scratch tab only, never in a friend's.
+A chat that works in a worktree saves to that worktree's Scratch, so its share gives that one (`ShareConfig.scratch`,
+set in `workspace-controller.ts` `refresh`), and nothing else of the worktree. A listing that fails is said with its
+reason, never shown as an empty Scratch; a request for something not shared is answered so, not dropped.
+
+**Pictures come small first** (BLG-1970). A thumbnail in a chat and a picture in a friend's Scratch ask with
+`fs_fetch { preview: true }`: the owner's computer answers in one piece with a JPEG of at most 720 px, and
+`fs_chunk.preview` says what it was made from. The original is fetched when it's opened; a video or a PDF in a friend's
+Scratch only on a click. Two pictures come from friends at a time (`core/downloads.ts` `fetchPicture`). An older owner
+ignores `preview` and sends the picture whole.
 
 **What travels** (`protocol.ts`): each message rides in `{f, m}`, acknowledged with `{ack}`.
 
@@ -1440,7 +1473,8 @@ and `whale_got`: a run's package in 128 KB pieces, 160 at most, one package at a
 `q`; `whale_here` answers at once with `going`, or `wont` with that `q` and the reason, and `answers` says that it does so. An older Beluga sends none of
 these, so a press waits longer for it),
 `whale_ask` (a variable, by name), `whale_gives` (the variables the owner shares with it: `whale_offer` names them in `gives`; live link only), `whale_var` (its value: over the live link or not at all, never the outbox or a mailbox) and
-`whale_stop`. A friend's message about a share that another computer of yours keeps is passed to it (`share.whale` between your computers).
+`whale_stop`. `whale_file` (feature `share.whale.files`, for a clone too): a piece of a file that goes along, 96 KB each, named by the SHA-256 of the whole. It waits in the outbox like an offer, and may come before it.
+`def.carries` lists the files; an older Beluga leaves that out and is sent no files. A friend's message about a share that another computer of yours keeps is passed to it (`share.whale` between your computers).
 
 **A whale given to a friend** (feature `share.whale.clone`). `whale_clone`: the definition, without what is the giver's own. Nothing is answered and
 nothing is linked. An older Beluga doesn't say the feature and is never sent one.

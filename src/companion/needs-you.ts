@@ -1,3 +1,4 @@
+import { shownEnds } from '../core/sentinel/ends.js';
 import { botOf } from '../core/sentinel/bot.js';
 import { isExternalRequester } from '../core/trust.js';
 import { isQuietPlan } from '../core/plans/owner.js';
@@ -8,8 +9,11 @@ import { alwaysChoices } from '../core/approval-choices.js';
 import { chatKnockSees, chatKnockWords } from '../core/friend-share-store.js';
 import { canGiveSees, canGiveWords, offerSees, offerWords, varAskSees, varAskWords, waitsWords } from '../core/friend-share/whale-model.js';
 import { changeWords } from '../core/sentinel/mend.js';
-import { OFFER_DETAIL, type TeamAssignment, givenNeedId, knockWords, offerWords as teamUpWords } from '../core/team/model.js';
+import { type TeamAssignment, givenNeedId, knockWords, offerDetail as teamUpDetail, offerWords as teamUpWords } from '../core/team/model.js';
 import { teamEnvDetail, teamEnvWords, teamOfferWords, teamShareDetail, teamShareWords, wantedKeys } from '../shared/team-env.js';
+import type { Notice } from '../core/work-store.js';
+import { workspaceOf } from '../core/workspace-gone.js';
+import { isOpen } from '../core/board/model.js';
 import type { PendingQuestion } from '../core/collab-store.js';
 import { type TaskView as GwTask, originalOf } from '../core/gateway/model.js';
 import { parseDecisionQid } from '../core/plans/decisions.js';
@@ -513,7 +517,7 @@ function callItems(state: DomainState): NeedsYou[] {
     });
 }
 
-/** A friend on the same GitHub repository: team up on it (BLG-221). Only offers waiting on you. */
+/** A friend on the same GitHub repository or tracker project: team up on it (BLG-221). Only offers waiting on you. */
 function teamOfferItems(state: DomainState): NeedsYou[] {
   return state.team.offers
     .filter((o) => o.state !== 'asked')
@@ -521,7 +525,7 @@ function teamOfferItems(state: DomainState): NeedsYou[] {
       id: `team:${o.peerId}:${o.projectId}`,
       kind: 'request' as const,
       title: clip(`${teamUpWords(o)}. ${o.state === 'invited' && o.team?.length ? 'Join?' : 'Team up?'}`, 500),
-      detail: OFFER_DETAIL,
+      detail: teamUpDetail(o),
       from: clip(o.name, 100),
       askedAt: o.at,
       actions: [
@@ -534,10 +538,17 @@ function teamOfferItems(state: DomainState): NeedsYou[] {
 /** Tasks named in a teammate's one card; the rest are a count (opening it lists them all). */
 const GIVEN_NAMED = 5;
 
+/** The tasks teammates gave you that are still to do: one Done or Canceled meanwhile has nothing left to tell. */
+export const givenStillOpen = (state: Pick<DomainState, 'team' | 'board'>): readonly TeamAssignment[] =>
+  state.team.assigned.filter((a) => {
+    const issue = state.board.issues.find((i) => i.id === a.issueId);
+    return !issue || isOpen(issue.status);
+  });
+
 /** The tasks teammates gave you (BLG-223), one item per teammate however many they gave: it waits until you've seen it. */
 function assignedItems(state: DomainState): NeedsYou[] {
   const byGiver = new Map<string, TeamAssignment[]>();
-  for (const a of state.team.assigned) byGiver.set(a.byId, [...(byGiver.get(a.byId) ?? []), a]);
+  for (const a of givenStillOpen(state)) byGiver.set(a.byId, [...(byGiver.get(a.byId) ?? []), a]);
   return [...byGiver].map(([byId, given]) => {
     const last = given.at(-1)!;
     const one = given.length === 1;
@@ -809,7 +820,25 @@ function sentinelItems(state: DomainState): NeedsYou[] {
       },
     ];
   });
-  return [...waiting, ...asked];
+  // What can't wait among their loose ends. The rest stays with its whale: a list of all of them would bury these.
+  const pressing = shownEnds(s.pod?.ends, Date.now()).flatMap((e): NeedsYou[] => {
+    const sn = e.urgency === 'now' && e.state === 'waiting' ? sentinelById(s, e.sentinelId) : undefined;
+    const topic = sn && sentinelTopic(sn.id);
+    if (!sn) return [];
+    return [
+      {
+        id: `sentinel-end:${e.id}`,
+        kind: 'decision',
+        title: clip(e.title, 500),
+        detail: clip(e.why, 64_000),
+        from: clip(botOf(sn).name, 100),
+        ...(topic ? { topic } : {}),
+        askedAt: Math.round(e.at),
+        actions: [...e.options.slice(0, 3).map((o) => ({ label: clip(o.label, 40), tone: 'plain' as const, method: 'sentinel.endTap', args: [e.id, o.label] })), { label: 'Not Important', tone: 'plain' as const, method: 'sentinel.endSettle', args: [e.id, 'ignored'] }],
+      },
+    ];
+  });
+  return [...waiting, ...asked, ...pressing];
 }
 
 /**
@@ -995,8 +1024,16 @@ export function allNeeds(state: DomainState): NeedsYou[] {
   return dismissed.length ? all.filter((n) => !dismissed.includes(n.id)) : all;
 }
 
+/** About a chat or worktree you archived: it asks nothing any more. */
+function putAwayPlace(state: DomainState, n: NeedsYou): boolean {
+  const id = /^(?:conv|chat):ws:(.+)$/.exec(n.topic ?? '')?.[1];
+  return id !== undefined && workspaceOf(state, id) === 'archived';
+}
+
 /** Everything waiting for you, dismissed or not. */
-export function waitingNeeds(state: DomainState): NeedsYou[] {
+export const waitingNeeds = (state: DomainState): NeedsYou[] => askedOfYou(state).filter((n) => !putAwayPlace(state, n));
+
+function askedOfYou(state: DomainState): NeedsYou[] {
   // A paused or archived plan asks nothing (BLG-75): its conversations' asks wait there, quietly.
   const quiet = quietPlanChannels(state);
   const loud = (channel: string | undefined): boolean => channel === undefined || !quiet.has(channel);
@@ -1071,6 +1108,13 @@ export function pushNeeds(state: DomainState): NeedsYou[] {
     const place = n.topic?.startsWith('conv:') ? n.topic.slice(5) : n.topic?.startsWith('plan:') ? n.topic : undefined;
     return place === undefined || !mutedChat(state, place);
   });
+}
+
+/** The request a notice is about: its `need`, or the approval or question it names (`ref`). */
+export function noticeNeed(n: Pick<Notice, 'need' | 'ref' | 'tag'>): string | undefined {
+  if (n.need) return n.need;
+  if (n.ref === undefined) return undefined;
+  return n.tag === 'approval' ? `approval:${n.ref}` : `question:${n.ref}`;
 }
 
 /** A notice's `need` names this item: its id, or the start of it (`gwq:<task>` for that task's question). */

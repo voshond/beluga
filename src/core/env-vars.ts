@@ -9,11 +9,12 @@ import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'no
 import path from 'node:path';
 import { z } from 'zod';
 import { ENV_KEY, type EnvKeys, type EnvVar, type SentinelEnvNames, MAX_ENV_VALUE, MAX_ENV_VARS, envProblems, envRecord, importEnv, mergeEnv, parseEnvText } from '../shared/env-vars.js';
-import { DEFAULT_EXAMPLE_FILE, EXAMPLE_FILES, exampleKeys, syncExample } from '../shared/env-example.js';
+import { DEFAULT_EXAMPLE_FILE, EXAMPLE_FILES, exampleKeys, listedKeys, syncExample } from '../shared/env-example.js';
 import { type FoundKey, findKeys, mayHoldKey } from '../shared/key-detect.js';
 import { ENDPOINT_ID, type EndpointFormat, type EndpointTools, endpointIdFor } from '../shared/local-endpoints.js';
 import type { Project, Workspace } from '../workspaces/types.js';
 import { varsElsewhere } from './env-elsewhere.js';
+import { FileCache } from './file-cache.js';
 import { belugaHome } from './home.js';
 import { findProject } from './sentinel/find-project.js';
 import type { Store } from './store.js';
@@ -132,11 +133,13 @@ export function saveEnvFile(data: EnvFile, file: string = envPath()): void {
   renameSync(tmp, file);
 }
 
+/** Each .env as last read: one look at the variables reads every worktree's. */
+const dotenvs = new FileCache<Readonly<Record<string, string>>>(500);
+
 /** The variables in one file (none when it isn't there, or it's too big). */
-function readOne(file: string): Record<string, string> {
+function readOne(file: string): Readonly<Record<string, string>> {
   try {
-    if (statSync(file).size > MAX_DOTENV_BYTES) return {};
-    return envRecord(parseEnvText(readFileSync(file, 'utf8')).vars);
+    return dotenvs.of(file, (size) => (size > MAX_DOTENV_BYTES ? {} : envRecord(parseEnvText(readFileSync(file, 'utf8')).vars)));
   } catch {
     return {};
   }
@@ -174,7 +177,7 @@ function readExample(dir: string): { file: string; text: string } | undefined {
 function exampleInfo(dir: string, set: ReadonlySet<string>, files: readonly string[]): ExampleInfo {
   const found = readExample(dir);
   const keys = found ? exampleKeys(found.text) : [];
-  const listed = new Set(keys);
+  const listed = new Set(found ? listedKeys(found.text) : []);
   return {
     ...(found ? { file: found.file } : {}),
     keys,

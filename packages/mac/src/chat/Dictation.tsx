@@ -4,7 +4,9 @@ import { Icon } from '../components/Icon.js';
 import { Button, Tip, cx } from '../components/ui.js';
 import { thisComputer } from '../lib/os-words.js';
 import { accelLabel } from '../lib/dictation-model.js';
-import { aroundWords, askingIn, cancelDictation, clearDictationError, copyKept, dictatingInto, dictationRun, dictationWave, type DictationState, doneLanding, errorIn, finishDictation, gettingLine, holdsItsWords, keptIn, type Landed, landedIn, pickWriter, stopDictation, toggleDictation, useDictation, voiceModelOf, warmDictation, writerName } from '../lib/dictation.js';
+import { answerDictation, aroundWords, askingIn, asksIn, clearDictationError, dictatingInto, dictationRun, dictationWave, type DictationState, doneLanding, errorIn, finishDictation, gettingLine, holdsItsWords, type Landed, landedIn, pickWriter, showHistory, stopDictation, toggleDictation, useDictation, LOCAL_MODEL, warmDictation, writerName } from '../lib/dictation.js';
+import { type Question, questionOf } from '../lib/dictation-question.js';
+import { TINYASR_KNOWS } from '@beluga/shared/voice-models.js';
 import { joinPhrases } from '@beluga/shared/voice-phrases.js';
 import { usePrefs } from '../lib/prefs.js';
 import { chordLabel } from '../lib/shortcuts-model.js';
@@ -22,6 +24,35 @@ import s from './dictation.module.css';
 
 const reduced = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Esc, and the check that takes the words. */
+export function VoiceKeys({ kind, send, onStop, onHistory }: { readonly kind: DictationState['kind']; /** They're sent right away. */ readonly send?: boolean; readonly onStop: () => void; /** Your past dictations, when they're kept. */ readonly onHistory?: () => void }) {
+  const ready = kind === 'listening';
+  const shortcut = usePrefs().voiceHistoryShortcut;
+  const historyKeys = shortcut ? accelLabel(shortcut) : undefined;
+  const does = send === undefined ? 'Write it in' : send ? 'Send it' : `Write it in · ${chordLabel('Cmd+Enter')} sends it`;
+  return (
+    <span className={s.controls} data-voice-keep="">
+      {onHistory && kind !== 'writing' ? (
+        <Tip label="Dictation history" {...(historyKeys ? { keys: historyKeys } : {})}>
+          <button type="button" className={s.history} aria-label="Dictation history" onMouseDown={(e) => e.preventDefault()} onClick={onHistory}>
+            <Icon name="clock" size={13} />
+          </button>
+        </Tip>
+      ) : null}
+      <Tip label="Stop" keys="esc">
+        <button type="button" className={s.esc} aria-label="Stop" onMouseDown={(e) => e.preventDefault()} onClick={onStop}>
+          esc
+        </button>
+      </Tip>
+      <Tip label={ready ? does : kind === 'writing' ? 'Writing down the last of it…' : 'Getting ready…'} {...(ready ? { keys: '↩' } : {})}>
+        <button type="button" className={s.check} aria-label={send ? 'Send it' : 'Write it in'} disabled={!ready} onMouseDown={(e) => e.preventDefault()} onClick={() => void finishDictation()}>
+          {ready ? <Icon name="check" size={14} /> : <span className={s.dots}><i /><i /><i /></span>}
+        </button>
+      </Tip>
+    </span>
+  );
+}
+
 export function MicButton({ box }: { readonly box: React.RefObject<HTMLTextAreaElement | null> }) {
   const d = useDictation();
   const prefs = usePrefs();
@@ -29,22 +60,8 @@ export function MicButton({ box }: { readonly box: React.RefObject<HTMLTextAreaE
   const soon = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keys = prefs.voiceShortcut ? accelLabel(prefs.voiceShortcut) : undefined;
   if (d.kind !== 'off' && dictatingInto(box.current)) {
-    const ready = d.kind === 'listening';
-    return (
-      // Send and what's beside it wait while you talk (dictation.module.css): the check has their place.
-      <span className={s.controls} data-voice-keep="">
-        <Tip label="Stop" keys="esc">
-          <button type="button" className={s.esc} aria-label="Stop" onMouseDown={(e) => e.preventDefault()} onClick={stopDictation}>
-            esc
-          </button>
-        </Tip>
-        <Tip label={ready ? (prefs.voiceSend ? 'Send it' : `Write it in · ${chordLabel('Cmd+Enter')} sends it`) : d.kind === 'writing' ? 'Writing down the last of it…' : 'Getting ready…'} {...(ready ? { keys: '↩' } : {})}>
-          <button type="button" className={s.check} aria-label={prefs.voiceSend ? 'Send it' : 'Write it in'} disabled={!ready} onMouseDown={(e) => e.preventDefault()} onClick={() => void finishDictation()}>
-            {ready ? <Icon name="check" size={14} /> : <span className={s.dots}><i /><i /><i /></span>}
-          </button>
-        </Tip>
-      </span>
-    );
+    // Send and what's beside it wait while you talk (dictation.module.css): the check has their place.
+    return <VoiceKeys kind={d.kind} send={prefs.voiceSend} onStop={stopDictation} {...(prefs.voiceHistory ? { onHistory: () => void showHistory(box.current) } : {})} />;
   }
   return (
     <Tip label={`Speak instead of typing${keys ? ` · hold ${keys} to talk` : ''}`} {...(keys ? { keys } : {})}>
@@ -67,14 +84,13 @@ export function MicButton({ box }: { readonly box: React.RefObject<HTMLTextAreaE
 /** Before the first time: who should write it down. */
 function AskWriter() {
   const prefs = usePrefs();
-  const local = voiceModelOf(prefs);
   return (
     <div className={cx(s.error, s.ask)} role="group" aria-label="Who writes down what you say?">
       <Icon name="mic" size={12} />
       <span className={s.askText}>
-        <b>Who writes down what you say?</b> With Claude, the sound goes to Anthropic{prefs.voiceMic ? ' and it uses the system microphone, not the one you picked' : ''}. {writerName(local)} stays on {thisComputer()}. Settings › Voice changes it later.
+        <b>Who writes down what you say?</b> With Claude, the sound goes to Anthropic{prefs.voiceMic ? ' and it uses the system microphone, not the one you picked' : ''}. {writerName(LOCAL_MODEL)} stays on {thisComputer()}, and knows {TINYASR_KNOWS}. Settings › Voice changes it later.
       </span>
-      <Button onClick={() => pickWriter(local)}>{writerName(local)}</Button>
+      <Button onClick={() => pickWriter(LOCAL_MODEL)}>{writerName(LOCAL_MODEL)}</Button>
       <Button onClick={() => pickWriter('claude')}>Claude</Button>
       <Button variant="quiet" onClick={clearDictationError}>
         Not Now
@@ -83,20 +99,19 @@ function AskWriter() {
   );
 }
 
-/** Esc stopped it: copy what you said, or let it go. */
-function Kept({ words }: { readonly words: string }) {
+/** What it asks (lib/dictation-question.ts, as the pill does): what became of what you said, or the language you speak. */
+function Asks({ question }: { readonly question: Question }) {
   return (
-    <div className={cx(s.error, s.ask)} role="group" aria-label="Keep what you said?">
-      <Icon name="mic" size={12} />
+    <div className={cx(s.error, s.ask)} role="group" aria-label={question.title} data-voice-keep="">
+      {question.busy ? <span className={s.dots} aria-hidden="true"><i /><i /><i /></span> : <Icon name="mic" size={12} />}
       <span className={cx(s.askText, s.keptText)}>
-        <b>Keep what you said?</b> {words}
+        <b>{question.title}</b> {question.text}
       </span>
-      <Button variant="quiet" onClick={cancelDictation}>
-        Discard <kbd className={s.key}>esc</kbd>
-      </Button>
-      <Button onClick={copyKept}>
-        Copy <kbd className={s.key}>↩</kbd>
-      </Button>
+      {question.choices.map((c) => (
+        <Button key={c.answer} {...(c.answer === 'drop' || c.answer === 'history' ? { variant: 'quiet' as const } : {})} {...(c.answer === 'history' ? { icon: 'clock' as const } : {})} onClick={() => answerDictation(c.answer)}>
+          {c.label} {c.keys ? <kbd className={s.key}>{c.keys}</kbd> : null}
+        </Button>
+      ))}
     </div>
   );
 }
@@ -186,7 +201,9 @@ export function DictationStrip({ box }: { readonly box: React.RefObject<HTMLText
   const landed = landedIn(box.current);
   const error = errorIn(box.current);
   const asking = askingIn(box.current);
-  const kept = keptIn(box.current);
+  const prefs = usePrefs();
+  const history = prefs.voiceHistory ? prefs.voiceHistoryShortcut && accelLabel(prefs.voiceHistoryShortcut) : undefined;
+  const question = asksIn(box.current) ? questionOf(d, history) : undefined;
   // The strings swing while it listens, and close into the outline as soon as you're done.
   const hears = on && d.kind !== 'writing';
   const [closing, setClosing] = useState(false);
@@ -206,8 +223,8 @@ export function DictationStrip({ box }: { readonly box: React.RefObject<HTMLText
           </div>
         ) : asking ? (
           <AskWriter />
-        ) : kept ? (
-          <Kept words={kept} />
+        ) : question ? (
+          <Asks question={question} />
         ) : null}
       </Unfold>
       {(hears || closing) && around ? <HarpEdge box={around} levels={dictationWave} listening={hears} onClosed={closed} /> : null}
@@ -232,7 +249,7 @@ function useItsWords(box: RefObject<HTMLTextAreaElement | null>, shown: boolean)
 const textOf = (d: DictationState): string => (d.kind === 'listening' || d.kind === 'writing' ? joinPhrases(d.phrases.map((p) => p.text ?? (p.status === 'failed' ? '…' : ''))) : '');
 
 /** The microphone gives nothing at all (unplugged, muted by the system): said, or you'd talk for nothing. */
-function useDeaf(listening: boolean): boolean {
+export function useDeaf(listening: boolean): boolean {
   const [deaf, setDeaf] = useState(false);
   useEffect(() => {
     if (!listening) return setDeaf(false);
@@ -391,7 +408,7 @@ function Spoken({ state: d, landed, input, around }: { readonly state: Dictation
     return () => cancelAnimationFrame(raf);
   }, []);
 
-  const hint = deaf ? 'No sound from the microphone. Is it on?' : d.kind === 'getting' ? gettingLine(d) : d.kind === 'writing' ? 'Writing it down…' : 'Listening…';
+  const hint = deaf ? 'No sound from the microphone. Is it on?' : d.kind === 'getting' ? gettingLine(d) : d.kind === 'writing' ? (d.getting ? gettingLine(d.getting) : 'Writing it down…') : 'Listening…';
   return (
     <div ref={view} className={cx(s.spoken, landed && s.landed)} role="status">
       <div className={s.words}>

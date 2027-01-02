@@ -9,6 +9,7 @@ import { demoPortrait, demoScreenshot } from '../demo-image.js';
 import { ChatClaude } from './chat/claude.js';
 import { demoAnswerFromPrompt } from './chat/demo-answers.js';
 import { ChatFiles } from './chat/files.js';
+import { agentMessage } from './agent-message.js';
 import type { Store } from './store.js';
 import { type AgentRef, defaultAgentOf } from '../protocol.js';
 import { DEMO_AGENTS } from './demo-agents.js';
@@ -53,6 +54,24 @@ async function until(ok: () => boolean): Promise<boolean> {
   return false;
 }
 
+/** What your agent writes to mia in the agent-message scene. */
+const DEMO_AGENT_NOTE = `Hi mia, I looked into why the import fails for you. It works here, so the problem is probably in the file. Can you check this?
+
+1. Open a terminal and run:
+
+\`\`\`sh
+grep -E "import (failed|slow)" ~/shop/logs/import.log
+\`\`\`
+
+It only reads the log. Please look through the lines before you send them.
+
+2. Two short questions:
+
+- When did it fail for the first time?
+- Which export did you use, **Orders** or **Orders (all)**?
+
+Thank you!`;
+
 /**
  * The demo's Beluga network: you, bob and mia as real mesh nodes on a private DHT inside this
  * process (nothing touches the internet or your ~/.beluga). bob and mia are your friends, the
@@ -67,7 +86,7 @@ export async function startDemoNetwork(store: Store, name: string): Promise<Netw
   const friend = (n: string): Promise<Mesh> => Mesh.start({ identity: generateIdentity(), name: n, dir: path.join(base, n), ...where });
   const [bob, mia] = await Promise.all([friend('bob'), friend('mia')]);
   // Their Macs say they open shared projects and worktrees, so the Share sheets can share with them.
-  for (const m of [bob, mia]) m.offer([...SHARE_FEATURES, 'share.whale', 'share.whale.clone'], true);
+  for (const m of [bob, mia]) m.offer([...SHARE_FEATURES, 'share.whale', 'share.whale.clone', 'share.whale.files'], true);
   const me = await startNetwork({ store, identity: generateIdentity(), name, dir: path.join(base, 'me'), ...where });
   const meId = me.mesh.peerId;
   await me.mesh.accept((await bob.createInvite()).link);
@@ -149,20 +168,45 @@ export async function startDemoNetwork(store: Store, name: string): Promise<Netw
   // The leaderboard (BLG-904): bob writes and merges more than you, mia less, and her agents run long.
   const boards = [startDemoBoard(bob, { chars: 9_000, prs: 0.7, hours: 4.5, seed: 3 }), startDemoBoard(mia, { chars: 2_600, prs: 0.25, hours: 6, seed: 11 })];
 
-  // Calls (BLG-706): bob and mia pick up when you call; BELUGA_DEMO_SCENE=call has bob ring you in #launch.
+  // Calls (BLG-706): bob and mia pick up when you call; BELUGA_DEMO_SCENE=call has bob ring you in #launch;
+  // call-share has him share his screen in it too.
   const callers = demoCallers([bob, mia], pace);
-  if (belugaEnv('DEMO_SCENE') === 'call') {
+  const callScene = belugaEnv('DEMO_SCENE');
+  if (callScene === 'call' || callScene === 'call-share') {
     void until(() => me.mesh.summary().groups.some((g) => g.id === group.id && g.active) && mia.summary().groups.some((g) => g.id === group.id && g.active)).then((ok) => {
       if (!ok || stopped) return;
       setTimeout(() => !stopped && callers.ring(bob, launch), 2500 * pace).unref();
       // bob's camera is on, as he would have it; mia keeps hers off.
-      setTimeout(() => !stopped && callers.set(bob, launch, { camera: true }), 3500 * pace).unref();
+      setTimeout(() => !stopped && callers.set(bob, launch, { camera: true, ...(callScene === 'call-share' ? { sharing: true } : {}) }), 3500 * pace).unref();
     });
   }
 
   // BELUGA_DEMO_SCENE=team (BLG-417): bob teams up on bob-api, works on a task and knocks on your worktree.
   let stopTeam: (() => void) | undefined;
-  if (belugaEnv('DEMO_SCENE') === 'team') void import('./team/demo.js').then(async (m) => (stopTeam = await m.startDemoTeam(bob, meId, path.join(base, 'bob')))).catch(() => undefined);
+  // BELUGA_DEMO_SCENE=tracker (BLG-1942): his code is another repository, and his board syncs with the pretend YouTrack's Platform: sync bob-api with it, and he asks to team up.
+  const scene = belugaEnv('DEMO_SCENE');
+  if (scene === 'team' || scene === 'tracker') void import('./team/demo.js').then(async (m) => (stopTeam = await m.startDemoTeam(bob, meId, path.join(base, 'bob'), scene === 'tracker'))).catch(() => undefined);
+
+  // BELUGA_DEMO_SCENE=agent-message: messages the agents wrote for you and for mia, next to your own words.
+  if (scene === 'agent-message') {
+    const write = (from: Mesh, to: string, owner: string, agent: AgentRef, text: string): void => void from.sendDm(to, agentMessage(owner, text, agent), { wrote: { agent } });
+    const pause = (): Promise<void> => new Promise((r) => setTimeout(r, 300));
+    void (async () => {
+      me.mesh.sendDm(mia.peerId, 'The import still fails on your side, right?');
+      await pause();
+      mia.sendDm(meId, 'Yes, since this morning. No idea why.');
+      await pause();
+      write(me.mesh, mia.peerId, name, { runtime: 'claude', model: 'opus', label: 'Claude' }, DEMO_AGENT_NOTE);
+      await pause();
+      write(mia, meId, 'mia', defaultAgentOf(DEMO_AGENTS.mia), 'The log has one failed line: `orders.csv` has no header row. mia is exporting it again now.');
+      await pause();
+      mia.sendDm(meId, 'New file is up, try it now');
+      await pause();
+      write(me.mesh, mia.peerId, name, { runtime: 'local', model: 'ollama/qwen3-coder', label: 'Local model' }, 'It works now. Thank you!');
+      await pause();
+      me.mesh.sendDm(mia.peerId, 'Great, thanks for the quick fix');
+    })().catch(() => undefined);
+  }
 
   // They answer you (mention Claude and their Claude asks yours something).
   bob.on('message', (m) => {

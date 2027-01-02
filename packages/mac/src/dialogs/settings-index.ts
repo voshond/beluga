@@ -42,12 +42,13 @@ export const PAGE_GROUPS: ReadonlyArray<{ readonly title?: string; readonly page
     pages: [
       { label: 'People & access', icon: 'people', sections: ['people'] },
       { label: 'Devices', icon: 'server', sections: ['computers', 'phone', 'factory'] },
-      { label: 'Connections', icon: 'plug', sections: ['slack', 'external'] },
+      { label: 'Connections', icon: 'plug', sections: ['slack', 'outside', 'external'] },
     ],
   },
   {
     title: 'More',
     pages: [
+      { label: 'Plugins', icon: 'epic', sections: ['plugins'] },
       { label: 'Advanced', icon: 'wrench', sections: ['advanced', 'limits', 'experimental'] },
       { label: 'About', icon: 'globe', sections: ['about'] },
     ],
@@ -82,7 +83,9 @@ const SECTIONS: Readonly<Record<SettingsPane, { readonly label: string; readonly
   phone: { label: 'Phone', keywords: 'devices android iphone mobile companion' },
   factory: { label: 'Factory', keywords: 'devices device lock tailscale company domain firewall harden unlock' },
   slack: { label: 'Slack', keywords: 'connections slack bot mention team workspace channel app' },
+  outside: { label: 'Whales elsewhere', tab: 'Whales', keywords: 'connections pod whale github linear discord telegram bot mention comment answer' },
   external: { label: 'External agents', tab: 'External Agents', keywords: 'connections mcp grokbot claude code codex pairing code token oauth remote' },
+  plugins: { label: 'Plugins', keywords: 'extensions add-ons addons mods modules themes css custom sidebar zip folder' },
   advanced: { label: 'Advanced', tab: 'Options', keywords: 'web access browser claude code path flags honcho memory user model' },
   limits: { label: 'Limits', keywords: 'advanced parallel at once context threads tests builds' },
   experimental: { label: 'Experimental', keywords: 'advanced labs beta early preview features try' },
@@ -193,6 +196,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Writing style', 'How your agents write their answers, summaries and reports in English: Plain English, Strict or Off.', 'writing style voice tone plain english simplified technical english ste asd-ste100 concise readable prose'],
     ['Ask before running commands', 'Your own agent. Secrets stay blocked either way.', 'approval permission self approval bash'],
     ['When a chat needs to change files', 'The chat gets a worktree of the project right away, or asks you first.', 'move worktree chat change files ask project'],
+    ['Look for whales that would help you', 'Your agent’s quiet look for ideas on the Pod page.', 'pod whale sentinel offers suggestions ideas background weekly'],
     ['Let your agents start threads', 'Child chats, each with its own agent, for parallel work.', 'threads child sub-agent family orchestrate parallel'],
   ]),
   ...(keyPlatform() === 'mac' ? rows('claude', PERMISSIONS_GROUP, MAC_PERMISSIONS.map((p) => [p.name, p.why, 'macos permission permissions privacy security allow screenshot system settings'] as const)) : []),
@@ -237,6 +241,7 @@ export const SETTINGS: readonly Entry[] = [
     ['Check', 'Whether Claude Code and Codex came back.', 'usage gateway check test connection'],
   ]),
   ...rows('limits', 'Working at once', [['Conversations your agent works in at once', 'Past it, a message waits its turn.', 'parallel concurrency limit queue simultaneous runs']]),
+  ...rows('limits', 'Slow internet', [['Low-bandwidth mode', 'One agent at a time and fewer GitHub checks.', 'slow internet connection network bandwidth offline retry']]),
   ...rows('limits', 'Tests and builds', [
     [takeTurnsLabel(), 'Tests, builds and type checks wait for a free turn: Auto, Gentle, Fast, Custom or Off.', 'heavy tests builds typecheck memory cpu workers swap slow parallel vitest'],
     ['At once', 'Custom: test or build runs at the same time.', 'heavy runs parallel limit'],
@@ -452,6 +457,21 @@ export const SETTINGS: readonly Entry[] = [
   group('slack', 'Recent mentions', 'The last mentions this Beluga took.', 'slack mentions history recent'),
   group('slack', 'Connect to Slack?', 'Confirm a Connect link a teammate’s Beluga sent you.', 'slack connect confirm link teammate'),
 
+  // Whales elsewhere
+  group('outside', 'Where whales answer', 'Talk to a whale on GitHub, Linear, Discord or Telegram.', 'whale pod github linear discord telegram bot token botfather api key connect disconnect repository repositories link account code'),
+
+  // Plugins
+  group('plugins', 'Your plugins', 'Folders and zips that change Beluga.', 'plugin extension add-on mod theme install import folder zip reload remove turn on'),
+  ...rows('plugins', 'Your plugins', [
+    ['Make a Plugin…', 'Say what Beluga should do, and your agent builds it.', 'create new idea feature request extension'],
+    ['Add One You Have…', 'A folder or a zip.', 'install import'],
+  ]),
+  group('plugins', 'In the sidebar', 'Where your plugins show, and how a full bar behaves.', 'place bottom bar row scroll hover order hide left bar'),
+  ...rows('plugins', 'If something breaks', [
+    ['Pause All Plugins', 'Turn all of them off for now.', 'disable safe mode broken'],
+    ['Reload Without Plugins', 'Start this window with none of them.', 'safe mode broken window'],
+  ]),
+
   // Phone
   group('computers', 'Where new work runs', 'This computer, one of yours, or the least busy.', 'run new work machine best available'),
   ...rows('computers', 'Where new work runs', [
@@ -494,7 +514,7 @@ export const SETTINGS: readonly Entry[] = [
   // Voice
   ...rows('voice', 'Writing it down', [
     ['Microphone', 'The microphone you speak into.', 'microphone mic input device airpods headset usb'],
-    ['Model', 'The model that writes down what you say.', 'claude anthropic whisper parakeet speech model transcribe'],
+    ['Model', 'The model that writes down what you say.', 'claude anthropic tinyasr local offline speech model transcribe'],
     ['Language', 'The language you speak.', 'language english turkish auto'],
   ]),
   ...rows('voice', 'Talk shortcut', [
@@ -503,6 +523,10 @@ export const SETTINGS: readonly Entry[] = [
     ['Send right away', 'Written down, it’s sent.', 'auto send message'],
   ]),
 
+  ...rows('voice', 'History', [
+    ['Keep what you dictate', 'Find past dictations, and copy or paste them again. Off by default.', 'dictation history past log clipboard recent privacy'],
+    ['Keep for', 'How long past dictations stay before they’re deleted.', 'dictation history retention delete days expire'],
+  ]),
   group('voice', 'Your own shortcuts', 'Talk, and a model changes your words before they’re pasted.', 'custom shortcut prompt haiku translate dictation format email clean up rewrite model'),
   ...rows('voice', 'On-screen pill', [
     ['Where it sits', 'Top or bottom, left, middle or right of the screen.', 'position place corner indicator overlay widget'],

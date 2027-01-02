@@ -1,7 +1,7 @@
 import { WorkspaceWithAgents } from './SubAgents.js';
 import { RemoteWorkRows } from '../machines/RemoteRows.js';
 import { StartingRows } from '../machines/StartingRows.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isPlanOwned } from '@beluga/core/plans/owner.js';
 import { appDropScale } from '../chat/drop-model.js';
 import { IconButton, cx } from '../components/ui.js';
@@ -35,7 +35,7 @@ import { FactoriesSection } from '../factory/sidebar/FactoriesSection.js';
 import { RequestsNav } from '../gateway/RequestsNav.js';
 import { PlanSideRows } from '../plans/PlansNav.js';
 import { SplitRows } from './split/SplitRows.js';
-import { OverviewRow, PlacesBar, useSidebarMode } from './PlacesBar.js';
+import { OverviewRow, PlaceRows, PlacesBar, useSidebarMode } from './PlacesBar.js';
 import { WorkSidebar } from '../work/WorkSidebar.js';
 import { SentinelSidebar } from '../sentinel/SentinelSidebar.js';
 import { FilesSidebar } from '../views/files-page/FilesSidebar.js';
@@ -51,6 +51,10 @@ import { UpdatePill } from '../components/UpdatePill.js';
 import s from './Sidebar.module.css';
 import { shortcutKeys } from '../lib/shortcuts.js';
 import { CallPill } from '../call/CallLayer.js';
+import { PluginSections, PluginSidebar } from '../plugins/PluginSidebar.js';
+import { placeOfMode } from '../plugins/places.js';
+import { Part, Slot } from '../plugins/slots.js';
+import { usePlugins } from '../plugins/use-plugins.js';
 import { AppMenu, hasAppMenuButton } from './AppMenu.js';
 import { LinuxWindowControls } from './LinuxWindowControls.js';
 import { WebBack } from './WebBack.js';
@@ -110,16 +114,31 @@ function useFolderDrop(): { ref: React.RefObject<HTMLElement | null>; over: bool
   return { ref, over };
 }
 
-export function Sidebar() {
+/**
+ * `corner`: Work has the window, so only the bottom card is here (Workbench.tsx). Back from it, the
+ * rest slides in from the left behind the card, which stays where it is.
+ */
+export function Sidebar({ corner = false }: { corner?: boolean }) {
   const drop = useFolderDrop();
   // A chat's row picked up: what's carried, and the chat that would take it.
   const chatDrag = useChatDrag();
   // What the sidebar lists: the tile picked in the bar of places, or the place whose page is open (Workbench.tsx).
   const mode = useSidebarMode();
+  const was = useRef(corner);
+  const [arriving, setArriving] = useState(false);
+  useLayoutEffect(() => {
+    if (was.current === corner) return;
+    was.current = corner;
+    setArriving(!corner);
+  }, [corner]);
+  // A place one of your plugins brought: its own list.
+  const theirs = placeOfMode(usePlugins(), mode);
   return (
     <SidebarChatSelection>
     {chatDrag}
-    <nav ref={drop.ref} className={cx(s.sidebar, drop.over && s.dropping)} aria-label="Sidebar" data-sidebar-mode={mode}>
+    <nav ref={drop.ref} className={cx(s.sidebar, corner && s.corner, arriving && s.arriving, drop.over && s.dropping)} aria-label="Sidebar" data-sidebar-mode={mode} onAnimationEnd={(e) => e.target === e.currentTarget && setArriving(false)}>
+      <div className={s.above}>
+      {corner ? null : (
       <div className={s.titlebar} data-tauri-drag-region="deep">
         {/* The traffic lights' place; in a browser and on Windows, which show no menu bar, the menu bar's button (Settings and the rest). */}
         {!hasAppMenuButton() ? (
@@ -136,13 +155,31 @@ export function Sidebar() {
           <IconButton size="large" icon="sidebar" label="Hide sidebar" keys={shortcutKeys('toggle-sidebar')} onClick={() => setPrefs({ sidebar: false })} />
         </span>
       </div>
-      {mode === 'chats' ? (
-        <ChatsSidebar />
-      ) : mode === 'files' ? (
-        <FilesSidebar />
-      ) : (
-        <div className={s.scroll}>{mode === 'work' ? <WorkSidebar /> : <SentinelSidebar />}</div>
       )}
+      {corner ? null : <PlaceRows />}
+      {corner ? null : <Slot name="sidebar.top" />}
+      {corner ? null : theirs ? (
+        <div className={s.scroll}><PluginSidebar plugin={theirs.plugin} place={theirs.place} /></div>
+      ) : (
+        <Part name={`place:${mode}`}>
+          {mode === 'chats' ? (
+            <ChatsSidebar />
+          ) : mode === 'files' ? (
+            <>
+              <PluginSections of="files" at="top" />
+              <FilesSidebar />
+              <PluginSections of="files" at="bottom" />
+            </>
+          ) : (
+            <div className={s.scroll}>
+              <PluginSections of={mode === 'work' ? 'work' : 'sentinel'} at="top" />
+              {mode === 'work' ? <WorkSidebar /> : <SentinelSidebar />}
+              <PluginSections of={mode === 'work' ? 'work' : 'sentinel'} at="bottom" />
+            </div>
+          )}
+        </Part>
+      )}
+      {corner ? null : <Slot name="sidebar.bottom" />}
       {/* Remind Me Later ▸ Custom…, from any row's menu, with the categories on or off. */}
       <SnoozeCustomSheet />
       {/* Below the lists, so the rows being Shift-clicked stay where they are as it opens. */}
@@ -150,6 +187,7 @@ export function Sidebar() {
       {/* The call you're in, while you look at something else (BLG-706). */}
       <CallPill />
       <UpdatePill />
+      </div>
       {/* One card at the bottom: the places, then you (and the room, in your card) and Usage. Settings is ⌘, and the menu bar's. */}
       <Dock />
     </nav>
@@ -187,6 +225,7 @@ function ChatsSidebar() {
   return (
       <SidebarSearch>
       <div className={s.scroll}>
+        <PluginSections of="chats" at="top" />
         <section className={s.section}>
           {/* Your Mac's chats are plain chats in Chats: no row of its own. */}
           <PlanSideRows categories={categories} />
@@ -261,6 +300,7 @@ function ChatsSidebar() {
         <section className={s.section}>
           <OverviewRow />
         </section>
+        <PluginSections of="chats" at="bottom" />
       </div>
       </SidebarSearch>
   );

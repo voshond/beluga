@@ -34,9 +34,11 @@ bots).
 the ask is likely about, best first (`likely.ts`):
 
 1. A project the ask names (`fix the login in beluga`, `[beluga]`, or `ratel sdk` for `ratel-sdk`).
-2. The channel's project, then the default project. Set them in **Settings › Connections › Slack › Where
+2. The project whose GitHub repository the ask links to (a pull request, an issue or the repository
+   itself), then the one the thread links to. The link must be to that exact repository.
+3. The channel's project, then the default project. Set them in **Settings › Connections › Slack › Where
    mentions go**.
-3. Projects whose name's words are in the ask or the thread (`sdk` → `ratel-sdk`). A word that is
+4. Projects whose name's words are in the ask or the thread (`sdk` → `ratel-sdk`). A word that is
    in many names (`ratel` in all the Ratel projects) counts for less.
 
 The chat then decides:
@@ -44,6 +46,9 @@ The chat then decides:
 - **Beluga work** ("make a task for this", "pause my whales", "what's running?"): it does it
   with Beluga's tools.
 - **A question about code**: it reads the project and answers.
+- **An existing pull request** to review or merge: it does it in the chat, with no worktree. The chat
+  then shows the project, the pull request with its live checks and, once merged, the pipeline on
+  the merge commit (`src/core/chat-prs.ts`).
 - **Code to change**: it picks the project and starts a worktree there (a thread of the chat).
   When the project isn't clear, or a few fit, it asks you first, with the likely projects as
   choices.
@@ -52,7 +57,7 @@ The bot's reply in Slack names the likeliest project ("On it for Mia, on Mia's M
 `ratel-sdk`"). That project also picks the computer.
 
 When Beluga can't make a chat (a computer without the Beluga app), the mention starts a worktree in
-the first project of steps 1 and 2 (or your only project). With none, the bot asks which project in
+the first project of steps 1 to 3 (or your only project). With none, the bot asks which project in
 the thread.
 
 ## Where mentions run: your computer or the factory
@@ -269,8 +274,8 @@ work; the thread hears only what matters:
 
 1. **"On it"** when the work starts (the bot's first reply), with a link that says whose
    Beluga has the chat: **Open in Mia's Beluga** (just **Open in Beluga** on a factory).
-2. **One short summary** when the first ask's work is done: Claude's answer, cut to about 700
-   characters, with the link for the rest. When the chat started threads to do the work, the
+2. **One short summary** when the first ask's work is done: Claude's answer, cut to about 320
+   characters, with its pull requests and the link for the rest. When the chat started threads to do the work, the
    summary waits until they are done (and the chat had a moment to take their result), and says
    what they did. A failed first run says so, with the link.
 3. **Nothing else on its own.** Waiting for an approval or an answer shows only as 🙋. A pull
@@ -281,8 +286,10 @@ work; the thread hears only what matters:
 5. **Before the work ends, one question.** Merging, archiving or deleting a chat started from
    Slack (or merging one of its worktrees or threads) asks first whether its thread gets a summary
    (`offers.ts`, `endings.ts`):
-   - **In the app**, the dialog of that action has a card with Slack's mark and a switch, off
-     at first: **Send a summary to #channel**, with what then happens as steps. A merge button with no dialog of its own opens one only for work from Slack.
+   - **In the app**, a second dialog follows once you confirm that action: **Send a summary to
+     #channel?** with **Send**, **Don't Send** and **Cancel** (nothing happens). A merge button with no
+     dialog of its own opens only this one. The screens know which chats to ask about from
+     `slack.ends`, so every change to the threads is published.
    - **Ordered from a chat** (`merge_worktree`, `archive_chat`, `delete_chat`, `archive_worktree`,
      `thread_archive`, `thread_delete`), a card with **Send** and **Skip** shows in that chat, and
      on your phone. Skip, or no answer in time, goes on without a summary.
@@ -295,7 +302,7 @@ work; the thread hears only what matters:
    another computer, ask nothing.
 
    With a yes, the chat leaves the sidebar at once. Beluga then reads the chat and its threads (from
-   disk when they aren't open), a small model writes 2 to 4 plain sentences, the bot posts them, and
+   disk when they aren't open), a small model writes one or two short sentences, the bot posts them with links to the pull requests, and
    only then is the chat archived or deleted. When the model can't, the thread gets the plain line
    ("Merged into `main` (#412)."). Each step is kept in `~/.beluga/slack-endings.json`, so a restart
    finishes it. The post is marked with its id (Slack's `metadata`), and before any second try Beluga
@@ -337,7 +344,113 @@ with your settings (`slack.prefs`); a computer with an older Beluga keeps it as 
 The team's app and your Slack link pass to your other computers over your own encrypted channel
 (`slack.keys`, `slack.prefs`), so whichever one is picked can read Slack and reply.
 
+## Whales of their own
+
+A whale can be a Slack user, with its own name and face. This is optional. Without it, everything
+above works as before, and nobody is asked to set it up.
+
+Code: `src/core/slack/whales/`. API: `slack.setupWhales`, `slack.addWhale`, `slack.removeWhale`,
+`slack.setWhaleReports`. Kept in `~/.beluga/slack-whales.json` (0600). In the shared state, without
+any token: `slack.whales` (`whales/model.ts`).
+
+### Once per workspace
+
+The team's @Beluga app makes the whales' apps. It needs three user scopes for that
+(`app_configurations:read`, `app_configurations:write`, `managed_apps:install`). The bot scope
+`chat:write.customize` lets it post under a whale's name. The manifest has them all. An app that was
+made before them works as before.
+
+One person does this in **Settings › Connections › Slack › Whales in Slack**:
+
+1. Click **Set Up**. If the app is older than this, copy the manifest and paste it in the app's **App
+   Manifest** page in Slack. Save. Under **OAuth & Permissions**, click **Reinstall to Workspace**.
+2. Copy the **User OAuth Token** (`xoxp-…`) from the same page. Paste it and click **Save**.
+
+Beluga checks with Slack that the token is for this workspace and has the scopes. There is no web
+server and no redirect.
+
+A teammate without this token can't add whales. Their Beluga says who has the token, when it knows.
+No request goes to that person's Beluga.
+
+### A whale joins
+
+Turn on the switch in the whale's **About › You and Me › Where else I am**. To add several, use
+**Add Whales to Slack…** in the Pod page's **•••**. What happens then:
+
+| Step (written down first) | Slack's method |
+| --- | --- |
+| `creating` | `apps.manifest.create`, with an app-level token |
+| `made` | `apps.icon.set` (1024 px, `picture.ts`), then `apps.managedInstall` |
+| `approval`, when an admin must allow it | `apps.managedInstall` again, every 10 minutes. Slack finds the open request and files no second one |
+| `on` | The connection opens, and the whale writes to you once |
+
+- **Beluga closes in the middle.** The computer that began goes on from the last step. Only
+  `creating` can't go on by itself: Slack has no list of the apps an app made, so nobody knows whether
+  this one is there. Beluga then asks you to look in your Slack apps (`unsure`). It never makes a second
+  one by itself.
+- **Slack refuses.** Beluga deletes the app it made and says why. When Slack doesn't answer, it keeps
+  the step and tries again after 10 minutes. **Try Now** does it at once.
+- **Two of your computers made one each while apart.** The newer one stays. The other app is deleted.
+
+What Slack's refusals mean (`words.ts`):
+
+| Slack's error | What Beluga says |
+| --- | --- |
+| `app_approval_request_pending`, `…_eligible`, `admin_approval_required` | Waiting for your Slack admin |
+| `app_approval_request_denied` | An admin said no. The app is deleted |
+| `service_limits_exceeded` | The workspace has all the apps its plan allows (10 on the free plan) |
+| `invalid_manager_app`, `manager_app_not_eligible`, `feature_not_available`, `feature_not_enabled` | Slack hasn't turned this on for the workspace |
+| `missing_scope`, `token_revoked`, `invalid_auth` | The token stopped working: paste a new one |
+| `restricted_action`, `user_cannot_manage_app`, `installation_denied` | You may not add apps there: ask an admin |
+
+**It is renamed or looks different.** Its Slack user follows, with `apps.manifest.update` and a new
+picture.
+
+**It leaves.** The switch, deleting the whale, and **Disconnect** all do the same: `apps.manifest.delete`,
+then its tokens are forgotten. When Slack doesn't let Beluga delete the app, Beluga uninstalls it and
+says where the rest is. The whale goes on in Beluga.
+
+### Who hears it
+
+Each whale's app has one Socket Mode connection. One of your computers holds it: the same one that
+runs its schedule (`OwnWork.hearsHere`, `talks` in `own.here`). A sleeping whale is heard too.
+
+It hears its mentions and direct messages. Who wrote is read from Slack by the user id:
+
+- **You** are the account that is linked to your Beluga. Your words are a turn in the whale's chat.
+- **A full member** gets an answer from what it found, when you let others ask. That is on at first. It
+  is off for a whale that reads private things.
+- **Bots, other whales, guests and people from other organizations** get no answer at all.
+
+The answer goes in the thread, with the reactions from above. The rules for what may be said are in
+[Talked to from outside](sentinel-bots.md#talked-to-from-outside).
+
+### Its reports in a channel
+
+**Send my reports to** picks a channel. Each run that ends well posts its headline and report, masked.
+The whale posts as itself where it is in the channel. Else @Beluga posts under the whale's name, with
+@Beluga's picture: Slack takes another picture only from a public address, and Beluga has none. A
+mention of @Beluga in that thread goes to the whale.
+
+A report is written down before it goes (`whales/report-box.ts`, `~/.beluga/slack-reports.json`). When
+Slack doesn't answer, or Beluga closes, it is tried again. The run's id is in the message's metadata, so
+Beluga looks in the channel first and never posts one twice. When it can't tell, it leaves it out.
+
+**While your computers are off**, the factory that covers for them posts the reports and answers, if you
+[let it](factory.md#they-answer-from-there-too). If you don't, the reports are posted when a computer is
+back, with when the run was: "From 09:00, while your computer was off". At most the newest three for each
+whale; the ones before them are one line. None is older than 24 hours. A mention of @Beluga under a report
+that the factory takes over still starts a chat there as before: only a whale with its own Slack user
+hears a question then.
+
 ## Security and privacy
+
+- **The whales' tokens** are in a file and a message of their own (`whales/kept.ts`), apart from the
+  team's app. What a teammate gets is built from the team's app, so they can't go along. They pass only
+  between your own computers, and to the factory that answers while those are off, once you turned that
+  on. The key that makes apps (`xoxp-`) never goes to a factory: that message has no field for it
+  (`src/core/sentinel/cover-talk.ts`). Slack's pages for a whale's app don't show them
+  (`is_install_from_slack_disabled`).
 
 - **Tokens** live in `~/.beluga/slack.json` (0600). They never enter the shared state, logs, the
   phone or reports. They travel only between your own computers, and to a teammate whose Connect

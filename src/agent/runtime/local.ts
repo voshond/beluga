@@ -193,7 +193,7 @@ export function onEndpoint(input: AgentRunInput, target: LocalTarget, resolve: (
     env: { ...input.env, ...endpointEnv(target, home.dir, wire) },
     // Its key is how Claude Code signs in to the endpoint: kept for Claude Code, not held for the shell (BLG-1027).
     signsInFromEnv: true,
-    ...(input.onFollowUps ? { onFollowUps: (send) => input.onFollowUps!(send && ((f) => send(mapFollowUp(f)))) } : {}),
+    ...(input.onFollowUps ? { onFollowUps: (send, agents) => input.onFollowUps!(send && ((f) => send(mapFollowUp(f))), agents) } : {}),
     ...(input.onSteer ? { onSteer: (steer) => input.onSteer!(steer && wrapSteer(steer, mapFollowUp)) } : {}),
   };
 }
@@ -208,5 +208,6 @@ function wrapSteer(steer: Steer, map: (f: FollowUp) => FollowUp): Steer {
     ...(steer.status ? { status: steer.status } : {}),
     ...(steer.interrupt ? { interrupt: (f: FollowUp, note: string) => steer.interrupt!(map(f), note) } : {}),
     ...(steer.force ? { force: (f: FollowUp, note: string) => steer.force!(map(f), note) } : {}),
+    ...(steer.stopBackground ? { stopBackground: steer.stopBackground } : {}),
   });
 }

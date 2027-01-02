@@ -39,7 +39,7 @@ describe('agentPicker', () => {
     const b = agentPicker(st, 'mac:assistant:ab12');
     expect(b).toMatchObject({ runtime: 'codex', model: 'gpt-5-codex', label: 'Codex · GPT-5 Codex' });
     expect(b.groups.find((g) => g.current)?.models.find((m) => m.on)?.value).toBe('gpt-5-codex');
-    expect(pickAction(b, { runtime: 'claude', label: 'Claude', isDefault: true }, '')).toEqual({ kind: 'agent', agent: null });
+    expect(pickAction(b, { runtime: 'claude', label: 'Claude', isDefault: true }, '')).toEqual({ kind: 'agent', agent: { runtime: 'claude', label: 'Claude' } });
   });
 
   it('a new chat can carry a draft Codex agent, and then picks its models (BLG-83)', () => {
@@ -59,19 +59,19 @@ describe("agentPicker in a worktree that follows its project's agent", () => {
 
   it('shows the project’s Codex, not your default Claude', () => {
     const p = agentPicker(withProject(), 'ws:a');
-    expect(p).toMatchObject({ runtime: 'codex', model: 'gpt-5-codex', label: 'Codex · GPT-5 Codex', follows: 'codex' });
+    expect(p).toMatchObject({ runtime: 'codex', model: 'gpt-5-codex', label: 'Codex · GPT-5 Codex' });
     expect(runtimeOf(withProject(), 'ws:a')).toBe('codex');
     expect(runtimeOf(withProject(), 'ws:other')).toBe('claude');
   });
 
-  it('picking Claude pins it; picking the project’s runtime back follows the project again', () => {
+  it('picking Claude pins it; picking the project’s runtime back is a pick too', () => {
     const p = agentPicker(withProject(), 'ws:a');
     const claude = p.groups.find((g) => g.runtime === 'claude')!;
     expect(pickAction(p, claude, '')).toEqual({ kind: 'agent', agent: { runtime: 'claude', label: 'Claude' } });
     const pinned = agentPicker(withProject({ runtime: 'claude', label: 'Claude' }), 'ws:a');
     expect(pinned.runtime).toBe('claude');
     const codex = pinned.groups.find((g) => g.runtime === 'codex')!;
-    expect(pickAction(pinned, codex, '')).toEqual({ kind: 'agent', agent: null });
+    expect(pickAction(pinned, codex, '')).toEqual({ kind: 'agent', agent: { runtime: 'codex', label: 'Codex' } });
   });
 });
 

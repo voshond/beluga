@@ -1,10 +1,9 @@
-import { router } from 'expo-router';
-import { ArrowUp, Bot, Check, ChevronRight, CircleAlert, Hourglass, ImageIcon, Images, MessageSquare } from 'lucide-react-native';
-import { ProjectMark } from './ProjectMark';
-import { Fragment, type ReactNode, useMemo, useState } from 'react';
+import { ArrowUp, Bot, Check, CircleAlert, Film, Hourglass, ImageIcon, MessageSquare, Music } from 'lucide-react-native';
+import { Fragment, type ReactNode, useContext, useMemo, useState } from 'react';
 import { Image } from 'expo-image';
-import { ActivityIndicator, Linking, Text, View } from 'react-native';
-import { openOutput } from './Outputs';
+import { ActivityIndicator, Linking, type StyleProp, Text, type TextStyle, View } from 'react-native';
+import { soundMime } from '../../../src/shared/typed-cells';
+import { OutputsTopic, PlayMark, openOutput, sizeOf } from './Outputs';
 import { Block } from './render/Block';
 import { CodeChip } from './render/CodeChip';
 import { InlineThing, useWorktreeIds } from './render/Inline';
@@ -13,11 +12,11 @@ import { ViewCard } from './render/ViewCard';
 import { TASK_LINK_SCHEME, codeChatRefs, codeWorktreeRefs, linkTaskKeys, readInline, splitInlineMath, tableView } from '../lib/render';
 import { TaskChip, type TaskRef, useTaskIndex } from './render/TaskChip';
 import { InlineMath, type MathMap } from './render/MathBlock';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
-import { ago, useFile, useComputerWords } from '../lib/hooks';
-import type { ConvSummary, ProseView, SubAgentView, Topic } from '../lib/link/protocol';
+import Animated, { Easing, FadeIn, FadeOut, runOnJS, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
+import { useFile, useComputerWords } from '../lib/hooks';
+import type { ConvSummary, OutputView, ProseView, SubAgentView, Topic } from '../lib/link/protocol';
 import { color, tint, type } from '../lib/theme';
-import { Card, IconBadge, Press, T, type Tone, toneInk } from './ui';
+import { Press, T, type Tone, toneInk } from './ui';
 
 /** Pieces of a conversation: Claude's prose (code folded), the live step, sub-agents. */
 
@@ -41,13 +40,14 @@ function withMath(s: string, base: Base, math: MathMap | undefined, key: () => n
  * Inline: **bold**, `code` (an inline element when it reads as one: docs/views.md), [links](…),
  * and `$math$` in the words and bold around them (never inside code). `tasks`: the board's keys
  * (BLG-109); a bare "BLG-12" or "@BLG-12" it has is a task chip, as on the Mac (shared linkTaskKeys).
+ * `files`: what the words show or name (1.102): a tap on one opens it.
  */
-function inline(s: string, base: Base, math?: MathMap, tasks?: ReadonlyMap<string, TaskRef>): ReactNode[] {
+function inline(s: string, base: Base, math?: MathMap, tasks?: ReadonlyMap<string, TaskRef>, files?: ProseView['files']): ReactNode[] {
   const words = tasks?.size ? linkTaskKeys(s, (k) => tasks.has(k), { mentions: true }) : s;
-  return pieces(words, base, math, tasks, false);
+  return pieces(words, base, math, tasks, false, files);
 }
 
-function pieces(s: string, base: Base, math: MathMap | undefined, tasks: ReadonlyMap<string, TaskRef> | undefined, bold: boolean): ReactNode[] {
+function pieces(s: string, base: Base, math: MathMap | undefined, tasks: ReadonlyMap<string, TaskRef> | undefined, bold: boolean, files: ProseView['files']): ReactNode[] {
   const out: ReactNode[] = [];
   const re = bold ? /(`[^`]+`|!?\[[^\]\n]+\]\([^)\s]+\))/g : /(\*\*[^*]+\*\*|`[^`]+`|!?\[[^\]\n]+\]\([^)\s]+\))/g;
   let last = 0;
@@ -58,7 +58,7 @@ function pieces(s: string, base: Base, math: MathMap | undefined, tasks: Readonl
     if (m.index > last) out.push(...withMath(s.slice(last, m.index), base, math, key, bold));
     const tok = m[0];
     // Bold: its words, and what's inside it (a task chip, code, a link) drawn as anywhere else.
-    if (tok.startsWith('**')) out.push(<Text key={i++} style={[base, { fontWeight: '700', color: color.text }]}>{pieces(tok.slice(2, -2), base, math, tasks, true)}</Text>);
+    if (tok.startsWith('**')) out.push(<Text key={i++} style={[base, { fontWeight: '700', color: color.text }]}>{pieces(tok.slice(2, -2), base, math, tasks, true, files)}</Text>);
     else if (tok.startsWith('[') || tok.startsWith('![')) {
       // A picture inside a sentence reads as its words, like a link (no stray "!").
       const lm = /^!?\[([^\]]+)\]\(([^)\s]+)\)$/.exec(tok)!;
@@ -67,7 +67,8 @@ function pieces(s: string, base: Base, math: MathMap | undefined, tasks: Readonl
       if (href.startsWith(TASK_LINK_SCHEME)) {
         const k = href.slice(TASK_LINK_SCHEME.length);
         out.push(<TaskChip key={i++} k={k} task={tasks?.get(k)} />);
-      } else
+      } else if (files?.[href]) out.push(<FileWords key={i++} file={files[href]} style={[base, { color: color.info, fontWeight: '600' }]}>{lm[1]}</FileWords>);
+      else
       out.push(
         /^https?:\/\//.test(href) ? (
           <Text key={i++} onPress={() => void Linking.openURL(href)} style={[base, { color: color.info, textDecorationLine: 'underline' }]}>
@@ -80,13 +81,25 @@ function pieces(s: string, base: Base, math: MathMap | undefined, tasks: Readonl
         ),
       );
     } else {
-      const el = readInline(tok.slice(1, -1));
-      out.push(el ? <InlineThing key={i++} el={el} /> : <Text key={i++} accessibilityHint="Copies this code" onPress={() => copy(tok.slice(1, -1))} style={[base, type.mono, { fontSize: 13.5, color: color.claude, backgroundColor: tint.claude }]}>{` ${tok.slice(1, -1)} `}</Text>);
+      const code = tok.slice(1, -1);
+      const el = readInline(code);
+      const file = files?.[code];
+      out.push(file ? <FileWords key={i++} file={file} style={[base, type.mono, { fontSize: 13.5, color: color.info, backgroundColor: tint.sky }]}>{` ${code} `}</FileWords> : el ? <InlineThing key={i++} el={el} /> : <Text key={i++} accessibilityHint="Copies this code" onPress={() => copy(code)} style={[base, type.mono, { fontSize: 13.5, color: color.claude, backgroundColor: tint.claude }]}>{` ${code} `}</Text>);
     }
     last = m.index + tok.length;
   }
   if (last < s.length) out.push(...withMath(s.slice(last), base, math, key, bold));
   return out;
+}
+
+/** Words that name a file of this conversation: a tap opens it. */
+function FileWords({ file, style, children }: { readonly file: OutputView; readonly style: StyleProp<TextStyle>; readonly children: ReactNode }) {
+  const topic = useContext(OutputsTopic);
+  return (
+    <Text accessibilityRole="link" accessibilityHint={`Opens ${file.name}`} onPress={() => openOutput(file, [file], undefined, topic)} style={style}>
+      {children}
+    </Text>
+  );
 }
 
 export { CodeChip };
@@ -130,7 +143,9 @@ export function Prose({ prose, color: tone = color.text, size = 15.5, at, tasks:
     const bullet = /^\s*(?:[-*]|\d+\.) (.*)/.exec(line);
     const heading = /^#{1,3} (.*)/.exec(line) ?? /^\*\*([^*]+)\*\*:?$/.exec(line);
     // A picture on a line of its own: from the web, a file on the Mac (its ref), or a Mac path an older Mac left as written.
-    const img = /^\s*!\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))\)\s*$/.exec(line);
+    const shown = /^\s*!?\[([^\]]*)\]\((?:<([^>]+)>|([^)\s]+))\)\s*$/.exec(line);
+    // A video is a link to its ref (1.102): on a line of its own it's drawn, like a picture.
+    const img = shown && (line.trimStart().startsWith('!') || prose.files?.[shown[3] ?? '']?.kind === 'video') ? shown : null;
     if (/^\s*\|.*\|\s*$/.test(line) && isRule(lines[li + 1] ?? '')) {
       // A table: its heading, the rule, and the rows after it.
       const t: string[] = [line];
@@ -147,9 +162,11 @@ export function Prose({ prose, color: tone = color.text, size = 15.5, at, tasks:
     } else if (last?.kind === 'p') last.lines.push(line);
     else blocks.push({ kind: 'p', lines: [line] });
   }
+  // The pictures and videos of these words, to swipe through once one is open.
+  const media = blocks.flatMap((b) => (b.kind === 'img' && prose.files?.[b.src] ? [prose.files[b.src]!] : []));
   const shown = blocks.filter((b) => b.kind !== 'p' || b.lines.length);
   return (
-    <View style={{ gap: 9 }}>
+    <View style={{ gap: PROSE_GAP }}>
       {shown.map((b, bi) => {
         if (b.kind === 'code') {
           const c = prose.code[b.n];
@@ -166,17 +183,17 @@ export function Prose({ prose, color: tone = color.text, size = 15.5, at, tasks:
               {b.lines.map((l, li) => (
                 <Fragment key={li}>
                   {li > 0 ? '\n' : ''}
-                  {inline(rowCells(l).filter(Boolean).join('  ·  '), base, prose.math, tasks)}
+                  {inline(rowCells(l).filter(Boolean).join('  ·  '), base, prose.math, tasks, prose.files)}
                 </Fragment>
               ))}
             </Text>
           );
         }
-        if (b.kind === 'img') return /^https?:\/\//.test(b.src) ? <WebImage key={bi} src={b.src} alt={b.alt} /> : b.src.startsWith('out:') ? <MacImage key={bi} refId={b.src} alt={b.alt} /> : <MacImage key={bi} alt={b.alt || b.src.split('/').pop() || 'Picture'} />;
+        if (b.kind === 'img') return /^https?:\/\//.test(b.src) ? <WebImage key={bi} src={b.src} alt={b.alt} /> : b.src.startsWith('out:') ? <ShownFile key={bi} file={prose.files?.[b.src] ?? { ref: b.src, name: b.alt || 'Picture', kind: 'image' }} alt={b.alt} group={media} /> : <NotHere key={bi} alt={b.alt || b.src.split('/').pop() || 'Picture'} />;
         if (b.kind === 'h') {
           return (
             <Text key={bi} style={[base, { fontWeight: '700', marginTop: bi ? 4 : 0, marginBottom: -3 }]}>
-              {inline(b.text, base, prose.math, tasks)}
+              {inline(b.text, base, prose.math, tasks, prose.files)}
             </Text>
           );
         }
@@ -186,7 +203,7 @@ export function Prose({ prose, color: tone = color.text, size = 15.5, at, tasks:
               {b.items.map((item, li) => (
                 <View key={li} style={{ flexDirection: 'row', gap: 10, paddingRight: 6 }}>
                   <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: color.text3, marginTop: size * 0.6 }} />
-                  <Text style={[base, { flex: 1 }]}>{inline(item, base, prose.math, tasks)}</Text>
+                  <Text style={[base, { flex: 1 }]}>{inline(item, base, prose.math, tasks, prose.files)}</Text>
                 </View>
               ))}
             </View>
@@ -197,7 +214,7 @@ export function Prose({ prose, color: tone = color.text, size = 15.5, at, tasks:
             {b.lines.map((l, li) => (
               <Fragment key={li}>
                 {li > 0 ? '\n' : ''}
-                {inline(l.replace(/\[\[code:(\d+)\]\]/g, (_, n) => `‹code · ${prose.code[Number(n)]?.lines ?? 0} lines›`), base, prose.math, tasks)}
+                {inline(l.replace(/\[\[code:(\d+)\]\]/g, (_, n) => `‹code · ${prose.code[Number(n)]?.lines ?? 0} lines›`), base, prose.math, tasks, prose.files)}
               </Fragment>
             ))}
           </Text>
@@ -218,32 +235,103 @@ function WebImage({ src, alt }: { readonly src: string; readonly alt: string }) 
 }
 
 
-/**
- * A picture Claude showed from a file on the Mac (`![alt](out:…)`, views.ts withPictures): fetched
- * by ref like any output, thumb here, the full one in the viewer on a tap, at its own shape. No ref
- * (a Mac before this, or a path the phone may not see): a quiet tile with its name, never "!alt".
- */
-function MacImage({ refId, alt }: { readonly refId?: string; readonly alt: string }) {
+/** A picture an older computer couldn't hand out: a quiet tile with its name, never "!alt". */
+function NotHere({ alt }: { readonly alt: string }) {
   const w = useComputerWords();
-  const file = useFile(refId, 'thumb');
-  const [aspect, setAspect] = useState(16 / 10);
-  const open = () => refId && openOutput({ ref: refId, name: alt || 'Picture', kind: 'image' }, []);
   return (
-    <Press haptics={false} disabled={!refId || !file?.uri} onPress={open} accessibilityLabel={alt} style={{ borderRadius: 14, overflow: 'hidden', backgroundColor: color.sunken }}>
-      {file?.uri ? (
-        <Image source={{ uri: file.uri }} style={{ width: '100%', aspectRatio: aspect }} contentFit="cover" transition={200} onLoad={(e) => e.source.width && e.source.height && setAspect(Math.max(0.5, Math.min(3, e.source.width / e.source.height)))} />
+    <View style={{ borderRadius: 14, overflow: 'hidden', backgroundColor: color.sunken }}>
+      <View style={{ width: '100%', aspectRatio: 16 / 10, alignItems: 'center', justifyContent: 'center' }}>
+        <ImageIcon color={color.text3} size={22} />
+      </View>
+      <T v="caption" style={{ padding: 8 }}>{`${alt} · on ${w.the}`}</T>
+    </View>
+  );
+}
+
+/** A GIF or WebP up to this size plays in the words; a bigger one is a still until it's opened (mobile data). */
+const PLAYS_UP_TO = 12 * 1024 * 1024;
+/** A picture taller than this shape is drawn this high, and narrower: it never fills the screen. */
+const TALL_UNDER = 0.8;
+const TALL_HEIGHT = 440;
+
+/** Between two blocks of Claude's words. */
+const PROSE_GAP = 9;
+/** The computer's answer for a file that was deleted or moved (src/companion/files.ts). */
+const isMissing = (error: string | undefined): boolean => /^That file is no longer on /.test(error ?? '');
+
+/** What it holds leaves the words: it fades while its room closes, and what's below moves up (as on the Mac). */
+function Leaving({ onGone, children }: { readonly onGone: () => void; readonly children: ReactNode }) {
+  const still = useReducedMotion();
+  const tall = useSharedValue(0);
+  const p = useSharedValue(0);
+  const leave = (height: number): void => {
+    if (tall.value) return;
+    if (still || !height) return onGone();
+    tall.value = height;
+    p.value = withTiming(1, { duration: 560, easing: Easing.bezier(0.5, 0, 0.1, 1) }, (finished) => {
+      if (finished) runOnJS(onGone)();
+    });
+  };
+  const style = useAnimatedStyle(() => (tall.value ? { height: tall.value * (1 - p.value), marginBottom: -PROSE_GAP * p.value, opacity: Math.max(0, 1 - p.value * 1.8), transform: [{ scale: 1 - 0.035 * p.value }] } : {}));
+  return (
+    <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" onLayout={(e) => leave(e.nativeEvent.layout.height)} style={[{ overflow: 'hidden' }, style]}>
+      {children}
+    </Animated.View>
+  );
+}
+
+/**
+ * A picture or video Claude showed (`out:…`, src/companion/shown-files.ts), at its own shape: a small
+ * copy first (a video's is its first frame, with a play mark), and a tap opens it in the viewer. What
+ * can move needs its whole file to play. One that can't be shown says why in a few words. A sound is
+ * a row with its name: a tap opens it in the same player.
+ */
+function ShownFile({ file, alt, group }: { readonly file: OutputView; readonly alt: string; readonly group: readonly OutputView[] }) {
+  const topic = useContext(OutputsTopic);
+  const video = file.kind === 'video';
+  const sound = soundMime(file.name) !== undefined;
+  const thumb = useFile(sound ? undefined : file.ref, 'thumb');
+  const small = (file.size ?? 0) <= PLAYS_UP_TO;
+  const moves = !video && /\.(gif|webp)$/i.test(file.name);
+  // A computer that can't make a small copy of this kind says so: then the picture itself is fetched.
+  const noThumb = thumb?.status === 'error' && /thumbnail|poster/i.test(thumb.error ?? '');
+  const whole = useFile(!video && small && (moves || noThumb) ? file.ref : undefined, 'full');
+  const uri = whole?.uri ?? thumb?.uri;
+  const [aspect, setAspect] = useState(16 / 10);
+  const failed = whole?.status === 'error' && !uri ? whole.error : thumb?.status === 'error' && !noThumb && !uri ? thumb.error : undefined;
+  const words = [alt || (video || failed ? file.name : ''), failed ?? (!small && (moves || noThumb) ? `${sizeOf(file.size)}, tap to open` : '')].filter(Boolean).join(' · ');
+  // A picture that's gone isn't worth a tile that says so: it leaves, and stays out when it's drawn again.
+  const missing = !video && isMissing(failed);
+  const [away, setAway] = useState(missing);
+  const waits = missing || (!uri && !failed && !(noThumb && (video || !small)));
+  if (away && !uri) return null;
+  if (sound) {
+    return (
+      <Press haptics={false} onPress={() => openOutput(file, group, undefined, topic)} accessibilityLabel={`${alt || file.name}, sound`} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, paddingHorizontal: 14, borderRadius: 14, backgroundColor: color.sunken }}>
+        <Music color={color.text2} size={18} />
+        <T v="callout" c={color.text} style={{ flex: 1, fontWeight: '600' }} numberOfLines={1}>
+          {alt || file.name}
+        </T>
+        {file.size ? <T v="caption">{sizeOf(file.size)}</T> : null}
+      </Press>
+    );
+  }
+  const tile = (
+    <Press haptics={false} disabled={Boolean(failed)} onPress={() => openOutput(file, group, undefined, topic)} accessibilityLabel={`${alt || file.name}${video ? ', video' : ''}`} style={{ width: uri && aspect < TALL_UNDER ? TALL_HEIGHT * aspect : '100%', borderRadius: 14, overflow: 'hidden', backgroundColor: color.sunken }}>
+      {uri ? (
+        <View>
+          <Image source={{ uri }} style={{ width: '100%', aspectRatio: aspect }} contentFit="cover" transition={200} onLoad={(e) => e.source.width && e.source.height && setAspect(Math.max(0.5, Math.min(3, e.source.width / e.source.height)))} />
+          {video ? <PlayMark size={52} /> : null}
+        </View>
       ) : (
-        <View style={{ width: '100%', aspectRatio: 16 / 10, alignItems: 'center', justifyContent: 'center' }}>
-          {refId && file?.status !== 'error' ? <ActivityIndicator color={color.text3} /> : <ImageIcon color={color.text3} size={22} />}
+        <View style={{ width: '100%', aspectRatio: failed && !missing ? 4 : 16 / 10, alignItems: 'center', justifyContent: 'center' }}>
+          {waits ? <ActivityIndicator color={color.text3} /> : video && !failed ? <PlayMark size={52} /> : video ? <Film color={color.text3} size={22} /> : <ImageIcon color={color.text3} size={22} />}
         </View>
       )}
-      {alt || !refId ? (
-        <T v="caption" style={{ padding: 8 }}>
-          {refId ? alt : `${alt} · on ${w.the}`}
-        </T>
-      ) : null}
+      {words && !missing ? <T v="caption" style={{ padding: 8 }}>{words}</T> : null}
     </Press>
   );
+  return missing ? <Leaving onGone={() => setAway(true)}>{tile}</Leaving> : tile;
 }
 
 /** The live step: a calm dot and the step's words, changed in place (no rolling, nothing jumps). */
@@ -285,52 +373,6 @@ const STATUS: Record<string, { Icon: typeof Bot; tone: Tone }> = {
 export const statusIcon = (s: string) => STATUS[s] ?? STATUS.idle!;
 
 /** A conversation in a list (Home's Running now). */
-/** One conversation as a card; `on`: it runs on that computer of yours (BLG-1432), named in its line, and opens there. */
-export function ConvCard({ c, on }: { readonly c: ConvSummary; readonly on?: { readonly id: string; readonly name: string } }) {
-  const st = statusIcon(c.needsYou ? 'waiting' : c.status);
-  const working = c.status === 'working';
-  return (
-    <Press scaleTo={0.985} onPress={() => router.push(convHref(c.topic, on?.id) as never)} style={{ marginHorizontal: 16 }}>
-      <Card style={{ padding: 14, gap: 8 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          {c.project && c.projectId ? (
-            <View>
-              <ProjectMark name={c.project} icon={c.icon} size={36} />
-              {/* What it's doing, as a small badge on the project's mark. */}
-              <View style={{ position: 'absolute', right: -4, bottom: -4, borderRadius: 10, borderWidth: 2, borderColor: color.card }}>
-                <IconBadge Icon={st.Icon} tone={st.tone} size={18} />
-              </View>
-            </View>
-          ) : (
-            <IconBadge Icon={st.Icon} tone={st.tone} size={36} />
-          )}
-          <View style={{ flex: 1 }}>
-            <T v="heading" numberOfLines={1}>
-              {c.title}
-            </T>
-            <T v="caption" numberOfLines={1}>
-              {[on?.name, c.project, c.needsYou ? 'needs you' : undefined, ago(c.lastAt)].filter(Boolean).join(' · ')}
-            </T>
-          </View>
-          {c.fresh ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, height: 24, paddingHorizontal: 8, borderRadius: 12, backgroundColor: tint.sky }}>
-              <Images color={color.info} size={12} />
-              <T v="caption" c={color.info} style={{ fontWeight: '700' }}>
-                {c.fresh}
-              </T>
-            </View>
-          ) : null}
-          {/* Commits in its worktree its open PR doesn't have yet (BLG-840): merging now would leave them out. */}
-          {c.notOnPr ? <NotOnPrChip gap={c.notOnPr} /> : null}
-          {c.agents ? <AgentDots count={c.agents} /> : null}
-          <ChevronRight color={color.text3} size={18} />
-        </View>
-        {working && c.last ? <StepTicker step={c.last} /> : null}
-      </Card>
-    </Press>
-  );
-}
-
 /** "↑3": commits in a worktree its open PR doesn't have (BLG-840), the Mac row's chip; its label says it in words. */
 export function NotOnPrChip({ gap }: { readonly gap: NonNullable<ConvSummary['notOnPr']> }) {
   return (

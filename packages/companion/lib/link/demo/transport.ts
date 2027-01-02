@@ -8,6 +8,7 @@ import {
   type ConvSummary,
   type ConvView,
   type HomeView,
+  type InboxView,
   type MacFrame,
   type NeedsYou,
   type OutputView,
@@ -28,7 +29,7 @@ import type { ViewQuery } from '../../render';
 import { DEMO_IMAGES } from './images.generated';
 import { DemoShell, demoAttach, demoFind, demoFolder, demoRead } from './worktree';
 import { DEMO_FACTORY_CHAT, DEMO_FACTORY_ID, demoFactoryNeeds, demoPhoneFactory } from './factory';
-import { botConvs, makeSentinels, runOf, sentinelNeeds, sentinelOf, sentinelPage, sentinelsView } from './sentinel';
+import { botConvs, makeSentinels, ownFiles, runOf, sentinelNeeds, sentinelOf, sentinelPage, sentinelsView } from './sentinel';
 import { dashboardSentinels, dashboardView, widgetsView } from './dashboard';
 import { questionSteps } from '../../../../../src/companion/question-steps';
 import { askedMark, askedText, completeAnswer } from '../../../../../src/shared/question-group';
@@ -60,8 +61,6 @@ export class DemoTransport implements Transport {
   private world: DemoWorld = makeWorld();
   /** Sentinel (1.21): its merge waiting for you joins what needs you. */
   private sentinels = this.seedSentinels();
-  /** When the demo's Parakeet started coming (Settings › Voice › Get it on your Mac). */
-  private demoParakeet: number | undefined;
   /** Which line of DEMO_SPOKEN the next phrase spoken to the demo Mac writes down as. */
   private demoSpoken = 0;
   private joinAsks = 0;
@@ -233,6 +232,7 @@ export class DemoTransport implements Transport {
       return { projects: w.projects.map((p) => ({ id: p.id, name: p.name, conversations: [...p.convs.map(row), ...worktrees(p.id)], ...(w.icons[p.id] ? { icon: w.icons[p.id]!.sum } : {}) })), categories: true, factories: [demoPhoneFactory(Date.now())] };
     }
     if (topic === 'tasks') return this.tasks();
+    if (topic === 'inbox') return { notices: w.notices } satisfies InboxView;
     if (topic.startsWith('task:')) return w.tasks.find((t) => t.topic === topic);
     if (topic === 'sentinels') return sentinelsView(this.sentinels);
     if (topic.startsWith('sentinel:')) return sentinelPage(this.sentinels, topic, w.needs);
@@ -278,7 +278,7 @@ export class DemoTransport implements Transport {
       running: [...w.convs.values()].filter((c) => !c.threadFamily?.parent).filter((c) => c.working || w.needs.some((n) => n.topic === c.topic)).map((c) => this.summary(c)),
       // Outputs live with their conversation (1.3); Home hints at new ones per worktree.
       outputs: [],
-      unread: { work: 1, chats: [...w.chats.values()].reduce((n, c) => n + c.unread, 0) },
+      unread: { work: 1, chats: [...w.chats.values()].reduce((n, c) => n + c.unread, 0), notices: w.notices.filter((n) => !n.read).length },
       ...(review.length ? { review: { count: review.length, first: { topic: review[0]!.topic, key: review[0]!.key, title: review[0]!.title } } } : {}),
     };
   }
@@ -463,6 +463,16 @@ export class DemoTransport implements Transport {
       case 'factory.startChat':
         return ok({ topic: `ws:${DEMO_FACTORY_CHAT}` });
       // ---- what needs you (the calls views.ts puts on the buttons)
+      case 'inbox.read':
+      case 'inbox.unread':
+      case 'inbox.clear': {
+        const which = method === 'inbox.unread' ? (args[0] as number) : (args[0] as { id?: number } | undefined)?.id;
+        const hit = (n: { readonly id: number }): boolean => which === undefined || n.id === which;
+        w.notices = method === 'inbox.clear' ? w.notices.filter((n) => !hit(n)) : w.notices.map((n) => (hit(n) ? { ...n, read: method === 'inbox.read' } : n));
+        this.touch('home');
+        this.touch('inbox');
+        return ok();
+      }
       case 'needs.dismiss':
         this.resolve(this.world.needs.find((n) => n.id === str(0)));
         return ok();
@@ -788,13 +798,10 @@ export class DemoTransport implements Transport {
         return;
       }
 
-      // ---- the Mac writing down what you said (1.16): Whisper Turbo is there, Parakeet comes when asked
+      // ---- the computer writing down what you said (1.16)
       case 'companion.voice':
-      case 'companion.voicePrepare': {
-        if (method === 'companion.voicePrepare' && str(0) === 'parakeet') this.demoParakeet ??= Date.now();
-        const p = this.demoParakeet ? Math.min(1, (Date.now() - this.demoParakeet) / 20_000) : undefined;
-        return ok({ models: [{ model: 'whisper-turbo', bytes: 874_188_075, ready: true }, { model: 'parakeet', bytes: 668_757_119, ready: p === 1, ...(p !== undefined && p < 1 ? { progress: p } : {}) }] });
-      }
+      case 'companion.voicePrepare':
+        return ok({ models: [{ model: 'tinyasr', bytes: 102_731_129, ready: true }] });
       case 'companion.transcribe': {
         // The demo has no model: each phrase comes back as the next line of a plausible ask.
         const text = DEMO_SPOKEN[this.demoSpoken++ % DEMO_SPOKEN.length]!;
@@ -1162,8 +1169,7 @@ export class DemoTransport implements Transport {
         const runs = sn.runs
           .filter((r) => r.text)
           .map((r) => ({ runId: r.id, at: r.endedAt ?? r.startedAt, headline: r.headline, state: r.state, files: [{ name: 'report.md', label: 'Report', kind: 'report', size: r.text!.length, mime: 'text/markdown', ref: offer(`out:demo-report-${r.id}`, 'Report.md', 'text/markdown', r.text!) }] }));
-        const table = 'Number,Title,Days open\n54,Webhook retries back off,1\n53,Refund emails in German,2\n51,Checkout refuses expired sessions,3\n';
-        const files = runs.length ? [{ name: 'Open pull requests.csv', label: 'Open pull requests.csv', size: table.length, at: runs[0]!.at, mime: 'text/csv', ref: offer(`out:demo-own-${sn.summary.id}`, 'Open pull requests.csv', 'text/csv', table) }] : [];
+        const files = ownFiles(sn).map(({ text: _, ...f }) => ({ ...f, at: runs[0]!.at }));
         return ok({ metrics, runs, keepsDays: 14, files });
       }
       // ---- saved files (BLG-124): the demo's conversations are never archived
@@ -1182,6 +1188,7 @@ export class DemoTransport implements Transport {
     const d = makeSentinels();
     // Each one's own conversation (1.84).
     for (const c of botConvs(d)) this.world.convs.set(c.topic, c);
+    for (const f of d.items.flatMap(ownFiles)) this.world.files.set(f.ref, { view: { ref: f.ref, name: f.label, kind: 'text' }, mime: f.mime, text: f.text });
     // build-box, the team's factory (BLG-1543): a knock and a join request wait on you there.
     this.world.needs = [...this.world.needs, ...sentinelNeeds(d), ...demoFactoryNeeds(Date.now())];
     return d;

@@ -5,7 +5,7 @@ import { useOwnerReadWhy } from '../../factory/item/use-factory-item.js';
 import { useApi } from '../../lib/beluga.js';
 import { everyWhileShown, pageShown } from '../../lib/window-active.js';
 import { type Looked, ScratchLooks } from './scratch-looks.js';
-import type { ScratchEntry, ScratchTotal } from './scratch-model.js';
+import { type ScratchEntry, type ScratchTotal, withTemp } from './scratch-model.js';
 
 /** The scratch folders on screen, as React hooks over their shared looks (scratch-looks.ts). */
 
@@ -17,10 +17,15 @@ export const isMac = (of: ScratchOf): of is { readonly assistant: true; readonly
 export const keyOf = (of: ScratchOf): string => (isMac(of) ? `mac/${of.chat ?? ''}` : `${of.owner ?? ''}/${of.wsId}`);
 
 const POLL_MS = 1200;
+/** A friend's folder is asked over the link: less often, so looking at it costs their connection little. */
+const FRIEND_POLL_MS = 5000;
+const pollOf = (of: ScratchOf): number => (!isMac(of) && of.owner ? FRIEND_POLL_MS : POLL_MS);
 export interface Listing {
   readonly root: string;
   readonly dir: string;
+  /** The folder's, by their path from `root`, and what the agent saved in the temp folder, by their full path. */
   readonly files: readonly ScratchEntry[];
+  readonly temp?: readonly ScratchEntry[];
   /** All it holds (not there from a friend's Beluga). */
   readonly total?: ScratchTotal;
   /** Where its files are read (Your Mac's; a worktree's is its own share). */
@@ -29,7 +34,12 @@ export interface Listing {
 
 type Api = ReturnType<typeof useApi>;
 
-function lookIn(api: Api, of: ScratchOf): Promise<Listing | undefined> {
+async function lookIn(api: Api, of: ScratchOf): Promise<Listing | undefined> {
+  const list = await askFor(api, of);
+  return list && withTemp(list);
+}
+
+function askFor(api: Api, of: ScratchOf): Promise<Listing | undefined> {
   if (isMac(of)) return of.chat ? api.assistant.scratch(of.chat) : api.assistant.scratch();
   return of.owner ? api.sharing.scratch(of.owner, of.wsId) : api.workspaces.scratch(of.wsId);
 }
@@ -63,8 +73,14 @@ export function useScratch(of: ScratchOf): Looked<Listing> {
   const notYours = useNotYours(of);
   const key = keyOf(of);
   const all = looksOf(api);
-  const subscribe = useCallback((told: () => void) => (notYours ? nothing : all.watch(key, () => lookIn(api, of), POLL_MS, told)), [all, key, notYours]);
+  const subscribe = useCallback((told: () => void) => (notYours ? nothing : all.watch(key, () => lookIn(api, of), pollOf(of), told)), [all, key, notYours]);
   return useSyncExternalStore(subscribe, () => (notYours ? null : shownOf(all, key)));
+}
+
+/** Why a folder on screen (useScratch) couldn't be looked in, while there's nothing of it to show. */
+export function useScratchWhy(of: ScratchOf): string | undefined {
+  const all = looksOf(useApi());
+  return all.why(keyOf(of));
 }
 
 /** Several folders' files, in the order given; a folder not looked at yet is undefined. */
@@ -75,7 +91,7 @@ export function useScratchMany(folders: readonly { readonly of: ScratchOf }[]): 
   const ofs = useMemo(() => folders.map((f) => f.of), [key]);
   const subscribe = useCallback(
     (told: () => void) => {
-      const stops = ofs.map((of) => all.watch(keyOf(of), () => lookIn(api, of), POLL_MS, told));
+      const stops = ofs.map((of) => all.watch(keyOf(of), () => lookIn(api, of), pollOf(of), told));
       return () => stops.forEach((stop) => stop());
     },
     [all, ofs],

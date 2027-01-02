@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { JournalFile } from '../journal-file.js';
 import type { Board } from '../board/board.js';
-import { type Activity, type Actor, type Assignee, BRIEF_SECTIONS, type BriefSection, type Issue, isArchived, isOpen, worktreeDoing } from '../board/model.js';
+import { type Activity, type Actor, type AnyAssignee, type Assignee, BRIEF_SECTIONS, type BriefSection, type Issue, isArchived, isOpen, personOf, worktreeDoing } from '../board/model.js';
 import type { Action } from '../store.js';
-import { type Field, type Merged, type SharedTask, canon, digest, fieldsOf, fromBoard, isPresence, maxClock, merge, onBoard } from './crdt.js';
+import { type Field, type Merged, type SharedTask, canon, digest, fieldsOf, fromBoard, isPresence, maxClock, merge, onBoard, sameTrackerIssue } from './crdt.js';
 import { repoTag } from './account.js';
 import { type Copy, copyShape, readCopy } from './board-copy-file.js';
 import { goneBefore, isPrivateHere, ownBoardStoreName, putAwayBefore, readKeeper, readOwnItem, sent, storeVersion } from './own-board.js';
@@ -29,7 +29,7 @@ import type { TeamBoards, TeamLink, TeamPart } from './service.js';
  * Two tasks made at once with one number (offline, or two Macs at the same moment): the older
  * keeps it, and the Mac that gave the other its number finds it a free one, which then goes to
  * everyone. A task only here (private, archived) makes way for a team task's number. Worktrees,
- * branches, pull requests, proof files and run details stay local; teammates see "Ata is working
+ * branches, pull requests, files and run details stay local; teammates see "Ata is working
  * on this".
  *
  * Offline: changes wait in the courier's outbox (7 days). When a link comes up, both send a
@@ -90,6 +90,13 @@ const whole = (t: SharedTask): TaskDelta => ({ id: t.id, fields: { ...t.fields }
 const linksIn = (t: SharedTask): string[] => [t.fields.parent?.v, ...['blockedBy', 'related'].flatMap((name) => (Array.isArray(t.fields[name]?.v) ? (t.fields[name]!.v as unknown[]) : []))].filter((id): id is string => typeof id === 'string');
 
 const presenceOnly = (d: TaskDelta): boolean => !d.acts.length && !d.drop?.length && !d.born && Object.keys(d.fields).length > 0 && Object.keys(d.fields).every(isPresence);
+
+/**
+ * What a change that is only fields is filed under in the outbox: a later one of the same fields is newer
+ * in each of them, so it takes the place of one still waiting. Lines are never replaced. One that says
+ * where the task was made keeps apart from one that doesn't.
+ */
+const fieldsKey = (d: TaskDelta): string | undefined => (d.acts.length || d.drop?.length ? undefined : `fields:${d.id}:${d.born ? 'born:' : ''}${Object.keys(d.fields).sort().join(',')}`);
 
 const BATCH_TASKS = 40;
 /** What a Claude says while it works (words, steps, counts): never a start or a stop. */
@@ -221,6 +228,21 @@ export class TeamBoardSync implements TeamPart {
     return parsed?.success ? ((parsed.data ?? undefined) as TeamTracker | undefined) : undefined;
   }
 
+  /** Someone on the team has a worktree on a task (every Mac sees the same). */
+  busy(issueId: string): boolean {
+    return Object.entries(this.shared(issueId)?.fields ?? {}).some(([name, f]) => name.startsWith('working.') && f.v === true);
+  }
+
+  /**
+   * A task made by a teammate who syncs the tracker themselves (a team made through it, BLG-1942):
+   * whether it goes there is theirs to say, not this computer's.
+   */
+  theirsToSend(issue: Issue): boolean {
+    const by = issue.createdBy;
+    const who = by.kind === 'person' ? by.id : by.kind === 'claude' ? by.owner : this.shared(issue.id)?.fields.title?.a;
+    return Boolean(who && !this.team.isMine(who) && this.team.tasksOnlyMate(issue.projectId, who));
+  }
+
   /** This Mac sends a task to the tracker: the team hears it first, so no teammate sends it too. */
   claimTracker(issueId: string, claim: Extract<TeamTracker, { claim: string }>): void {
     const issue = this.deps.board.get(issueId);
@@ -282,6 +304,42 @@ export class TeamBoardSync implements TeamPart {
     // Nobody left to share with: your tasks stay as they are, and stop being team tasks.
     this.forget(link.projectId);
     this.save();
+  }
+
+  /**
+   * A teammate's identity moved (BLG-1911): tasks given to them are theirs under the new id, and nobody
+   * works on anything under the old one. Every Mac that hears of the move writes the very same values
+   * (the next clock, by who gave it), so it isn't a change of anyone's: no line in the task's history.
+   */
+  movePeer(from: string, to: string): void {
+    const patch = (rec: SharedTask): Record<string, Field> => {
+      const out: Record<string, Field> = {};
+      const f = rec.fields.assignee;
+      const who = f?.v ? personOf(f.v as AnyAssignee) : undefined;
+      if (f && who?.id === from) out.assignee = { v: { ...who, id: to }, l: f.l + 1, a: f.a === from ? to : f.a };
+      for (const name of [`working.${from}`, `running.${from}`]) if (rec.fields[name]?.v === true) out[name] = { v: null, l: rec.fields[name]!.l + 1, a: from };
+      return out;
+    };
+    let changed = false;
+    for (const copy of [this.tasks, this.own]) {
+      for (const [projectId, byId] of Object.entries(copy)) {
+        for (const rec of Object.values(byId)) {
+          const fields = patch(rec);
+          if (!Object.keys(fields).length) continue;
+          const merged = merge(rec, { id: rec.id, fields, acts: [] });
+          byId[rec.id] = merged.task;
+          this.clocks[projectId] = Math.max(this.clocks[projectId] ?? 0, maxClock(fields));
+          changed = true;
+          if (copy === this.own) this.bring(projectId, rec.id, undefined, merged);
+          else {
+            this.write(projectId, merged.task, merged.won, [], []);
+            if (this.active(projectId)) this.pass(projectId, { id: rec.id, fields, acts: [] });
+          }
+          this.toSiblings(projectId, [`t:${rec.id}`]);
+        }
+      }
+    }
+    if (changed) this.save();
   }
 
   private forget(projectId: string): void {
@@ -405,7 +463,7 @@ export class TeamBoardSync implements TeamPart {
   /** A task's change to the project's teammates (but `except`), unless the brake holds it. */
   private pass(projectId: string, d: TaskDelta, except?: string, key?: string): void {
     if (!this.teamSees(projectId, d.id) || this.catchingUp.has(projectId) || this.braked(projectId, d.id)) return;
-    for (const link of this.team.linksOf(projectId)) if (link.peerId !== except) this.team.send(link.peerId, { k: 'ops', link: link.id, tasks: [d] }, key);
+    for (const link of this.team.linksOf(projectId)) if (link.peerId !== except) this.team.send(link.peerId, { k: 'ops', link: link.id, tasks: [d] }, key ?? fieldsKey(d));
   }
 
   private braked(projectId: string, id: string): boolean {
@@ -659,7 +717,7 @@ export class TeamBoardSync implements TeamPart {
     // Passed on to teammates who may not have it (each skips what it already has).
     const pass: TaskDelta = { id: d.id, fields: won, acts: [...added] as TaskDelta['acts'], ...(dropped.length ? { drop: [...dropped] } : {}), ...(merged.task.born ? { born: merged.task.born } : {}) };
     this.pass(projectId, pass, link.peerId);
-    this.team.publish();
+    this.team.publishSoon();
     if (issue) for (const fn of this.listeners) fn({ link, issue, won, fresh: !rec });
   }
 
@@ -767,8 +825,9 @@ export class TeamBoardSync implements TeamPart {
           brief[name.slice(6) as BriefSection] = typeof v === 'string' ? v : '';
           by = { kind: 'person', id: f.a, name: this.team.nameOf(f.a) };
         } else if (name === 'estimate' || name === 'due' || name === 'assignee' || name === 'parent' || name === 'github') patch[name] = v ?? undefined;
-        // The tracker's link is sync's to take (core/board/sync/sync.ts, as it hears this change).
-        else if (name !== 'deleted' && name !== 'number' && name !== 'tracker' && !isPresence(name)) patch[name] = v;
+        // The tracker's link is sync's to take (core/board/sync/sync.ts, as it hears this change), but for how the same issue reads now.
+        else if (name === 'tracker') this.readLinkAs(existing, v);
+        else if (name !== 'deleted' && name !== 'number' && !isPresence(name)) patch[name] = v;
       }
       if (Object.keys(brief).length) patch.brief = brief;
       if (mine && mine.private !== Boolean(existing.private)) patch.private = mine.private || undefined;
@@ -781,6 +840,17 @@ export class TeamBoardSync implements TeamPart {
       if (!Object.keys(patch).length && !added.length && !dropped.length) return board.get(existing.id);
       return board.applyTeam(existing.id, patch as Parameters<Board['applyTeam']>[1], added, dropped, by);
     }
+  }
+
+  /**
+   * The issue a task is linked to already, with another key or address: Linear writes an issue's title in
+   * its address, so a renamed one has a new one. Taken here at once. Kept as it was, it would read as a
+   * change made here and go back, and two computers would send theirs to each other for good.
+   */
+  private readLinkAs(issue: Issue, v: unknown): void {
+    const { link } = issue;
+    if (!link || !sameTrackerIssue(link, v) || (link.key === v.key && link.url === v.url)) return;
+    this.deps.board.setLink(issue.id, { ...link, key: v.key, url: v.url });
   }
 
   // ------------------------------------------------------------------ one number per task (BLG-1059)

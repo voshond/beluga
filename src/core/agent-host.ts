@@ -18,7 +18,7 @@ import { type Learn, withRecall } from './learned.js';
 import type { LearnedMark } from '../shared/learned.js';
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentBackend, AgentPlace, AgentRunInput, BoardTools, FollowUp, LiveStatus, MacTools, RunProcess, Steer, TerminalLaunch, TerminalSink } from '../agent/types.js';
+import type { AgentBackend, AgentPlace, AgentRunInput, BoardTools, ChatSendMode, FollowUp, LiveStatus, MacTools, RunProcess, Steer, TerminalLaunch, TerminalSink } from '../agent/types.js';
 import { readChatsOnly } from '../agent/ask-run.js';
 import { SHARE_CHANGE_TOOLS } from '../agent/share-tools.js';
 import { shareToolsFor } from './share-tools.js';
@@ -62,7 +62,7 @@ import type { CommandTimes } from './command-times.js';
 import { READS_AFTER_STEP, STEERED_IN, STOPPING_FOR, TAKEN_BACK } from '../shared/claude-notices.js';
 import { span } from '../shared/clock.js';
 import { TERM_BUSY } from '../shared/terminal-keys.js';
-import { RunFailedError, decodeFailure, midStepNote, midStepStop, ranOn } from '../shared/run-failure.js';
+import { CONTINUE_PROMPT, RunFailedError, decodeFailure, midStepNote, midStepStop, ranOn } from '../shared/run-failure.js';
 import type { RanOn } from '../shared/factory.js';
 import { answeredBy } from '../shared/fable-limit.js';
 import { e2eLockedIn, keepsRunning, mayLeaveProcesses } from '../workspaces/test-procs.js';
@@ -78,6 +78,9 @@ import { parseChatRef } from '../shared/chat-ref.js';
 import { explainWorktreeRefs } from '../shared/worktree-refs.js';
 import { ASSISTANT_TITLE, isAssistant, YOUR_COMPUTER } from '../shared/assistant.js';
 import { type SlotWait, clampParallelRuns } from '../shared/run-slots.js';
+import { LARGE_CHAT_WAIT, SLOW_LINK_WAIT } from '../shared/low-bandwidth.js';
+import { type RunHold, RunSlots, inTurn, whileWaiting } from './low-bandwidth/run-slots.js';
+import { isLargeChat, largeChatConfirmed, largeChatQuestion } from './low-bandwidth/large-chat.js';
 import type { FactoryQueue } from '../factory/queue.js';
 import type { NightRun } from '../factory/unattended.js';
 import type { LocalRun } from '../factory/local-run.js';
@@ -129,6 +132,7 @@ import { experimentOn } from '../shared/experiments.js';
 import { type RoutedRun, type TaskRoute, routableRuntime, routedRun } from './board/routing.js';
 import type { SearchSource } from './search.js';
 import { BELUGA_ASKER, oldTaskRunNotice } from '../shared/task-run-notice.js';
+import { prTouches } from '../agent/pr-commands.js';
 import { worktreeAddTargets } from '../agent/worktree-add.js';
 import type { RunModel } from '../agent/runtime/reads-pictures.js';
 import { SHELL_LIMIT_MS } from '../agent/runtime/types.js';
@@ -175,6 +179,10 @@ export interface AgentHostDeps {
   /** How long a run may go on after its chat got a worktree (tests; unset: MOVED_GRACE_MS). */
   readonly movedGraceMs?: number;
   readonly refreshUsage: () => Promise<void>;
+  /** A conversation's saved size in tokens, when no run here said it yet (after a restart). */
+  readonly savedSize?: (channel: string) => Promise<number | undefined>;
+  /** The connection to the model failed in this conversation (core/low-bandwidth/detector.ts). */
+  readonly connectionFailed?: (channel: string) => void;
   /** People invited by link to edit: their Claude edits files in that folder without asking (commands still ask). */
   readonly canEditIn?: (peerId: string, channel: string) => boolean;
   /** Your environment variables for a run there (see env-vars.ts). */
@@ -214,6 +222,8 @@ export interface AgentHostDeps {
   /** What is picked in a Sentinel chat's message box, and a message there with the recent conversation its agent can't read. */
   readonly sentinelPicks?: { readonly agentIn: (channel: string) => AgentRef | undefined; readonly withCarry: (channel: string, message: string, requestId?: string) => string };
   /** Your shared folders, for the agent's share tools (core/share-tools.ts). */
+  /** Your plugins as tools (plugins/tools.ts), where there are any to have (the daemon with a window). */
+  readonly pluginTools?: () => import('../agent/types.js').PluginTools | undefined;
   readonly shareFolders?: () => import('./share-tools.js').ShareFolderOps | undefined;
   /** Sentinels (your own runs): their tools, and a sentinel run's brief in its Claude step's conversation (core/sentinel). */
   /** Project Toolbox (your own runs): the agent's list/run/propose tools for the project in `channel` (BLG-75). */
@@ -354,6 +364,12 @@ interface Waiting {
   urgent?: boolean;
   askTo?: string;
   compact?: boolean;
+  /** Its run was stopped to go later: 'again' from the message, 'on' from where it was (see retryLater). */
+  resumes?: 'again' | 'on';
+  /** You chose not to send it to this large chat on a slow link (see sizeWait): what comes after it goes. */
+  notNow?: boolean;
+  /** Sent to wait for the run's end ("queue"): it never joins the open run it came behind. */
+  afterRun?: boolean;
 }
 
 /** On a factory (factory/runs-here.ts): whose message is next, or none's and whose run it goes on with → whose turn it is now. */
@@ -427,6 +443,18 @@ interface Lane {
    * each card ends. When the run ends first (Stop, a crash), they end with it (see runAgent).
    */
   openTurns?: Map<string, (reason: string) => void>;
+  /** The current run's slot: given back once it answered and only background work is left (see runAgent). */
+  hold?: RunHold;
+  /** Its background work includes agents, not only commands. */
+  agentsLeft?: boolean;
+  /** A message waits to go into the open run (see lineUp). */
+  liningUp?: boolean;
+  /** Low-bandwidth mode: the current run is large and sends its request again, as the connection failed. */
+  retrying?: boolean;
+  /** The current run stops to go later (see retryLater). */
+  goesLater?: Waiting;
+  /** The large-chat question about its first message (see sizeWait). */
+  sizeAsk?: { readonly request: string; readonly qid?: string; readonly fine?: boolean };
   /** The slot wait its first message's card shows now ("requestId running/limit"), so it's said once (see pump). */
   slotNoted?: string;
   /** Where what you send the current run goes (see withSentFiles): your own run with a scratch folder only. */
@@ -461,6 +489,8 @@ const QUIT_SETTLE_MS = 2_000;
 /** Said when a run that wouldn't take an interrupt was stopped for your message. */
 /** A message in a conversation its terminal is driving (BLG-534). */
 export const TERMINAL_DRIVING = 'The terminal is driving this conversation: type there, or Take over to talk here.';
+/** What an agent reads before another agent's message that stopped its turn. */
+const GO_ON_AFTER = '[Beluga: after you handle the message below, go on with the work that it stopped, unless the message changes that work.]\n\n';
 const STOPPED_FOR_YOU = 'Your agent didn’t stop when asked, so its run was stopped for your message';
 /** Why a tool call stopped when Beluga didn't stop it: Claude Code or the system did, and gave no reason. */
 const UNKNOWN_CUT = 'Unknown: Beluga didn’t stop it, and the tool gave no reason';
@@ -490,6 +520,21 @@ export function planSteer(status: LiveStatus | undefined, now: number): { kind: 
   if (quiet >= DEAD_RUN_MS && !status.thinking) return { kind: 'restart', note: `The agent had gone quiet for ${span(quiet)}: stopped to start over with your message` };
   if (quiet >= STEER_QUIET_MS) return { kind: 'interrupt', note: `Interrupted: the agent was ${status.thinking ? 'thinking' : 'quiet'} for ${span(quiet)}; reading your message` };
   return { kind: 'steer' };
+}
+
+/** The message a lane works on next. */
+const nextOf = (lane: Lane): Waiting | undefined => lane.waiting.find(goesNow);
+const goesNow = (w: Waiting): boolean => !w.notNow || Boolean(w.urgent);
+
+/** Keeps which of a run's sub-agents and background commands still work, from its 'sub' events. */
+function noteSub(live: Set<string>, json: string): void {
+  try {
+    const { id, phase } = JSON.parse(json) as { id?: string; phase?: string };
+    if (id && phase === 'start') live.add(id);
+    else if (id && phase === 'done') live.delete(id);
+  } catch {
+    // Not an event Beluga knows: it says nothing about what still works.
+  }
 }
 
 /** A place without its questions-only rule (a plan's own conversation: see runAgent). */
@@ -588,8 +633,19 @@ export class AgentHost {
   private readonly testRuns = new Set<string>();
   /** A chat whose last run's time limit stopped background commands (B2-161): its agent hears so in its next turn. */
   private readonly shellsStoppedNote = new Map<string, string>();
-  /** Runs holding one of the slots for working at once (prefs.parallelRuns; see pump). */
-  private running = 0;
+  /** The message that took that note last, by conversation: unread, the note waits again (see untell). */
+  private readonly toldWith = new Map<string, { readonly request: string; readonly said: string }>();
+  /** The slots for working at once (see pump). */
+  private readonly slots = new RunSlots(
+    () => clampParallelRuns(this.store.getState().prefs.parallelRuns),
+    () => this.store.getState().lowBandwidth,
+  );
+  /** On a slow link: the conversations waiting for a slot, first come first. */
+  private readonly line: Lane[] = [];
+  /** Large chats you said Send to while low-bandwidth mode is on (see sizeWait). */
+  private readonly sizeAgreed = new Set<string>();
+  /** Requests that were stopped to go later once: never twice. */
+  private readonly wentLater = new Set<string>();
   /** On a factory: its queue (factory/queue.ts). */
   private factoryQueue?: FactoryQueue;
   /** On a factory: the run's owner's git and GitHub environment. */
@@ -656,6 +712,8 @@ export class AgentHost {
   private readonly compactor: Compactor;
   /** Side questions (/btw), answered beside conversations (see btw.ts). */
   readonly btw: BtwDesk;
+  /** Messages read mid-turn, and the request whose turn read each (see noteReadIn). */
+  private readonly readIn = new Map<string, string>();
   /** Chat links (core/chat-links/host.ts): the one seam to messages, chains and tools between chats. */
   private readonly links: HostChatLinks;
 
@@ -663,6 +721,20 @@ export class AgentHost {
     this.steps = deps.steps ?? new StepBook();
     this.chromeAccess = deps.chromeAccess ?? new ChromeAccessBook();
     this.beforeRuns = new BeforeRuns({ emit: (requestId, event, text, channel) => this.emitAgent(requestId, this.selfId, event, text, channel), put: (requestId, record) => this.steps.put(runKey(requestId), record) });
+    // Off again: what you held for the slow link goes.
+    deps.store.onAction((a) => {
+      if (a.type !== 'low_bandwidth') return;
+      for (const lane of this.lanes.values()) {
+        // An open run has a slot while it works on the slow link, and none otherwise.
+        if (lane.followUps && !a.on) lane.hold?.release();
+        else if (lane.followUps && (lane.openTurns?.size || lane.agentsLeft)) lane.hold?.again();
+        if (a.on) continue;
+        if (!lane.waiting.some((w) => w.notNow)) continue;
+        lane.waiting = lane.waiting.map(({ notNow: _, ...w }) => w);
+        void this.pump(lane);
+        void this.lineUp(lane);
+      }
+    });
     this.compactor = new Compactor({
       store: deps.store,
       agent: () => this.agent,
@@ -683,7 +755,8 @@ export class AgentHost {
       ...(deps.factoryChats ? { factories: deps.factoryChats } : {}),
       history: (channel) => (channel.startsWith('ws:') ? deps.workspaces?.savedHistory(channel.slice(3)) : undefined),
       queuedFromChats: (channel) => this.lanes.get(channel)?.waiting.filter((w) => w.body.origin).length ?? 0,
-      deliver: (body, steer, member) => this.deliverFromChat(body, steer, member),
+      deliver: (body, mode, member) => this.deliverFromChat(body, mode, member),
+      readIn: (id) => this.readIn.get(id),
       send: (body, to) => this.send(body, { to }),
       askChain: (title, detail, channel) => this.pose('chain', title, detail, undefined, channel, { once: true }).then((answer) => answer !== 'no'),
       cancelChain: (chainId, why) => this.cancelChain(chainId, why),
@@ -955,18 +1028,22 @@ export class AgentHost {
       const answer = await this.ask('request', `${requesterName}'s request wants a new worktree${where}`, task, from, channel);
       if (answer === 'no') return 'The owner of this computer declined a new worktree. Change no project files and say so.';
     }
+    // Why it couldn't be made goes to the agent, so its answer says what to do about it.
+    let why = '';
+    const failed = (reason: string): void => void (why = reason);
+    const because = (): string => (why ? `: ${why}\nChange nothing. Tell the user this reason and what fixes it, briefly.` : ' (Beluga showed the user why). Change nothing; tell the user briefly.');
     if (fresh) {
       // Named from the task (a small model's short name for it, else its own words).
       const words = await (this.deps.nameTask?.(task, undefined, undefined) ?? Promise.resolve(task)).catch(() => task);
-      const made = await ctl.newScratchProject(task, words || task);
-      if (!made) return "Couldn't make the new project (Beluga showed the user why). Change nothing; tell the user briefly.";
+      const made = await ctl.newScratchProject(task, words || task, id, failed);
+      if (!made) return `Couldn't make the new project${because()}`;
       into = made.name;
       this.store.dispatch({ type: 'system', channel, text: `Made a new project ${made.name} for this.` });
     }
-    const carryOn = (): ReturnType<typeof ctl.continueInWorktree> => goesOnFor(this.lanes.get(channel)?.runMember, channel, () => ctl.continueInWorktree(id, (p, rule, project) => this.deps.nameTask?.(p, rule, project) ?? Promise.resolve('worktree'), { task, after: finished, quiet: true, ...(into ? { project: into } : {}) }));
+    const carryOn = (): ReturnType<typeof ctl.continueInWorktree> => goesOnFor(this.lanes.get(channel)?.runMember, channel, () => ctl.continueInWorktree(id, (p, rule, project) => this.deps.nameTask?.(p, rule, project) ?? Promise.resolve('worktree'), { task, after: finished, quiet: true, failed, ...(into ? { project: into } : {}) }));
     // An external agent's run goes on there under its own grant and label: you on another screen.
     const ws = await (via ? asActingAgent(via, carryOn) : carryOn());
-    if (!ws) return "Couldn't create the worktree (Beluga showed the user why). Don't change anything; tell the user briefly.";
+    if (!ws) return `Couldn't create the worktree${because()}`;
     moves.add({ task, project: into, fresh, worktree: ws.name });
     return `Done: this chat works in the worktree "${ws.name}"${into ? ` of ${into}${fresh ? ' (a new scratch project)' : ''}` : ''} now (branch ${ws.branch}, from ${ws.base}). Beluga ends this turn now and starts the next one there, with this conversation: do the task then, not now. If the request also needs another worktree, ask for it in that turn.`;
   }
@@ -1208,9 +1285,10 @@ export class AgentHost {
    * gone quiet has its turn interrupted, the message answered next. An agent that can't take a
    * message mid-turn has its turn stopped for it. No run to steer, or a dead one: the message
    * goes first in line and the current run stops, so a fresh turn starts with it. The card says
-   * which; nothing is lost when a step fails (it goes back in line).
+   * which; nothing is lost when a step fails (it goes back in line). `'now'` (an agent's message that
+   * must not wait): the turn is interrupted whatever its step.
    */
-  private rush(lane: Lane, item: Waiting, interrupt = false): void {
+  private rush(lane: Lane, item: Waiting, interrupt: boolean | 'now' = false): void {
     // Another steer is interrupting the run: this one goes after it, so they're answered in the order you sent them.
     if (lane.interrupting) {
       void lane.interrupting.then(() => this.rush(lane, item, interrupt));
@@ -1225,15 +1303,17 @@ export class AgentHost {
     const steer = live && lane.steer && lane.runFrom === from && !body.plan && !body.project && !item.compact && !this.missesPlanTools(lane, from, body.channel) ? lane.steer : undefined;
     const plan = steer ? planSteer(steer.status?.(), Date.now()) : undefined;
     const emit = (event: BodyOf<'agent_event'>['event'], text = ''): void => this.emitAgent(body.requestId, from, event, text, body.channel);
-    const into = plan?.kind === 'steer' || (plan?.kind === 'interrupt' && !interrupt);
+    const now = interrupt === 'now' && plan !== undefined && plan.kind !== 'restart';
+    const into = !now && (plan?.kind === 'steer' || (plan?.kind === 'interrupt' && !interrupt));
     if (steer && into && this.steerIn(lane, item, steer)) return;
     // An agent that can't take a message into its running turn (OpenCode: one prompt at a time) stops the turn for it instead.
-    const note = plan?.kind === 'interrupt' && interrupt ? plan.note : into && steer?.interrupt && !steer.status?.().between ? STOPPED_TO_READ : undefined;
+    const tool = steer?.status?.().tool;
+    const note = now ? `Interrupted${tool ? `: ${tool.label}` : ''} to read a message from another agent` : plan?.kind === 'interrupt' && interrupt ? plan.note : into && steer?.interrupt && !steer.status?.().between ? STOPPED_TO_READ : undefined;
     if (steer?.interrupt && note) {
       const run = lane.current;
       // Its running tool call is cut for this message: the agent reads why first.
       const plain = this.followUp(lane, item);
-      const followUp = { ...plain, prompt: midStepNote(note) + plain.prompt };
+      const followUp = { ...plain, prompt: midStepNote(note) + (now ? GO_ON_AFTER : '') + plain.prompt };
       this.joinsRun(lane, body);
       this.raiseHop(lane, body);
       // Sent, not read yet: Claude's step is being stopped for it (its turn starts once it is).
@@ -1260,6 +1340,7 @@ export class AgentHost {
    * stopped so it starts at once, continuing the same conversation.
    */
   private jump(lane: Lane, item: Waiting, note: string | undefined, run: AbortController | undefined): void {
+    this.untell(item.body);
     const at = lane.waiting.findIndex((w) => !w.urgent);
     lane.waiting.splice(at === -1 ? lane.waiting.length : at, 0, { ...item, urgent: true });
     // Back in line: its card says so (it may have said started).
@@ -1328,6 +1409,8 @@ export class AgentHost {
       const i = lane.waiting.findIndex((w) => w.body.requestId === requestId && w.from === this.selfId && !w.compact);
       if (i < 0) continue;
       const item = lane.waiting[i]!;
+      // It was read once and goes on from there: new words would never be.
+      if (item.resumes) return false;
       const body = { ...item.body, prompt: prompt.slice(0, MAX_TEXT) };
       lane.waiting = lane.waiting.map((w, k) => (k === i ? { ...item, body } : w));
       this.emitAgent(requestId, item.from, 'queued', body.prompt, body.channel);
@@ -1349,6 +1432,12 @@ export class AgentHost {
   }
 
   /** On a factory: the agent an item on a local model is said as (none elsewhere, or when its pick is refused: the run says why). */
+  /** The agent that works in this conversation: what a message it writes for you says it is. */
+  agentIn(channel: string): AgentRef {
+    const agent = this.localAgentIn(channel) ?? this.deps.agentRef?.(channel) ?? CLAUDE_AGENT;
+    return this.deps.runsAs?.(channel, agent) ?? agent;
+  }
+
   private localAgentIn(channel: string): AgentRef | undefined {
     if (!this.localRunOf || channel === 'room') return undefined;
     try {
@@ -1515,7 +1604,7 @@ export class AgentHost {
   /** Whether a new run for an external agent would be taken now: a free slot, or room in your queue. */
   takesNewRun(): boolean {
     const queued = [...this.lanes.values()].reduce((n, l) => n + l.waiting.filter((w) => w.from === this.selfId).length, 0);
-    return Boolean(this.agent) && (this.running < this.slotLimit() || queued < MAX_QUEUED_PER_PERSON);
+    return Boolean(this.agent) && (!this.slots.full || queued < MAX_QUEUED_PER_PERSON);
   }
 
   externalRunChannels(requester: string): readonly string[] {
@@ -1616,11 +1705,16 @@ export class AgentHost {
   }
 
   /**
-   * A message from another of your chats (chat-links/service.ts). Steer only goes into the running
-   * turn, the way Send Now does, and never stops the turn: when the turn can't take it, it queues.
+   * A message from another of your chats (chat-links/service.ts), or to a thread. `steer` only goes
+   * into the running turn and never stops it: when the turn can't take it, it queues. `interrupt`
+   * stops the turn (see rush), but never one that waits for your answer, one that another person
+   * asked for, or one just starting: there it goes in as a steer. What waits in line stays in line.
    * `member`: on a factory, whose agent sent it. The run is on their account, as for their own message.
    */
-  private async deliverFromChat(body: BodyOf<'agent_request'>, steer: boolean, member?: { readonly id: string; readonly name: string }): Promise<Delivered | undefined> {
+  private async deliverFromChat(asked: BodyOf<'agent_request'>, mode: ChatSendMode, member?: { readonly id: string; readonly name: string }): Promise<Delivered | undefined> {
+    const body = this.inConversation(asked);
+    // Another message is stopping the turn: this one goes after it.
+    if (mode !== 'queue') for (let going = this.lane(body.channel).interrupting; going; going = this.lane(body.channel).interrupting) await going;
     // What onAgentRequest and enqueue would deny: its card comes back too late to answer the send with.
     const waiting = [...this.lanes.values()].reduce((n, l) => n + l.waiting.filter((w) => w.from === this.selfId).length, 0);
     if (!this.agent || waiting >= MAX_QUEUED_PER_PERSON) return undefined;
@@ -1629,13 +1723,41 @@ export class AgentHost {
     const item: Waiting = { from: this.selfId, body };
     this.links.noteCard(body);
     this.noteSender(body);
-    const live = lane.current && !lane.current.signal.aborted && !lane.interrupting;
-    const run = live && lane.steer && lane.runFrom === this.selfId && !body.plan && !body.project ? lane.steer : undefined;
-    const steeredIn = (): Delivered => ({ delivery: 'steered', ...(lane.currentRequest ? { readBy: lane.currentRequest.id } : {}) });
-    if (steer && run && this.steerIn(lane, item, run)) return steeredIn();
-    await this.onAgentRequest(this.selfId, body);
-    if (lane.steered?.has(body.requestId)) return steeredIn();
+    const open = lane.current && !lane.current.signal.aborted && !lane.interrupting && lane.runFrom === this.selfId ? lane.steer : undefined;
+    const between = open?.status?.().between === true;
+    if (mode === 'interrupt' && open && !between && !this.othersTurn(lane, body.requestId) && !this.waitsForYou(body.channel)) {
+      this.rush(lane, item, 'now');
+      return { delivery: 'interrupted' };
+    }
+    const run = !body.plan && !body.project && !this.missesPlanTools(lane, this.selfId, body.channel) ? open : undefined;
+    if (mode !== 'queue' && run && this.steerIn(lane, item, run)) return { delivery: 'steered' };
+    // Asked to wait for the turn: also one that a background job started again (see sendFollowUp).
+    await this.acceptRequest(this.selfId, this.links.received(this.selfId, body), mode === 'queue' && open !== undefined && !between);
+    if (lane.steered?.has(body.requestId)) return { delivery: 'steered' };
     return { delivery: lane.waiting.some((w) => w.body.requestId === body.requestId) ? 'queued' : 'started' };
+  }
+
+  /** A card or a question in this chat waits for you: another agent's message never takes it away. */
+  private waitsForYou(channel: string): boolean {
+    const { approvals, questions } = this.store.getState();
+    return approvals.some((a) => a.channel === channel) || questions.some((q) => q.channel === channel);
+  }
+
+  /** A thread's task or message from its parent's agent, in its chat under `requestId`. Undefined: refused, and its card says why. */
+  async deliverToThread(channel: string, prompt: string, requestId: string, mode: ChatSendMode): Promise<Delivered['delivery'] | undefined> {
+    const via = actingVia();
+    const body: BodyOf<'agent_request'> = { kind: 'agent_request', requestId, prompt: prompt.slice(0, MAX_TEXT), viaAgent: false, channel, urgent: false, plan: this.store.getState().planMode[channel] === true, ...(via ? { via } : {}) };
+    this.deps.questions.track(requestId, this.selfId, channel);
+    const delivered = await this.deliverFromChat(body, mode);
+    if (!delivered) await this.onAgentRequest(this.selfId, body);
+    return delivered?.delivery;
+  }
+
+  /** A message read mid-turn: the request whose turn read it holds its answer (see chat-links/service.ts). */
+  private noteReadIn(lane: Lane, requestId: string): void {
+    if (!lane.turn || lane.turn.id === requestId) return;
+    this.readIn.set(requestId, lane.turn.id);
+    this.forgetOldest(this.readIn);
   }
 
   /**
@@ -1653,10 +1775,11 @@ export class AgentHost {
       this.emitAgent(body.requestId, from, 'denied', 'Too many requests waiting; try again when the current ones finish.', body.channel);
       return;
     }
-    lane.waiting.push({ from, body, ...(askTo ? { askTo } : {}) });
+    lane.waiting.push({ from, body, ...(askTo ? { askTo } : {}), ...(queueOnly && lane.followUps ? { afterRun: true } : {}) });
     // The prompt goes with it, so the queue can show (and you can edit) what's waiting.
     if (lane.current || lane.waiting.length > 1) this.emitAgent(body.requestId, from, 'queued', body.prompt, body.channel);
     void this.pump(lane);
+    if (this.store.getState().lowBandwidth) void this.lineUp(lane);
   }
 
   /**
@@ -1699,19 +1822,80 @@ export class AgentHost {
     return was && keysChangedNote(was, now);
   }
 
-  private sendFollowUp(lane: Lane, from: string, body: BodyOf<'agent_request'>): boolean {
+  /** Whether a message may go into the open run, which answered and waits on its background work. */
+  private joinsOpenRun(lane: Lane, from: string, body: BodyOf<'agent_request'>): boolean {
     // Another member's message gets a turn of its own, on their own account (BLG-1766).
     if (this.othersTurn(lane, body.requestId)) return false;
     // What you allowed is one request: it runs alone, and nothing that came after joins it.
     if (lane.runAllowed || this.allowedRuns.has(`${from}:${body.requestId}`)) return false;
     // A request for one of your projects runs in that project's folder, so it never joins a run elsewhere.
     if (!lane.followUps || lane.runFrom !== from || lane.runAgent !== this.agentOf(from, body) || body.plan || body.project || this.missesPlanTools(lane, from, body.channel) || this.missesKeys(lane, from, body.channel)) return false;
+    return true;
+  }
+
+  /**
+   * On a slow link a message for an open run waits as one that starts a run does: for your word on a large
+   * chat, and for a slot when the run gave its own back. The run may close meanwhile: the message is in line
+   * already, and starts the next one.
+   */
+  private async lineUp(lane: Lane): Promise<void> {
+    const open = (): boolean => lane.followUps !== undefined && !this.quitting;
+    if (lane.liningUp || !open()) return;
+    lane.liningUp = true;
+    try {
+      while (open()) {
+        const head = lane.held ? undefined : this.nextForOpenRun(lane);
+        const sizing = this.sizeWait(lane, head);
+        if (!head || sizing) this.leaveLine(lane);
+        if (!head) break;
+        const inLine = !sizing && this.store.getState().lowBandwidth && !head.urgent && lane.hold?.over;
+        if (sizing || (inLine && !this.firstInLine(lane))) {
+          if (!sizing) this.noteSlotWait(lane, head, { running: this.slots.running, limit: 1, why: SLOW_LINK_WAIT });
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
+        }
+        this.leaveLine(lane);
+        lane.slotNoted = undefined;
+        lane.sizeAsk = undefined;
+        const at = lane.waiting.indexOf(head);
+        lane.waiting.splice(at, 1);
+        if (this.sendFollowUp(lane, head.from, head.body, true)) continue;
+        lane.waiting.splice(at, 0, head);
+        break;
+      }
+    } finally {
+      lane.liningUp = false;
+    }
+  }
+
+  /** The first message in line that may go into the open run. */
+  private nextForOpenRun(lane: Lane): Waiting | undefined {
+    return lane.waiting.find((w) => goesNow(w) && !w.compact && !w.afterRun && this.joinsOpenRun(lane, w.from, w.body));
+  }
+
+  /** A turn starts in the open run: on a slow link it has a slot again. */
+  private takeAgain(lane: Lane): void {
+    if (this.store.getState().lowBandwidth) lane.hold?.again();
+  }
+
+  /** A later message's turn in the open run ended: the slot goes back, unless another turn or its agents still use the link. */
+  private giveBack(lane: Lane): void {
+    if (lane.followUps && !lane.openTurns?.size && !(lane.agentsLeft && this.store.getState().lowBandwidth)) lane.hold?.release();
+  }
+
+  /** `cleared`: it waited its turn already (see lineUp). */
+  private sendFollowUp(lane: Lane, from: string, body: BodyOf<'agent_request'>, cleared = false): boolean {
+    if (!lane.followUps || !this.joinsOpenRun(lane, from, body)) return false;
+    // In line on a slow link: what came first goes first.
+    const inLine = this.store.getState().lowBandwidth && !cleared && !body.urgent;
+    if (inLine && (this.nextForOpenRun(lane)?.body.requestId ?? body.requestId) !== body.requestId) return false;
     // Claude went on working (a background job reported back): it isn't between turns, so the
     // message goes into the turn it's on, read at its next step, like a steer (urgent: see rush).
     const steer = lane.steer;
     if (steer?.status && !steer.status().between) return !body.urgent && this.steerIn(lane, { from, body }, steer);
+    if (inLine) return false;
     const emit =(event: BodyOf<'agent_event'>['event'], text = ''): void => {
-      if (event === 'done' || event === 'error') openTurns?.delete(body.requestId);
+      if ((event === 'done' || event === 'error') && openTurns?.delete(body.requestId)) this.giveBack(lane);
       this.emitAgent(body.requestId, from, event, text, body.channel);
     };
     const openTurns = lane.openTurns;
@@ -1728,7 +1912,10 @@ export class AgentHost {
         this.putStep(body.requestId, record, lane.runCwd, body.channel);
       },
       // Sent close behind another, Claude Code may answer both in one turn.
-      onFolded: () => emit('done', STEERED_IN),
+      onFolded: () => {
+        this.noteReadIn(lane, body.requestId);
+        emit('done', STEERED_IN);
+      },
       onDone: (final) => {
         this.steps.flush(runKey(body.requestId));
         emit('done', final || '(done)');
@@ -1745,8 +1932,9 @@ export class AgentHost {
       }
       if (lane.turn) lane.turn.id = body.requestId;
       openTurns?.set(body.requestId, (reason) => emit('error', reason));
+      this.takeAgain(lane);
       emit('started');
-    }
+    } else this.untell(body);
     return sent;
   }
 
@@ -1763,7 +1951,7 @@ export class AgentHost {
     const openTurns = lane.openTurns;
     const settled = (): void => {
       lane.steered?.delete(body.requestId);
-      openTurns?.delete(body.requestId);
+      if (openTurns?.delete(body.requestId)) this.giveBack(lane);
     };
     return {
       prompt: this.promptOf(body, from, lane.sent, lane.pastes),
@@ -1786,12 +1974,14 @@ export class AgentHost {
           settled();
           emit('error', reason);
         });
+        this.takeAgain(lane);
         emit('started');
       },
       // Read: the message's card says so (it was "sent, not read yet" till now: see steerIn).
       onFolded: () => {
         read = true;
         settled();
+        this.noteReadIn(lane, body.requestId);
         emit('done', STEERED_IN);
       },
       onDone: (final) => {
@@ -1815,7 +2005,10 @@ export class AgentHost {
   private steerIn(lane: Lane, item: Waiting, steer: Steer): boolean {
     if (this.othersTurn(lane, item.body.requestId)) return false;
     const followUp = this.followUp(lane, item);
-    if (!steer(followUp)) return false;
+    if (!steer(followUp)) {
+      this.untell(item.body);
+      return false;
+    }
     this.joinsRun(lane, item.body);
     this.raiseHop(lane, item.body);
     (lane.steered ??= new Map()).set(item.body.requestId, { followUp, item });
@@ -1896,8 +2089,37 @@ export class AgentHost {
     }
     lane.steered.delete(requestId);
     const { from, body } = entry.item;
+    this.untell(body);
     this.emitAgent(requestId, from, 'error', TAKEN_BACK, body.channel);
     return { cancelled: true, prompt: body.prompt };
+  }
+
+  /**
+   * Stop one background command of the run in `channel` (its row's id): the other commands, the
+   * sub-agents and the conversation go on, and the agent hears in its next turn that you stopped it.
+   * `stopped` false: there was nothing to stop any more (it ended, or a click before this one stops it).
+   */
+  async stopBackground(channel: string, id: string): Promise<{ stopped: boolean }> {
+    const stop = this.lanes.get(channel)?.steer?.stopBackground;
+    if (!stop) return { stopped: false };
+    const title = this.store.getState().log.flatMap((l) => (l.type === 'agent' && l.channel === channel ? l.subagents : [])).find((x) => x.id === id)?.title;
+    const stopped = await stop(id);
+    if (stopped) this.tellNext(channel, stoppedByHandText(title ?? 'a background command'));
+    return { stopped };
+  }
+
+  /** What stopped in `channel` without its agent: told to it once, with the next message there. */
+  private tellNext(channel: string, said: string): void {
+    const before = this.shellsStoppedNote.get(channel);
+    this.shellsStoppedNote.set(channel, before ? `${before} ${said}` : said);
+  }
+
+  /** The agent never read this message: what was told with it (see tellNext) goes with the next one. */
+  private untell({ channel, requestId }: BodyOf<'agent_request'>): void {
+    const told = this.toldWith.get(channel);
+    if (told?.request !== requestId) return;
+    this.toldWith.delete(channel);
+    this.tellNext(channel, told.said);
   }
 
   private async pump(lane: Lane): Promise<void> {
@@ -1906,16 +2128,26 @@ export class AgentHost {
     try {
       // Nearly full (after the last run, or before the next message): compact first, between turns.
       for (;;) {
-        const auto = this.compactor.due(lane.channel) && !this.noCompact(lane.channel);
+        // A large chat you didn't want to send on a slow link: compacting would send it too.
+        const auto = this.compactor.due(lane.channel) && !this.noCompact(lane.channel) && !(this.store.getState().lowBandwidth && lane.waiting.some((w) => w.notNow));
         if (this.quitting) break;
-        const head = auto || lane.held ? undefined : lane.waiting[0];
+        const head = auto || lane.held ? undefined : nextOf(lane);
+        // Before the line may be empty: a question about a message that was taken out of it goes too.
+        const sizing = this.sizeWait(lane, lane.held ? undefined : nextOf(lane));
         if (!auto && !head) break;
         // Whose message it is decides what it runs with (a factory's chat, BLG-1766): before the queue reads that.
         this.beginTurn(lane, head);
         // A plan's own conversation (its head Claude, the orchestrator) never waits for a slot behind
         // the task runs it started: you can always talk to it, and stop or redirect them from there.
         // Nor does a message you steer: you asked for it now.
-        const free = this.isPlanHome(lane.channel) || Boolean(head?.urgent);
+        // On a slow link the head waits in line too: only your Start now goes past it.
+        const free = Boolean(head?.urgent) || (this.isPlanHome(lane.channel) && !this.store.getState().lowBandwidth);
+        if (sizing) {
+          // Nobody waits behind a question.
+          this.leaveLine(lane);
+          await new Promise((r) => setTimeout(r, 200));
+          continue;
+        }
         const wait = free ? undefined : this.slotWait(lane, head);
         if (wait) {
           // It stays in line meanwhile (so you can still steer, edit or drop it), and its card says why it waits.
@@ -1924,35 +2156,32 @@ export class AgentHost {
           continue;
         }
         lane.slotNoted = undefined;
-        const next = head ? lane.waiting.shift() : undefined;
-        let holds = !free;
-        if (holds) this.running++;
+        this.leaveLine(lane);
+        const next = head;
+        if (head) lane.waiting = lane.waiting.filter((w) => w !== head);
+        lane.sizeAsk = undefined;
+        const hold = this.slots.take(free);
         // Started by hand past the limit, it still runs on the factory: its queue counts it, and it's out of line.
-        const leaveQueue = holds || head?.urgent ? this.factoryQueue?.start(lane.channel) : undefined;
+        const leaveQueue = !free || head?.urgent ? this.factoryQueue?.start(lane.channel) : undefined;
         // A run that answered and only waits on its background agents gives its slot back (see runAgent).
         const release = (): void => {
-          if (holds) this.running--;
+          hold.release();
           leaveQueue?.();
-          holds = false;
         };
         try {
           await this.lookBefore?.(lane.channel).catch(() => undefined);
           // A side question asked meanwhile had the chat's pick for a moment.
           this.beginTurn(lane, next);
           if (!next || next.compact) await this.runCompaction(lane, auto, next?.body.prompt);
-          else await this.runAgent(next.from, next.body, lane, next.askTo, release).catch((err: unknown) => this.system(`Agent run failed: ${errorText(err)}`, 'error'));
+          else await this.runAgent(next.from, next.body, lane, next.askTo, release, hold, next.resumes).catch((err: unknown) => this.system(`Agent run failed: ${errorText(err)}`, 'error'));
         } finally {
           release();
         }
       }
     } finally {
+      this.leaveLine(lane);
       lane.pumping = false;
     }
-  }
-
-  /** How many conversations your Claude may work in at once (Settings › Agent). */
-  private slotLimit(): number {
-    return clampParallelRuns(this.store.getState().prefs.parallelRuns);
   }
 
   /**
@@ -1960,11 +2189,95 @@ export class AgentHost {
    * limits it learns, and who goes next: factory/queue.ts); elsewhere prefs.parallelRuns.
    */
   private slotWait(lane: Lane, head: Waiting | undefined): SlotWait | undefined {
+    if (this.store.getState().lowBandwidth && !this.firstInLine(lane)) return { running: this.slots.running, limit: 1, why: SLOW_LINK_WAIT };
     if (this.factoryQueue) {
       const said = this.factoryQueue.admit(lane.channel, head?.from);
+      // The factory's own reason to wait: others may go meanwhile.
+      if (!said.go) this.leaveLine(lane);
       return said.go ? undefined : { running: said.running, limit: said.limit, why: said.why };
     }
-    return this.running >= this.slotLimit() ? { running: this.running, limit: this.slotLimit() } : undefined;
+    return this.slots.full ? { running: this.slots.running, limit: this.slots.max } : undefined;
+  }
+
+  /** Takes a place in line, and says whether a slot is free and it is this one's turn. */
+  private firstInLine(lane: Lane): boolean {
+    if (!this.line.includes(lane)) this.line.push(lane);
+    return !this.slots.full && this.line[0] === lane;
+  }
+
+  private leaveLine(lane: Lane): void {
+    const at = this.line.indexOf(lane);
+    if (at >= 0) this.line.splice(at, 1);
+  }
+
+  /**
+   * On a slow link, whether a lane's first message waits for your word on its chat's size. Not asked again
+   * once you said Send there while the mode is on, and only about what you sent from a screen: nobody is there to
+   * answer for a sentinel, a plan or Autopilot. Start now goes past it; Not now keeps that message in line
+   * until the mode ends.
+   */
+  private sizeWait(lane: Lane, head: Waiting | undefined): boolean {
+    const state = this.store.getState();
+    if (!state.lowBandwidth) this.sizeAgreed.clear();
+    const request = head?.body.requestId;
+    const asks = state.lowBandwidth && head && !head.urgent && !head.resumes && head.from === this.selfId && (head.compact || this.yourRequests.has(head.body.requestId)) && !this.sizeAgreed.has(lane.channel) && !autopilotIn(state, lane.channel) && !this.deps.nobodyAt?.(lane.channel);
+    if (!asks || !request || lane.sizeAsk?.request !== request) {
+      if (lane.sizeAsk?.qid) this.deps.questions.withdraw(lane.sizeAsk.qid);
+      lane.sizeAsk = undefined;
+      if (!asks || !request) return false;
+      const ask = (lane.sizeAsk = { request });
+      void this.sizeOf(lane.channel).then((tokens) => lane.sizeAsk === ask && this.askSize(lane, head, tokens));
+    }
+    return !lane.sizeAsk.fine;
+  }
+
+  private askSize(lane: Lane, head: Waiting, tokens: number | undefined): void {
+    const request = head.body.requestId;
+    if (tokens === undefined || !isLargeChat(tokens)) {
+      lane.sizeAsk = { request, fine: true };
+      return;
+    }
+    const qid = randomUUID();
+    lane.sizeAsk = { request, qid };
+    this.deps.questions.pose(qid, lane.channel, largeChatQuestion(tokens), (answer) => {
+      if (lane.sizeAsk?.qid !== qid) return;
+      lane.sizeAsk = undefined;
+      if (largeChatConfirmed(answer)) {
+        this.sizeAgreed.add(lane.channel);
+        lane.waiting = lane.waiting.map(({ notNow: _, ...w }) => w);
+      }
+      else if (head.compact) lane.waiting = lane.waiting.filter((w) => w.body.requestId !== request);
+      // The mode ended meanwhile: nothing would send it later.
+      else if (this.store.getState().lowBandwidth) {
+        lane.waiting = lane.waiting.map((w) => (w.body.requestId === request ? { ...w, notNow: true } : w));
+        this.noteSlotWait(lane, head, { running: this.slots.running, limit: 1, why: LARGE_CHAT_WAIT });
+      }
+    });
+  }
+
+  /** A conversation's size in tokens: as its last run said, else as its file does. */
+  private async sizeOf(channel: string): Promise<number | undefined> {
+    return this.compactor.size(channel) ?? (await this.deps.savedSize?.(channel).catch(() => undefined));
+  }
+
+  /**
+   * A run's connection failed and it sends everything again. On a slow link two large ones doing that
+   * keep each other from getting through, and an agent's retries can't be paused: the later one stops
+   * and goes back in line, under the same request. Once per request, and only while nothing it
+   * started runs (`idle`), so no work is cut.
+   */
+  private async retryLater(lane: Lane, run: AbortController, item: Waiting, idle: () => boolean): Promise<void> {
+    this.deps.connectionFailed?.(lane.channel);
+    if (!isLargeChat(await this.sizeOf(lane.channel)) || lane.current !== run || run.signal.aborted) return;
+    const another = [...this.lanes.values()].some((l) => l !== lane && l.retrying && l.current && !l.current.signal.aborted);
+    if (!this.store.getState().lowBandwidth || !another || this.wentLater.has(item.body.requestId) || lane.steered?.size || lane.openTurns?.size || !idle()) {
+      lane.retrying = true;
+      return;
+    }
+    this.wentLater.add(item.body.requestId);
+    if (this.wentLater.size > SEEN_REQUESTS) this.wentLater.delete(this.wentLater.values().next().value!);
+    lane.goesLater = item;
+    run.abort();
   }
 
   /** Another member's turn runs in this conversation: `requestId`'s message never joins it, as it would run on that member's account (BLG-1766). */
@@ -2174,7 +2487,7 @@ export class AgentHost {
     if (kind !== 'request') this.toolApprovals.set(id, channel);
     if (meta.call) this.callCards.add(id);
     if (meta.ownSetup) this.ownSetups.set(id, meta.ownSetup);
-    return new Promise((resolve) => {
+    return whileWaiting(() => new Promise((resolve) => {
       // Nobody should be stuck waiting forever on an approval you didn't see.
       const expiry = setTimeout(() => {
         // Said apart from a no: nobody answered, so nobody declined (BLG-1227).
@@ -2192,11 +2505,11 @@ export class AgentHost {
         resolve(answer);
       });
       this.store.dispatch({ type: 'approval_add', approval: { id, kind, title, detail, askedAt: Date.now(), timeoutMs: this.approvalTimeoutMs, ...(peer && peer !== this.selfId ? { peer } : {}), ...(meta.task ? { task: meta.task } : {}), ...(meta.project ? { project: meta.project } : {}), ...(meta.once ? { once: true } : {}), ...(meta.why ? { why: meta.why } : {}), ...(meta.brief ? { brief: meta.brief } : {}), ...(meta.whole ? { whole: true } : {}), ...(meta.ownSetup ? { ownSetup: true } : {}), ...(meta.asker ? { asker: meta.asker } : {}), ...(meta.transfer ? { transfer: meta.transfer } : {}), ...(meta.words ? { words: meta.words } : {}), ...(meta.factory ? { factory: meta.factory } : {}), ...(meta.message ? { message: true } : {}), ...(meta.mirror ? { mirror: meta.mirror } : {}), ...(channel !== 'room' ? { channel } : {}) } });
-    });
+    }));
   }
 
   /** `release`: gives back this run's slot for working at once, when it only waits on background agents. */
-  private async runAgent(from: string, body: BodyOf<'agent_request'>, lane: Lane, askTo = from, release?: () => void): Promise<void> {
+  private async runAgent(from: string, body: BodyOf<'agent_request'>, lane: Lane, askTo = from, release: () => void, hold: RunHold, resumes?: Waiting['resumes']): Promise<void> {
     // The agent's own terminal has this conversation (BLG-534): two at once would split it in two.
     if (this.deps.terminalDriving?.(body.channel)) return this.emitAgent(body.requestId, from, 'error', TERMINAL_DRIVING, body.channel);
     // A room ask that named another of your agents (BLG-520) runs on that one's backend, with its model.
@@ -2230,6 +2543,8 @@ export class AgentHost {
     lane.turn = turn;
     const openTurns = new Map<string, (reason: string) => void>();
     lane.openTurns = openTurns;
+    lane.hold = hold;
+    lane.agentsLeft = undefined;
     /** Why the run ended, when it didn't answer: a later message's turn still open in it ends the same way. */
     let endedWith: string | undefined;
     /** An unattended item's run (BLG-1541), why it was stopped as stuck, and its no-progress check. */
@@ -2312,6 +2627,11 @@ export class AgentHost {
     /** This run's own tool calls still running, and its last one (see cutStepOf). */
     const openTools = new Set<string>();
     let lastTool: StepRecord | undefined;
+    /** Its sub-agents and background commands still working, and whether it did anything yet (see retryLater). */
+    const subs = new Set<string>();
+    let worked = resumes === 'on';
+    /** The folder this run's shell is in, as its commands left it. */
+    let shellDir: string | undefined;
     // The last run here was cut off mid tool call (or Beluga restarted under it): the agent hears why first.
     const cutBefore = this.cutBefore(lane, body);
     /** Background commands its time limit stopped (B2-161): said in the chat when it ends, and to the agent next turn. */
@@ -2356,7 +2676,7 @@ export class AgentHost {
       // folder's chat too (BLG-626): the board is Beluga's, not a file there, so the folder stays read-only.
       // A plan's own conversation too, for tasks outside the plan. Not while syncing main. A
       // milestone's checker gets only what its check asks of it: reading the tasks and ticking what
-      // it checked (task_get, task_list, task_brief_edit, task_attach_proof; board-tools.ts CHECK_TOOLS).
+      // it checked (task_get, task_list, task_brief_edit; board-tools.ts CHECK_TOOLS).
       const planFirst = body.plan && !planHome;
       // Sentinels (your own runs): a sentinel run's Claude step gets its brief, and the task tools (it makes tasks).
       const sentinel = from === this.selfId && !place?.syncMain ? this.deps.sentinel?.(body.channel, from, this.requestMembers.get(body.requestId), body.requestId) : undefined;
@@ -2410,6 +2730,8 @@ export class AgentHost {
       // Not a guest's run, an Ask chat's or one syncing main.
       const shareOps = place?.syncMain || mac?.ask || (from !== this.selfId && this.deps.isGuest?.(from)) ? undefined : this.deps.shareFolders?.();
       const shareTools = shareOps ? shareToolsFor(shareOps, { owner: yours && !sentinel?.inRun && !sentinel?.unasked, confirm: async (title, detail) => (await this.askTool(external ?? from, title, detail, body.channel, { once: true })) !== 'no' }) : undefined;
+      // Your plugins: runs you asked for only, never a friend's, a guest's, an external agent's or a factory member's.
+      const pluginTools = from === this.selfId && !external && !sentinel?.inRun && !sentinel?.unasked && !onlyLooks && !place?.syncMain && !mac?.ask && !acts.member ? this.deps.pluginTools?.() : undefined;
       // A sentinel's run gets them as it gets task_start (Work or Ship), for the sentinel's own chat: the run ends, the chat stays.
       const threaded = from === this.selfId && !external && this.store.getState().prefs.agentThreads && !root && !place?.syncMain && !initiative;
       const threadTools = !threaded || onlyLooks ? undefined : !sentinel?.inRun ? this.deps.threads?.(body.channel, () => acts.member, view, mark ? { hereOnly: true } : undefined) : starts ? this.deps.threads?.(starts.channel, () => acts.member, view, { inRun: true, hereOnly: true }) : undefined;
@@ -2475,7 +2797,7 @@ export class AgentHost {
       lane.liveVars = undefined;
       // A suggested next message (BLG-1799): only after what you sent from a screen, where you may answer from the box.
       const suggests = yours && !external && !body.viaAgent && !body.origin && !night && !sentinel?.inRun && !localRun && !place?.syncMain && this.suggestsIn(body.channel, body.requestId);
-      const final = await Promise.race([gone, exited, outsideYourHand(() => this.asActing(acts, own, () => agent.run(scoped({
+      const final = await Promise.race([gone, exited, outsideYourHand(() => this.asActing(acts, own, () => inTurn(hold, () => agent.run(scoped({
         ...(scratch ? { scratchDir: scratch } : {}),
         ...this.links.linkOf(body.channel),
         ...(board?.tools ? { board: board.tools, ...(checking ? { boardCheckOnly: true } : {}) } : {}),
@@ -2497,13 +2819,14 @@ export class AgentHost {
         ...(previewTools ? { previewTools } : {}),
         ...this.writingOf(),
         ...(shareTools ? { shareTools } : {}),
+        ...(pluginTools ? { pluginTools } : {}),
         ...(appTools ? { appTools } : {}),
         ...(sentinel ? { sentinelTools: sentinel.tools, sentinelBrief: sentinel.brief, ...(sentinel.inRun ? { sentinelRun: true } : {}), ...(sentinel.dashboard ? { dashboardTools: sentinel.dashboard } : {}) } : {}),
         ...(toolboxTools ? { toolboxTools } : {}),
         ...(promptTools ? { promptTools } : {}),
         ...(skillTools ? { skillTools } : {}),
         // What MCP Apps here said for the model: your own runs only, wrapped as data (apps are third-party).
-        prompt: withAppContext((cutBefore ? midStepNote(cutBefore) : '') + this.promptOf(body, from, lane.sent, lane.pastes) + (allowed ? `\n\n${scopeNote(allowed, this.nameOf(this.selfId), requesterName)}` : '') + (night ? `\n\n${night.brief}` : ''), from === this.selfId ? (this.deps.appContext?.(body.channel) ?? []) : []),
+        prompt: withAppContext((cutBefore ? midStepNote(cutBefore) : '') + this.promptOf(resumes === 'on' ? { ...body, prompt: CONTINUE_PROMPT } : body, from, lane.sent, lane.pastes) + (allowed ? `\n\n${scopeNote(allowed, this.nameOf(this.selfId), requesterName)}` : '') + (night ? `\n\n${night.brief}` : ''), from === this.selfId ? (this.deps.appContext?.(body.channel) ?? []) : []),
         ...this.promptIdOf(body),
         requesterName: this.askerOf(body, from),
         viaAgent: body.viaAgent,
@@ -2522,6 +2845,11 @@ export class AgentHost {
           if (kind === 'tool') moves.noteTool();
           // It went on after the move and was refused: what it makes of that is not the result.
           if (kind === 'text' && moves.muted) return;
+          if (kind === 'text' || kind === 'tool') {
+            worked = true;
+            if (lane.current === controller) lane.retrying = undefined;
+          }
+          if (kind === 'sub') noteSub(subs, text);
           this.compactor.observe(body.channel, kind, text);
           this.emitAgent(body.requestId, from, kind, text, body.channel);
         },
@@ -2535,6 +2863,14 @@ export class AgentHost {
           // A worktree it makes by hand (a milestone check's temporary one) is this conversation's own (BLG-1377).
           if (record.tool === 'Bash' && typeof record.input?.command === 'string' && record.input.command.includes('worktree add')) {
             this.deps.workspaces?.noteMadeWorktrees(body.channel, worktreeAddTargets(record.input.command, place?.cwd ?? ''));
+          }
+          // An existing pull request it reviews, checks out or merges, once the command went through (BLG-1964).
+          if (record.tool === 'Bash' && record.status === 'done' && typeof record.input?.command === 'string') {
+            const at = typeof record.input.cwd === 'string' ? path.resolve(place?.cwd ?? '', record.input.cwd) : record.parent ? (place?.cwd ?? '') : (shellDir ?? place?.cwd ?? '');
+            const found = prTouches(record.input.command, at);
+            // The shell stays where a command left it, unless Claude Code says it put it back.
+            if (!record.parent) shellDir = /Shell cwd was reset/.test(record.output ?? '') ? undefined : found.cwd;
+            this.deps.workspaces?.notePrWork(body.channel, found.touches);
           }
           if (record.tool && !record.parent) {
             if (record.status === 'running') openTools.add(record.id);
@@ -2555,11 +2891,11 @@ export class AgentHost {
         // An initiative's chat: a message goes out only as a draft the user sent from its outbox (that Send was the approval).
         ...(initiative ? { vetTool: initiative.vetTool } : {}),
         // Unattended: what its night run didn't refuse runs without asking (as Full Autopilot).
-        canUseTool: night || allowed ? async () => !allowed || this.trustIn(from).level !== 'blocked' : (toolName, input) => (initiative?.preApproved(toolName, input) ? Promise.resolve(true) : this.authorizeTool(external ?? from, requesterName, toolName, input, body.channel, place?.cwd)),
+        canUseTool: night || allowed ? async () => !allowed || this.trustIn(from).level !== 'blocked' : (toolName, input) => (initiative?.preApproved(toolName, input) ? Promise.resolve(true) : inTurn(hold, () => this.authorizeTool(external ?? from, requesterName, toolName, input, body.channel, place?.cwd))),
         // A Plastic task: a file someone else holds locked is refused before it's written, and a lockable one is checked out (B22-94).
         ...(place?.plasticTask ? { beforeTool: writeLockGate(runCm, place.cwd, place.plasticTask.branch) } : {}),
         // Only your own Claude may ask for a .env file; for anyone else it stays refused.
-        ...(yours ? { canUseSecret: (toolName: string, input: Record<string, unknown>) => this.authorizeSecret(toolName, input, body.channel, place?.cwd, external) } : {}),
+        ...(yours ? { canUseSecret: (toolName: string, input: Record<string, unknown>) => inTurn(hold, () => this.authorizeSecret(toolName, input, body.channel, place?.cwd, external)) } : {}),
         ...(lane.pastes ? { pastes: lane.pastes } : {}),
         // A whale run's conversation: its own steps' outputs, for you alone.
         ...(yours && sentinel?.stepFolder ? { stepFolder: sentinel.stepFolder } : {}),
@@ -2568,7 +2904,7 @@ export class AgentHost {
         // "My agent asks before commands": a runtime that doesn't ask per command on its own (Codex) asks for each.
         ...(from === this.selfId && this.store.getState().prefs.selfApproval === 'ask' ? { askBeforeCommands: true } : {}),
         ...withNight(night, this.chatRunGates(body.channel, external ? this.externalRunGates(external) : allowed ? { vetTool: (tool, input) => this.vetAllowed(from, allowed, tool, input, place?.cwd) } : {}, { canStart: Boolean(board?.tools) && !onlyLooks && (!sentinel?.inRun || Boolean(starts)), ...(from !== this.selfId ? { askedBy: requesterName } : {}) }), yours ? sentinel?.whaleFolder : undefined),
-        askUser: allowed?.changes ? async () => ({ kind: 'skip' }) : night ? async (question) => night!.question(question) : this.deps.nobodyAt?.(body.channel) ? async (question) => nobodyAnswers(question) : (question) => this.deps.questions.ask(askTo, body.requestId, body.channel, question),
+        askUser: allowed?.changes ? async () => ({ kind: 'skip' }) : night ? async (question) => night!.question(question) : this.deps.nobodyAt?.(body.channel) ? async (question) => nobodyAnswers(question) : (question) => hold.whileWaiting(() => this.deps.questions.ask(askTo, body.requestId, body.channel, question)),
         // Commands only you can run go on a card with Run on your own screen (run_for_me).
         ...(yours && askTo === this.selfId && !this.deps.nobodyAt?.(body.channel) ? { runCards: true } : {}),
         plan: body.plan,
@@ -2586,12 +2922,20 @@ export class AgentHost {
         onSteer: (steer) => {
           if (lane.current === controller && !moves.over) lane.steer = steer;
         },
-        onFollowUps: (send) => {
+        onFollowUps: (send, agents) => {
           if (lane.current !== controller || moves.over) return;
+          const opened = !lane.followUps;
           lane.followUps = send;
-          if (send) release?.();
+          lane.agentsLeft = agents;
+          if (!send) return;
+          // On a slow link a later message's turn and its background agents still use the link: it keeps its slot.
+          if (!this.store.getState().lowBandwidth || (!agents && !openTurns.size)) release();
+          else this.takeAgain(lane);
+          // Offered again, as its agents started or ended: only the slot changes.
+          if (!opened) return;
           // Anything that queued up behind this run from the same person can go in now.
-          if (send) lane.waiting = lane.waiting.filter((w) => !this.sendFollowUp(lane, w.from, w.body));
+          lane.waiting = lane.waiting.filter((w) => w.notNow || !this.sendFollowUp(lane, w.from, w.body));
+          void this.lineUp(lane);
         },
         ...(routed ? { model: routed.model, effort: place?.effort ?? routed.effort, routing: routed.routing } : this.modelFor(place?.model, place?.agent ?? named, place?.effort)),
         // A factory item on a local model: that model, on its endpoint (agent/runtime/local.ts).
@@ -2623,8 +2967,11 @@ export class AgentHost {
         onLiveVars: () => {
           if (lane.current === controller) lane.liveVars = true;
         },
+        onConnectionRetry: () => {
+          if (!night) void this.retryLater(lane, controller, { from, body, ...(askTo !== from ? { askTo } : {}), resumes: worked ? 'on' : 'again' }, () => !openTools.size && !subs.size && !lane.followUps);
+        },
         ...this.compactor.threshold(),
-      }))))]);
+      })))))]);
       if (controller.signal.aborted) throw new Error('aborted');
       // No answer, its last tool call cut off by something Beluga didn't do (Claude Code, the OS): said as such, never a finished turn.
       const cut = !moves.over && !final?.trim() && lastTool?.status === 'error' && /\binterrupted\b/i.test(lastTool.output ?? '') ? UNKNOWN_CUT : undefined;
@@ -2632,6 +2979,12 @@ export class AgentHost {
       this.emitAgent(body.requestId, from, cut ? 'error' : 'done', cut ? midStepStop(cut) : moves.answer(final) || '(done)', body.channel);
       await night?.end({ ok: !cut, ...(cut ? { why: cut } : {}) }).catch(() => undefined);
     } catch (err) {
+      const later = lane.goesLater;
+      if (later?.body.requestId === body.requestId && !lane.stopping && !lane.interruptedBy) {
+        lane.waiting.unshift(later);
+        this.emitAgent(body.requestId, from, 'queued', body.prompt, body.channel, { running: this.slots.running, limit: 1, why: SLOW_LINK_WAIT });
+        return;
+      }
       // The chat has its worktree, and nobody stopped the run: the turn did its part, however it ended.
       const moved = lane.stopping || lane.interruptedBy ? undefined : moves.over;
       if (moved) {
@@ -2651,6 +3004,7 @@ export class AgentHost {
       lane.stopping = undefined;
       // Failed on its own (not stopped): what queued behind it waits for Continue, not to fail the same way.
       const failure = decodeFailure(reason);
+      if (failure?.kind === 'network') this.deps.connectionFailed?.(body.channel);
       if (failure && failure.kind !== 'stopped' && lane.waiting.some((w) => !w.compact)) lane.held = true;
       this.emitAgent(body.requestId, from, 'error', reason, body.channel);
       endedWith = reason;
@@ -2661,12 +3015,13 @@ export class AgentHost {
       clearInterval(nightIdle);
       clearTimeout(movedLate);
       ended = true;
-      this.remoteRequests.delete(body.requestId);
+      if (!lane.goesLater) this.remoteRequests.delete(body.requestId);
       // A later message's turn the run started and never answered (Stop during it, a crash): its card ends with the run, not "working" for ever.
       const left = [...openTurns.values()];
       openTurns.clear();
       for (const end of left) end(endedWith ?? RUN_ENDED_FIRST);
       if (lane.openTurns === openTurns) lane.openTurns = undefined;
+      if (lane.hold === hold) lane.hold = undefined;
       if (lane.current === controller) {
         lane.current = undefined;
         lane.runAgent = undefined;
@@ -2680,7 +3035,9 @@ export class AgentHost {
         lane.onInitiativeStep = undefined;
         lane.runKeys = undefined;
         lane.liveVars = undefined;
+        lane.retrying = undefined;
       }
+      lane.goesLater = undefined;
       lane.interruptedBy = undefined; // never carry an interrupt label into the next run
       lane.interruptNote = undefined;
       lane.stopping = undefined;
@@ -2697,7 +3054,7 @@ export class AgentHost {
         const said = stoppedShellsText(shellsStopped);
         // Not an info line: those stay on the Mac, and this one is news on the phone too.
         this.store.dispatch({ type: 'system', channel: body.channel, level: 'warn', text: said });
-        this.shellsStoppedNote.set(body.channel, said);
+        this.tellNext(body.channel, said);
       }
       if (!lane.current) this.wakeIdle(body.channel);
       void this.deps.refreshUsage();
@@ -2797,9 +3154,11 @@ export class AgentHost {
     const requestId = randomUUID();
     const requesterName = peerName(this.store.getState(), this.selfId);
     this.deps.questions.track(requestId, this.selfId, channel);
+    const hold = await this.slots.enter(input.signal);
+    if (!hold) throw new Error('aborted');
     let tokens = 0;
     const honcho = await this.honchoFor(channel, opts.place?.cwd, input.prompt);
-    const text = await backend.run({
+    const text = await inTurn(hold, async () => backend.run({
       requesterName,
       viaAgent: false,
       context: [],
@@ -2815,14 +3174,19 @@ export class AgentHost {
         if (kind === 'usage') tokens += usageTokens(payload);
       },
       onFileTouched: (abs) => this.announceAgentFocus(abs),
-      canUseTool: (toolName, toolInput) => this.authorizeTool(this.selfId, requesterName, toolName, toolInput, channel, opts.place?.cwd),
-      askUser: (question) => this.deps.questions.ask(this.selfId, requestId, channel, question),
+      canUseTool: (toolName, toolInput) => inTurn(hold, () => this.authorizeTool(this.selfId, requesterName, toolName, toolInput, channel, opts.place?.cwd)),
+      askUser: (question) => hold.whileWaiting(() => this.deps.questions.ask(this.selfId, requestId, channel, question)),
       runCards: true,
       ...(opts.defaultModel ? this.modelFor(opts.place?.model, opts.place?.agent, opts.place?.effort) : {}),
       // A dialogue's turn is your agents talking: Chrome asks you first.
       ...this.chromeFor({ from: this.selfId, guest: false, automatic: true, channel, ...(opts.place?.cwd ? { dir: opts.place.cwd } : {}), who: 'Your agent (in a dialogue)' }),
-    });
+    })).finally(() => hold.release());
     return { text, tokens };
+  }
+
+  /** A slot for a run beside the conversations (a friend's request): waited for on a slow link. */
+  enterSlot(signal: AbortSignal): Promise<RunHold | undefined> {
+    return this.slots.enter(signal);
   }
 
   /** Honcho's picture of you and its question tool (BLG-101), when Honcho is on: never a friend's run. */
@@ -3380,6 +3744,7 @@ export class AgentHost {
     const carried = isSentinelChat(body.channel) ? (this.deps.sentinelPicks?.withCarry(body.channel, prompt, body.requestId) ?? prompt) : (this.deps.workspaces?.withCarry?.(body.channel, prompt, body.requestId) ?? prompt);
     const stopped = this.shellsStoppedNote.get(body.channel);
     this.shellsStoppedNote.delete(body.channel);
+    if (stopped) this.toldWith.set(body.channel, { request: body.requestId, said: stopped });
     const whole = stopped ? `[Beluga: an automatic notice. ${stopped}]\n\n${carried}` : carried;
     const note = from === this.selfId ? [this.notes.get(body.requestId), this.runNote?.(body.channel), this.keysNote(body.channel)].filter(Boolean).join('\n\n') : undefined;
     return this.links.finished(body, note ? `${whole}\n\n${note}` : whole);
@@ -3416,7 +3781,12 @@ export class AgentHost {
 export function stoppedShellsText(jobs: readonly string[]): string {
   const what = jobs.map((j) => `"${j.replace(/\s+/g, ' ').slice(0, 80)}"`).join(', ');
   const one = jobs.length === 1;
-  return `Beluga stopped ${one ? 'a background command' : `${jobs.length} background commands`} still running ${SHELL_LIMIT_MS / 60_000} minutes after the agent's last turn: ${what}. ${one ? 'Its result' : 'Their results'} will not come. Ask the agent to run ${one ? 'it' : 'them'} again in the foreground.`;
+  return `Beluga stopped ${one ? 'a background command' : `${jobs.length} background commands`} still running ${SHELL_LIMIT_MS / 3_600_000} hours after the agent's last turn: ${what}. ${one ? 'Its result' : 'Their results'} will not come. Ask the agent to run ${one ? 'it' : 'them'} again in shorter parts.`;
+}
+
+/** What the agent hears once you stopped one of its background commands by hand (see AgentHost.stopBackground). */
+export function stoppedByHandText(job: string): string {
+  return `The user stopped the background command "${job.replace(/\s+/g, ' ').slice(0, 80)}" by hand. It did not finish, and its result will not come. This is about that one, not one you started since.`;
 }
 
 /** A run's 'usage' event → the tokens it spent (input and output; cache reads are not new work). */

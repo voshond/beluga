@@ -3,6 +3,7 @@ import path from 'node:path';
 import { isSecretPath } from '../shares.js';
 import { redactSecrets } from '../../shared/steps.js';
 import { AGENT_SCRATCH_DIR, agentScratchName } from '../../shared/scratch-dir.js';
+import { soundMime } from '../../shared/typed-cells.js';
 import type { CcOutput, CcOutputFile } from './model.js';
 import { MAX_OUTPUTS, type OutputRef, outputKind } from './outputs.js';
 
@@ -32,7 +33,7 @@ const realOf = (p: string): string | undefined => {
 };
 
 /** Never shown: a secret, or Claude Code's own files, by the path given or where it really leads. */
-const off = (p: string, real: string): boolean => [p, real].some((x) => isSecretPath(x, real) || CLAUDE_OWN.test(x));
+export const neverShown = (p: string, real: string): boolean => [p, real].some((x) => isSecretPath(x, real) || CLAUDE_OWN.test(x));
 
 const MIME: Readonly<Record<string, string>> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 /** What the Mac's web view plays (BLG-100); a codec it lacks shows the fallback there. */
@@ -85,7 +86,7 @@ export function outputsOnDisk(refs: readonly OutputRef[], scratch?: { root: stri
   const out: CcOutput[] = [];
   for (const r of all.values()) {
     const real = realOf(r.path);
-    if (!real || off(r.path, real)) continue;
+    if (!real || neverShown(r.path, real)) continue;
     const st = statSync(real, { throwIfNoEntry: false });
     if (!st?.isFile()) continue;
     out.push({ path: r.path, how: r.how, kind: outputKind(r.path), size: st.size, mtime: Math.round(st.mtimeMs) });
@@ -109,7 +110,7 @@ function head(file: string, bytes: number): { buf: Buffer; size: number } | unde
 /** The end of a text file (secrets redacted by the caller), through a handle that never follows a link. */
 export function readTail(file: string, bytes: number): { text: string; size: number; mtime: number } | undefined {
   const real = realOf(file);
-  if (!real || off(file, real)) return undefined;
+  if (!real || neverShown(file, real)) return undefined;
   try {
     const fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -131,14 +132,14 @@ export function readTail(file: string, bytes: number): { text: string; size: num
 export function readOutput(o: CcOutput): CcOutputFile {
   try {
     const real = realOf(o.path);
-    if (!real || off(o.path, real)) return o;
+    if (!real || neverShown(o.path, real)) return o;
     if (o.kind === 'image') {
       const mime = MIME[path.extname(o.path).toLowerCase()];
       const got = mime && o.size <= MAX_IMAGE ? head(real, MAX_IMAGE + 1) : undefined;
       return got && got.size <= MAX_IMAGE ? { ...o, mime, data: got.buf.toString('base64') } : o;
     }
     if (o.kind === 'video') {
-      const mime = VIDEO_MIME[path.extname(o.path).toLowerCase()];
+      const mime = VIDEO_MIME[path.extname(o.path).toLowerCase()] ?? soundMime(o.path);
       const got = mime && o.size <= MAX_VIDEO ? head(real, MAX_VIDEO + 1) : undefined;
       return got && got.size <= MAX_VIDEO ? { ...o, mime, data: got.buf.toString('base64') } : o;
     }

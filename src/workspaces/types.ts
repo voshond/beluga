@@ -117,6 +117,16 @@ export interface RenameResult {
   readonly branchKept?: 'pushed' | 'plastic';
 }
 
+/** An existing pull request a chat's agent worked on, by its `number`, or an Actions `run` it started until that says which. */
+export interface ChatPrLink {
+  /** host/owner/repo */
+  readonly repo: string;
+  readonly number?: number;
+  readonly run?: number;
+  /** When it last worked on it. */
+  readonly at: number;
+}
+
 /** What we remember about a workspace between runs. */
 export interface WorkspaceRecord {
   readonly id: string;
@@ -151,6 +161,8 @@ export interface WorkspaceRecord {
   readonly dockerProjects?: readonly string[];
   /** Folders its agent made with `git worktree add` by hand (a milestone checker's temporary one): those worktrees are its own (`inChat`), wherever they are (BLG-1377). */
   readonly madeWorktrees?: readonly string[];
+  /** A chat: the existing pull requests its agent worked on, oldest first (core/chat-prs.ts). */
+  readonly chatPrs?: readonly ChatPrLink[];
   /** The conversation to resume in this workspace (its runtime's own id: see sessionRuntime). */
   readonly sessionId?: string;
   /** The runtime sessionId and forkFromSession belong to (unset: 'claude'); another runtime never resumes them. */
@@ -467,6 +479,8 @@ export interface ProjectGroup {
 /** A scratch project (workspaces/scratch-projects.ts): what it's for, when it was made, when it was archived (unused). */
 export interface ScratchInfo {
   readonly purpose?: string;
+  /** The chat it was made for: it goes with that chat (threads/family.ts scratchGoing). Unset: made before Beluga noted it. */
+  readonly chat?: string;
   readonly at: number;
   readonly archivedAt?: number;
   /** When Beluga last said it has work that isn't elsewhere, and what that work was then (scratchSweep says it again only when it changed). */

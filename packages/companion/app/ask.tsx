@@ -1,12 +1,12 @@
-import { Image } from 'expo-image';
 import { ProjectMark } from '../components/ProjectMark';
 import { router, useLocalSearchParams } from 'expo-router';
-import { ArrowUp, ChevronDown, Folder, ImagePlus, Laptop, MessageCircleQuestion, MessageSquare, Mic, Sparkles, Square, Workflow, X } from 'lucide-react-native';
+import { Activity, ArrowUp, Camera, ChevronDown, Folder, ImagePlus, Laptop, ListChecks, MessageCircleQuestion, MessageSquare, Mic, Sparkles, Square, Workflow, X } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, ScrollView, TextInput, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, useAnimatedStyle, withSpring } from 'react-native-reanimated';
 import { AgentChoice, type PickedAgent } from '../components/AgentChoice';
 import { RunsOnRow, runsOnOptions } from '../components/Computers';
+import { PhotoStrip } from '../components/Composer';
 import { convHref } from '../components/Conv';
 import { Options } from '../components/Options';
 import { Sheet } from '../components/Sheet';
@@ -16,7 +16,8 @@ import { useComputers, useView, useViewAt, useComputerWords } from '../lib/hooks
 import { kv } from '../lib/kv';
 import { type Call, calls } from '../lib/link/calls';
 import { type HomeView, type PeopleView, type Topic, type WorkView, isMacTopic } from '../lib/link/protocol';
-import { pickPhoto, upload } from '../lib/pick';
+import { MAX_PHOTOS } from '../lib/composer';
+import { type Photo, pickPhotos, upload, withPhotos } from '../lib/pick';
 import { sends } from '../lib/sends';
 import { store } from '../lib/store';
 import { appendSpoken } from '../lib/dictate';
@@ -25,7 +26,7 @@ import { useVoice, voiceAvailable } from '../lib/voice';
 import { VoiceButton, VoiceNote, VoiceStage, voiceActive } from '../components/Voice';
 
 /**
- * The Ask button's sheet: write, (attach a photo), send. Where it goes is one pill: tap it to
+ * The Ask button's sheet: write, (attach photos), send. Where it goes is one pill: tap it to
  * pick Your Mac (first, and the default: your Claude for the whole Mac), a project, an open
  * conversation, or a friend's Claude. The answer comes back into that conversation, which opens.
  *
@@ -55,7 +56,7 @@ const MODES: ReadonlyArray<{ mode: Mode; label: string; Icon: typeof Folder; ton
 
 export default function Ask() {
   const w = useComputerWords();
-  const params = useLocalSearchParams<{ friend?: string; topic?: string; text?: string; to?: string; how?: string }>();
+  const params = useLocalSearchParams<{ friend?: string; topic?: string; text?: string; to?: string; how?: string; voice?: string }>();
   // A start that didn't go gives its words back (and where they were going): from its screen, or left for here.
   const [back] = useState(() => (params.text !== undefined ? { text: params.text, target: params.to, how: params.how } : sends.draft));
   const [visible, setVisible] = useState(true);
@@ -75,11 +76,11 @@ export default function Ask() {
   // keyboard's lift was measured too early and the sheet stayed under the keyboard.
   const field = useRef<React.ComponentRef<typeof TextInput>>(null);
   useEffect(() => {
-    if (Platform.OS !== 'ios') return;
+    if (Platform.OS !== 'ios' || params.voice) return;
     const t = setTimeout(() => field.current?.focus(), 350);
     return () => clearTimeout(t);
   }, []);
-  const [photo, setPhoto] = useState<{ name: string; mime: string; b64: string; uri: string } | undefined>();
+  const [pics, setPics] = useState<readonly Photo[]>([]);
   const [picking, setPicking] = useState(false);
   const [mode, setMode] = useState<Mode>(() => MODES.find((m) => m.mode === back?.how)?.mode ?? 'question');
   // Who works an advanced plan's milestones and tasks (BLG-498): none is your default agent.
@@ -91,6 +92,10 @@ export default function Ask() {
   // Speaking (BLG-161): ■ puts the words in the box to edit; ↑ sends them as you said them, once written down.
   const said = useRef<(words: string) => void>(() => {});
   const voice = useVoice({ text: (words) => setText((t) => appendSpoken(t, words)), send: (words) => said.current(words) });
+  // Opened by the dock's microphone: it listens at once.
+  useEffect(() => {
+    if (params.voice && voiceAvailable()) voice.start();
+  }, []);
   const speaking = voice.view.phase === 'listening' || voice.view.phase === 'writing' || (voice.view.phase === 'getting' && voice.view.kept === true);
 
   const targets = useMemo<Target[]>(() => {
@@ -128,6 +133,12 @@ export default function Ask() {
   // A photo goes up through your Mac's link only (not yet to a computer's).
   const photos = !on && target?.kind !== 'friend' && !(target?.kind === 'project' && how === 'plan');
 
+  const full = pics.length >= MAX_PHOTOS;
+  const attach = async () => {
+    const picked = await pickPhotos(MAX_PHOTOS - pics.length).catch((e: Error) => (store.toast({ text: e.message, tone: 'error' }), []));
+    if (picked.length) setPics((l) => withPhotos(l, picked, MAX_PHOTOS));
+  };
+
   const close = () => {
     setVisible(false);
     setTimeout(() => (router.canGoBack() ? router.back() : router.replace('/')), 230);
@@ -137,10 +148,10 @@ export default function Ask() {
     const words = (spoken !== undefined ? appendSpoken(text, spoken) : text).trim();
     if (!words || !target) return;
     haptic.commit();
-    const pic = photo && photos ? photo : undefined;
-    // The photo goes first (`put`), then the message names it: both after the sheet has closed.
-    const make = (c: (files: string[]) => Call): Call | (() => Promise<Call>) => (pic ? async () => c([await upload(pic)]) : c([]));
-    const opts = { ...(pic ? { photo: true } : {}), ...(on ? { on } : {}) };
+    const attached = photos ? pics : [];
+    // The photos go first (`put`), then the message names them in order: all after the sheet has closed.
+    const make = (c: (files: string[]) => Call): Call | (() => Promise<Call>) => (attached.length ? async () => c(await Promise.all(attached.map(upload))) : c([]));
+    const opts = { ...(attached.length ? { photo: true } : {}), ...(on ? { on } : {}) };
     // Shown at once, confirmed by the Mac (lib/sends.ts): a message in its conversation, a start on its own screen.
     let href: string;
     if (target.kind === 'conv' || target.kind === 'mac') {
@@ -237,7 +248,7 @@ export default function Ask() {
               ) : (
                 <TextInput
                   ref={field}
-                  autoFocus={Platform.OS !== 'ios'}
+                  autoFocus={Platform.OS !== 'ios' && !params.voice}
                   value={text}
                   onChangeText={setText}
                   multiline
@@ -246,16 +257,10 @@ export default function Ask() {
                   style={{ color: color.text, fontSize: 19, lineHeight: 26, minHeight: 92, maxHeight: 200, textAlignVertical: 'top', ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : {}) }}
                 />
               )}
-              {photo ? (
-                <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(150)} style={{ width: 80, height: 80, borderRadius: 16, overflow: 'hidden', marginTop: 6 }}>
-                  <Image source={{ uri: photo.uri }} style={{ flex: 1 }} contentFit="cover" />
-                  <Press onPress={() => setPhoto(undefined)} accessibilityLabel="Remove photo" style={{ position: 'absolute', top: 4, right: 4, width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: color.card }}>
-                    <X color={color.text2} size={13} />
-                  </Press>
-                </Animated.View>
-              ) : null}
+              {photos ? <PhotoStrip photos={pics} onRemove={(uri) => setPics((l) => l.filter((p) => p.uri !== uri))} /> : null}
               <VoiceNote voice={voice} />
             </View>
+            {target?.kind === 'mac' && !text && !pics.length && !voiceActive(voice.view) ? <QuickAsks onAsk={(words) => send(words)} /> : null}
             {target?.kind === 'project' && modes ? <ModeChips mode={mode} onMode={setMode} agent={agent} onAgent={setAgent} /> : null}
             {computers.length ? <RunsOnRow on={onComputer} onPress={() => setChoosing(true)} /> : null}
             <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4, gap: 10 }}>
@@ -267,7 +272,7 @@ export default function Ask() {
                 <ChevronDown color={color.text2} size={16} />
               </Press>
               {!photos ? null : (
-              <Press onPress={async () => setPhoto((await pickPhoto().catch(() => undefined)) ?? photo)} accessibilityLabel="Add a photo" style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: color.sunken }}>
+              <Press onPress={() => void attach()} disabled={full} accessibilityLabel="Add photos" style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: color.sunken, opacity: full ? 0.4 : 1 }}>
                 <ImagePlus color={color.text2} size={20} />
               </Press>
               )}
@@ -309,6 +314,27 @@ export default function Ask() {
         })}
       />
     </>
+  );
+}
+
+/** What people ask their computer most, one tap each: it goes at once, and the answer opens. */
+const QUICK = [
+  { label: 'Screenshot', Icon: Camera, ask: 'Take a screenshot and send it to me' },
+  { label: 'What’s running?', Icon: Activity, ask: 'What is running now, and is anything stuck?' },
+  { label: 'What got done today?', Icon: ListChecks, ask: 'What got done today, in a few lines?' },
+] as const;
+function QuickAsks({ onAsk }: { readonly onAsk: (words: string) => void }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingTop: 8 }}>
+      {QUICK.map((q) => (
+        <Press key={q.label} onPress={() => onAsk(q.ask)} accessibilityLabel={q.ask} style={{ flexDirection: 'row', alignItems: 'center', gap: 7, height: 38, paddingHorizontal: 13, borderRadius: 19, backgroundColor: color.sunken }}>
+          <q.Icon color={color.text2} size={16} />
+          <T v="callout" c={color.text} style={{ fontWeight: '500' }}>
+            {q.label}
+          </T>
+        </Press>
+      ))}
+    </ScrollView>
   );
 }
 

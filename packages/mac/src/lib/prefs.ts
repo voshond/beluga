@@ -11,15 +11,22 @@ import { type ThemeBase, allThemesCss, isSolid, themeFor, themeIdOf, themePatch 
 import { DEFAULT_LAYOUT, DRAWER_DEFAULT, SIDE_DEFAULT, PANEL_DEFAULT, PANEL_TABS, PANES_DEFAULT, type PanelLayout, type PanelTab, SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, SPLIT_DEFAULT, type CenterTabs, type DockTab, type ShownTabs, type TerminalPlace, migratePrefs, normalizeLayout, usableLayout } from './panel-model.js';
 import { DEFAULT_PILL, type PillLook, pillLookOf } from '../voicepill/pill-look.js';
 import { type VoiceAction, voiceActionsOf } from '../voicepill/voice-actions.js';
+import { DEFAULT_KEEP, type KeepDays, keepDaysOf } from './dictation-history-model.js';
 import type { DuringTurnAction } from '../chat/send-action.js';
 import { type RowColors, rowColorsOf } from './row-colors.js';
 import { type SidebarMode, sidebarModeOf } from '../layout/sidebar-mode.js';
+import { NO_CHOICE, type PlaceChoice, placeChoiceOf } from '../plugins/place-choice.js';
+
+/** What writes down what you say (Settings › Voice). */
+export type VoiceModelPref = 'suggested' | 'claude' | 'tinyasr';
+/** A saved one: Whisper and Parakeet, which TinyASR replaced, were the choice to keep it on this computer. */
+export const voiceModelPrefOf = (saved: unknown): VoiceModelPref => (saved === 'claude' || saved === 'tinyasr' ? saved : saved === 'whisper-turbo' || saved === 'parakeet' ? 'tinyasr' : 'suggested');
 
 /**
  * How this window looks and behaves: kept on this Mac only (Beluga's shared settings, like the
  * model or notifications, live in the core and apply to every screen).
  */
-export interface UiPrefs {
+export interface UiPrefs extends PlaceChoice {
   readonly appearance: 'system' | 'light' | 'dark';
   /** The theme for light and the one for dark (lib/themes.ts): Match the System switches between them. */
   readonly lightTheme: string;
@@ -62,6 +69,10 @@ export interface UiPrefs {
   readonly panelSplit: number;
   /** The same with the preview beside the list (a wide tab): how much of the width the list keeps (0.22–0.6). */
   readonly panelSplitSide: number;
+  /** In a call: the chat's width beside a shared screen (px), and the call's part of the height above the chat with a shared screen or only cameras; none until you drag the line between them. */
+  readonly callChatWidth?: number | undefined;
+  readonly callScreenPart?: number | undefined;
+  readonly callFacesPart?: number | undefined;
   readonly sidebar: boolean;
   readonly sidebarWidth: number;
   /** What the sidebar lists: the tile you picked in its bar of places (layout/places-model.ts). */
@@ -168,12 +179,14 @@ export interface UiPrefs {
   readonly maxFire: FireLook;
   /** The menu-bar whale: what its number counts and when it spouts (Settings › Appearance › Menu Bar). */
   readonly menuBar: MenuBarLook;
-  /** Settings › Voice (BLG-146): what writes down what you say ('suggested': Claude when it can, else the model for the language). */
-  readonly voiceModel: 'suggested' | 'claude' | 'whisper-turbo' | 'parakeet';
+  /** Settings › Voice (BLG-146): what writes down what you say ('suggested': Claude when it can, else this computer's own model). */
+  readonly voiceModel: VoiceModelPref;
   /** You picked who writes it down (at the first microphone click, or in Settings): it isn't asked again. */
   readonly voicePicked: boolean;
   /** You were told once that Claude writes it down, so what you say goes to Anthropic. */
   readonly voiceClaudeTold: boolean;
+  /** Why Claude can't write it down here, as last said (with Suggested it's said once, until Claude can again). */
+  readonly voiceClaudeCant: string;
   /** The language you speak ('auto': the model tells). */
   readonly voiceLanguage: string;
   /** The talk shortcut, as an accelerator ('Alt+Space'; '' : none). */
@@ -192,6 +205,12 @@ export interface UiPrefs {
   readonly voiceActions: readonly VoiceAction[];
   /** The microphone dictation listens to (a device id; '' : the one macOS uses). Calls pick their own. */
   readonly voiceMic: string;
+  /** Past dictations are kept on this computer, to copy or paste again (lib/dictation-history.ts). Off until you turn it on. */
+  readonly voiceHistory: boolean;
+  /** How many days they're kept (0: until you delete them). */
+  readonly voiceHistoryKeep: KeepDays;
+  /** The shortcut that opens them, as an accelerator ('' : none). */
+  readonly voiceHistoryShortcut: string;
   /** Settings › Keyboard (BLG-289): the shortcuts you gave other keys (the rest keep theirs). */
   readonly shortcuts: ShortcutOverrides;
 }
@@ -245,6 +264,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   panelSplitSide: SIDE_DEFAULT,
   sidebar: true,
   sidebarMode: 'chats',
+  ...NO_CHOICE,
   sidebarWidth: SIDEBAR_DEFAULT,
   folded: [],
   foldedBeforeCategories: [],
@@ -302,6 +322,7 @@ export const DEFAULT_PREFS: UiPrefs = {
   voiceModel: 'suggested',
   voicePicked: false,
   voiceClaudeTold: false,
+  voiceClaudeCant: '',
   voiceLanguage: 'auto',
   voiceShortcut: 'Alt+Space',
   voiceSend: false,
@@ -311,6 +332,9 @@ export const DEFAULT_PREFS: UiPrefs = {
   voiceLook: DEFAULT_PILL,
   voiceActions: [],
   voiceMic: '',
+  voiceHistory: false,
+  voiceHistoryKeep: DEFAULT_KEEP,
+  voiceHistoryShortcut: 'Alt+Shift+Space',
   shortcuts: {},
 };
 
@@ -347,7 +371,8 @@ function load(): UiPrefs {
   try {
     // Older versions docked the terminal beside or under the chat: see migratePrefs.
     const saved = { ...DEFAULT_PREFS, ...(migratePrefs(JSON.parse(localStorage.getItem(KEY) ?? '{}') as Record<string, unknown>) as Partial<UiPrefs>) };
-    return { ...saved, sendDuringTurn: saved.sendDuringTurn === 'steer' ? 'steer' : 'queue', panelLayout: normalizeLayout(saved.panelLayout), panelShown: shownOf(saved.panelShown), dockLayouts: layoutsOf(saved.dockLayouts), centerTabs: centerOf(saved.centerTabs), sidebarWidth: widthOf(saved.sidebarWidth), sidebarMode: sidebarModeOf(saved.sidebarMode), chatFilter: filterOf(saved.chatFilter), maxFire: fireLookOf(saved.maxFire), menuBar: menuBarLookOf(saved.menuBar), termTheme: themeOf(saved.termTheme), shortcuts: overridesOf(saved.shortcuts), voiceLook: pillLookOf(saved.voiceLook), voiceActions: voiceActionsOf(saved.voiceActions), convoModes: saved.convoModes && typeof saved.convoModes === 'object' ? saved.convoModes : {}, chatWidth: chatWidthOf(saved), convoDefault: saved.convoDefaultPicked === true && isConvoMode(saved.convoDefault) ? saved.convoDefault : 'terminal', bothChat: clampBoth(saved.bothChat), termKeys: termKeysOf(saved.termKeys), termKeysFirst: saved.termKeysFirst !== false, termView: saved.termView === true, termAutoStart: saved.termAutoStart === true, chatFiles: saved.chatFiles === 'app' ? 'app' : 'viewer', lightTheme: themeIdOf(saved.lightTheme, 'light'), darkTheme: themeIdOf(saved.darkTheme, 'dark'), accent: saved.accent in ACCENTS ? saved.accent : 'system', look: saved.look === 'macos' ? 'macos' : 'beluga', planPanelWidth: typeof saved.planPanelWidth === 'number' && Number.isFinite(saved.planPanelWidth) ? saved.planPanelWidth : undefined, planDockOpen: typeof saved.planDockOpen === 'boolean' ? saved.planDockOpen : undefined, splitTint: saved.splitTint !== false, splitDim: saved.splitDim === 'off' || saved.splitDim === 'more' ? saved.splitDim : 'subtle', splitHeader: saved.splitHeader === 'roomy' ? 'roomy' : 'compact' };
+    const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    return { ...saved, callChatWidth: num(saved.callChatWidth), callScreenPart: num(saved.callScreenPart), callFacesPart: num(saved.callFacesPart), sendDuringTurn: saved.sendDuringTurn === 'steer' ? 'steer' : 'queue', panelLayout: normalizeLayout(saved.panelLayout), panelShown: shownOf(saved.panelShown), dockLayouts: layoutsOf(saved.dockLayouts), centerTabs: centerOf(saved.centerTabs), sidebarWidth: widthOf(saved.sidebarWidth), sidebarMode: sidebarModeOf(saved.sidebarMode), ...placeChoiceOf(saved), chatFilter: filterOf(saved.chatFilter), maxFire: fireLookOf(saved.maxFire), menuBar: menuBarLookOf(saved.menuBar), termTheme: themeOf(saved.termTheme), shortcuts: overridesOf(saved.shortcuts), voiceModel: voiceModelPrefOf(saved.voiceModel), voiceLook: pillLookOf(saved.voiceLook), voiceActions: voiceActionsOf(saved.voiceActions), voiceHistory: saved.voiceHistory === true, voiceHistoryKeep: keepDaysOf(saved.voiceHistoryKeep), convoModes: saved.convoModes && typeof saved.convoModes === 'object' ? saved.convoModes : {}, chatWidth: chatWidthOf(saved), convoDefault: saved.convoDefaultPicked === true && isConvoMode(saved.convoDefault) ? saved.convoDefault : 'terminal', bothChat: clampBoth(saved.bothChat), termKeys: termKeysOf(saved.termKeys), termKeysFirst: saved.termKeysFirst !== false, termView: saved.termView === true, termAutoStart: saved.termAutoStart === true, chatFiles: saved.chatFiles === 'app' ? 'app' : 'viewer', lightTheme: themeIdOf(saved.lightTheme, 'light'), darkTheme: themeIdOf(saved.darkTheme, 'dark'), accent: saved.accent in ACCENTS ? saved.accent : 'system', look: saved.look === 'macos' ? 'macos' : 'beluga', planPanelWidth: typeof saved.planPanelWidth === 'number' && Number.isFinite(saved.planPanelWidth) ? saved.planPanelWidth : undefined, planDockOpen: typeof saved.planDockOpen === 'boolean' ? saved.planDockOpen : undefined, splitTint: saved.splitTint !== false, splitDim: saved.splitDim === 'off' || saved.splitDim === 'more' ? saved.splitDim : 'subtle', splitHeader: saved.splitHeader === 'roomy' ? 'roomy' : 'compact' };
   } catch {
     return DEFAULT_PREFS;
   }
@@ -395,6 +420,20 @@ export function followPrefs(): void {
   });
 }
 
+/** What the voice pill's window keeps from your answers there (the main window would write over it with its own). */
+export function followVoiceAnswers(): () => void {
+  const heard = (e: StorageEvent): void => {
+    if (e.key !== KEY) return;
+    const { voiceLanguage, voiceClaudeCant } = load();
+    if (voiceLanguage === current.voiceLanguage && voiceClaudeCant === current.voiceClaudeCant) return;
+    current = { ...current, voiceLanguage, voiceClaudeCant };
+    shown = inEffect(current);
+    for (const l of [...listeners]) l();
+  };
+  window.addEventListener('storage', heard);
+  return () => window.removeEventListener('storage', heard);
+}
+
 /** Hear about every change to the preferences (returns the way to stop). */
 export function subscribePrefs(l: () => void): () => void {
   listeners.add(l);
@@ -428,6 +467,18 @@ function themeSheet(): void {
   document.head.append(style);
 }
 
+/** Your accent as a rule on the page, not on the element: a plugin's style sheet (after it) can set another. */
+function accentSheet(accent: string): void {
+  let style = document.getElementById('beluga-accent');
+  if (!style) {
+    style = document.createElement('style');
+    style.id = 'beluga-accent';
+    document.head.append(style);
+  }
+  const css = `:root { --accent: ${accent}; }`;
+  if (style.textContent !== css) style.textContent = css;
+}
+
 /** The window's blur, on or off, told to the app once per change (nothing outside the app). */
 let vibrancyOn: boolean | undefined;
 function vibrancy(on: boolean): void {
@@ -454,7 +505,7 @@ export function apply(p: UiPrefs = shown): void {
   root.dataset.os = keyPlatform();
   root.dataset.transparency = blur ? 'full' : 'reduce';
   vibrancy(blur);
-  root.style.setProperty('--accent', accentCss(p.accent, CSS.supports('color', 'AccentColor')));
+  accentSheet(accentCss(p.accent, CSS.supports('color', 'AccentColor')));
   root.style.setProperty('--text-size', `${p.textSize}px`);
   root.style.setProperty('--chat-max', p.chatWidth === 'narrow' ? '42rem' : p.chatWidth === 'wide' ? '60rem' : '100%');
 }

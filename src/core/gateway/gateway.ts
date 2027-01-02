@@ -53,6 +53,7 @@ export interface GatewayDeps {
   /** Where scratch folders go when `dir` is null. */
   readonly scratch?: string;
   readonly agent: () => AgentBackend | undefined;
+  readonly slot?: ServeContext['slot'];
   /** Whether this Mac runs that agent now (a friend asked for one your card lists, BLG-503). Unset: only your default. */
   readonly runs?: (agent: AgentRef) => boolean;
   /** Ask you (today's approval cards, linked to the task they're about), with a way to take the question back. */
@@ -280,6 +281,7 @@ export class Gateway {
       nameOf: (id) => this.nameOf(id),
       put: (t) => this.put(t),
       agent: deps.agent,
+      ...(deps.slot ? { slot: deps.slot } : {}),
       approve: deps.approve,
       ...(deps.summarize ? { summarize: deps.summarize } : {}),
       access: { decide: (facts, trust) => this.rules.decide(facts, trust), capabilities: () => this.rules.capabilities() },
@@ -891,6 +893,17 @@ export class Gateway {
   private freely(): readonly string[] {
     this.freelyList ??= this.deps.loadAskFreely?.() ?? [];
     return this.freelyList;
+  }
+
+  /** A friend's identity moved (BLG-1911): your rules about them, Always, and tasks between you go on under the new id. */
+  movePeer(from: string, to: string): void {
+    this.rules.movePeer(from, to);
+    this.book.movePeer(from, to);
+    if (this.freely().includes(from)) {
+      this.setAskFreely(from, false);
+      this.setAskFreely(to, true);
+    }
+    this.deps.store.dispatch({ type: 'gw_init', state: this.view() });
   }
 
   /** Let your Claude ask this friend without the card (Always), or take that back. */

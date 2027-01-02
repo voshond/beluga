@@ -54,7 +54,7 @@ import type { SentinelMark } from '../shared/sentinel-mark.js';
 import type { AgentRef } from '../protocol.js';
 import type { AskedFrom } from '../shared/chat-work.js';
 import type { AskedBy } from '../shared/asked-by.js';
-import { type AfterDeploy, type BranchList, type DeleteLoss, type DeletePlan, type MergeWait, type Project, type ProjectGroup, type PullHead, type ProjectSync, type ProjectsConfig, type RenameResult, type ScratchEntry, type ScratchInfo, type Workspace, type WorkspaceRecord, type WorkspaceUsage, inMainFolder } from './types.js';
+import { type AfterDeploy, type BranchList, type ChatPrLink, type DeleteLoss, type DeletePlan, type MergeWait, type Project, type ProjectGroup, type PullHead, type ProjectSync, type ProjectsConfig, type RenameResult, type ScratchEntry, type ScratchInfo, type Workspace, type WorkspaceRecord, type WorkspaceUsage, inMainFolder } from './types.js';
 import { type ForkOf, configOf, ghHosts, originRepo, parseGitHubRemote, remoteUrlIn } from './github.js';
 import { publicOrigin } from '../shared/repo-key.js';
 import { type PlasticPlace, changesetBranch } from './history-plastic.js';
@@ -2673,7 +2673,7 @@ export class WorkspaceManager {
       }
       if (ws.branch && !foreign && !ws.plasticTask) await g.deleteBranch(ws.projectRoot, ws.branch).catch(() => undefined);
     }
-    rmSync(this.store.historyFile(id), { force: true });
+    this.store.dropHistory(id);
     if (ws.kind === 'worktree' && !ws.plasticTask && existsSync(ws.projectRoot)) await dropSnapshots(ws.projectRoot, id).catch(() => undefined);
     if (ws.archived) await dropArchive(ws.projectRoot, this.archivesOf(ws), id).catch(() => undefined);
     await rm(this.carriedPack(ws), { recursive: true, force: true });
@@ -2751,6 +2751,11 @@ export class WorkspaceManager {
     this.patchRecord(id, { prDone: number, ...(shipped ? { prShipped: { number, ...shipped } } : {}) });
   }
 
+  /** The existing pull requests a chat works on (core/chat-prs.ts). */
+  setChatPrLinks(id: string, links: readonly ChatPrLink[]): void {
+    this.patchRecord(id, { chatPrs: links.length ? links : undefined });
+  }
+
   /** Its chat shows PR `number` merged now (see Workbench.sayMerged). */
   /** The check-in message its agent (set_checkin_message) or the owner (Check In…, not checked in) gave (B22-111). */
   setCheckinDraft(id: string, text: string, by: 'agent' | 'owner'): void {
@@ -2823,6 +2828,11 @@ export class WorkspaceManager {
     this.require(id);
     // Another agent's model may not take the effort picked for the last one: Settings' again, unless the pick brings its own.
     this.patchRecord(id, { agent: undefined, model: undefined, effort: undefined, ...agentFields(agent) });
+  }
+
+  /** Your default agent changed: a conversation that already started stays with the one it has. Nothing else about it changes. */
+  keepAgent(id: string, agent: AgentRef): void {
+    this.patchRecord(id, { ...agentFields(agent) });
   }
 
   /** The subscription it runs on (undefined: the default). */
@@ -3332,6 +3342,14 @@ export class WorkspaceManager {
     const root = this.projects.find((p) => p.id === projectId)?.root;
     if (!root) return;
     this.config = { ...this.config, [list]: { ...this.config[list], [root]: [...new Set([...(this.config[list]?.[root] ?? []), commandHash(command)])].slice(-KEPT_SCRIPTS) } };
+    this.store.saveConfig(this.config);
+  }
+
+  /** A friend's identity moved (BLG-1911): copies of their projects are the new id's (their trust decides if setup asks). */
+  moveCopiedFrom(from: string, to: string): void {
+    const scripts = Object.entries(this.config.scripts ?? {});
+    if (!scripts.some(([, s]) => s.copiedFrom === from)) return;
+    this.config = { ...this.config, scripts: Object.fromEntries(scripts.map(([root, s]) => [root, s.copiedFrom === from ? { ...s, copiedFrom: to } : s])) };
     this.store.saveConfig(this.config);
   }
 
@@ -3883,7 +3901,7 @@ export class WorkspaceManager {
     const squash = await squashMessage(ws.projectRoot, branch, target ?? 'HEAD');
     const message = task ? `${task}\n\n${squash}` : squash;
     // Carried files the branch took (B2-74) are its own: they never stand in the way.
-    const taken = await this.takenInMain(ws, target);
+    const taken = await this.takenInMain(ws);
     // The main folder's own changes stay, when they're in files the merge doesn't change.
     const result = await mergeKeepingChanges(ws.projectRoot, branch, target, () => g.mergeInto(ws.projectRoot, branch, target, { squash: message, taken }), taken);
     await this.refresh();
@@ -3894,10 +3912,11 @@ export class WorkspaceManager {
    * The files that came along which the branch changed, and which the main folder still has
    * uncommitted exactly as they came (B2-74): the branch's version holds that change, so a merge
    * replaces it and doesn't clash with it. One changed in the main folder since is a real clash.
+   * `branch`: what is merged, for a Straight to main worktree with no branch (its commit).
    */
-  private async takenInMain(ws: Workspace, target?: string): Promise<string[]> {
-    if (!ws.carried?.files.length || !ws.branch) return [];
-    const inBranch = new Set((await g.git(ws.projectRoot, ['diff', '--name-only', '-z', `${target ?? 'HEAD'}...${ws.branch}`])).split('\0'));
+  async takenInMain(ws: Workspace, branch = ws.branch): Promise<string[]> {
+    if (!ws.carried?.files.length || !branch) return [];
+    const inBranch = new Set((await g.git(ws.projectRoot, ['diff', '--name-only', '-z', `${this.mergeTarget(ws) ?? 'HEAD'}...${branch}`])).split('\0'));
     const dirty = new Set(changedFiles(await g.git(ws.projectRoot, ['--no-optional-locks', 'status', '--porcelain', '-z', '--untracked-files=all'])));
     return carriedAtSource(ws.projectRoot, ws.carried, dirty).filter((f) => inBranch.has(f));
   }

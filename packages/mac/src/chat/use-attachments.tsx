@@ -21,6 +21,7 @@ import s from './composer.module.css';
 import { ChipPeek } from './ChipPeek.js';
 import { listenForSnippets, snippetLabel, snippetWords, takeSnippets } from '../lib/terminal-selection.js';
 import img from './images.module.css';
+import { baseName, endsWithSep } from '@beluga/shared/os-path.js';
 import { thisComputer } from '../lib/os-words.js';
 import { pastedImages } from '../lib/clipboard-image.js';
 import { MAX_PASTE_CHARS, byteSize, isLongPaste, lineCount, pastedInline, pastedLabel, pastedWords, sizeWords } from './pasted-text.js';
@@ -60,9 +61,15 @@ const isTempPaste = (p: string): boolean => p.startsWith('paste:');
 /** A folder's path as the message says it: with a slash at its end, so it reads as one. */
 const folderPath = (p: string): string => (/[\\/]$/.test(p) ? p : `${p}${p.includes('\\') && !p.includes('/') ? '\\' : '/'}`);
 
+/** The path of a chip for an image that is linked but can't wait as a thumbnail (deleted, or someone else's), and of a long paste already sent. */
+const GONE = 'gone:';
+const SENT = 'sent:';
+
 /** A file chip's tooltip: its path, or for a paste what happens to it. */
 const chipTitle = (f: WaitingFile): string | undefined =>
-  f.snippet !== undefined
+  f.path.startsWith(GONE)
+    ? 'This image isn’t on this computer. It stays in the message as it was.'
+    : f.snippet !== undefined
     ? undefined
     : f.kind === 'folder'
     ? `Goes as its location: ${folderPath(f.path)}`
@@ -75,7 +82,7 @@ const chipTitle = (f: WaitingFile): string | undefined =>
           : `Goes as its first lines and ${f.path}`;
 
 /** The text a chip shows on hover (a terminal selection, a long paste); others show their path. */
-const chipText = (f: WaitingFile): string | undefined => f.snippet ?? f.pasted;
+const chipText = (f: WaitingFile): string | undefined => f.snippet ?? f.pasted ?? (f.path.startsWith(SENT) ? f.copy : undefined);
 let nextSnippet = 1;
 
 /** A waiting file as the message says it: its path (a folder's with a slash), a chat's copy as its words, a paste as its first lines and its file. */
@@ -184,6 +191,10 @@ export interface Attachments {
    * as thumbnails, and their links become "[image N]". → the words for the box.
    */
   readonly restore: (sent: string) => Promise<string>;
+  /** What else went with a message opened to edit: its files' paths, and its long pastes as the message has them. */
+  readonly restoreFiles: (paths: readonly string[], pastes: readonly string[]) => void;
+  /** Nothing waits in this box any more (an edit closed). */
+  readonly clear: () => void;
   /** The thumbnails and file chips, for above the words. */
   readonly waiting: React.ReactNode;
   /** `take`'s images by Beluga's numbers, once each is saved (one still saving is waited for; rejects if one couldn't be). */
@@ -665,6 +676,25 @@ export function useAttachments({ channel, box, text, setText, finderDrops = true
     return true;
   };
 
+  const addFiles = (more: readonly WaitingFile[]): void => {
+    const now = waitingFiles.get(memo) ?? [];
+    const fresh = more.filter((f) => !now.some((w) => w.path === f.path));
+    if (fresh.length) setFiles([...now, ...fresh]);
+  };
+  /** An image link that can't be a thumbnail here waits as a chip, never as a link in the words. */
+  const keepLink = (href: string, name: string, link: string): void => addFiles([{ path: `${GONE}${href}`, name, kind: 'file', size: 0, image: false, copy: link }]);
+
+  const restoreFiles = (paths: readonly string[], pastes: readonly string[]): void =>
+    addFiles([
+      ...paths.map((p): WaitingFile => ({ path: p, name: baseName(p), kind: endsWithSep(p) ? 'folder' : 'file', size: 0, image: false })),
+      ...pastes.map((words, i): WaitingFile => ({ path: `${SENT}${i}`, name: 'Pasted text', kind: 'file', size: 0, image: false, copy: words })),
+    ]);
+
+  const clear = (): void => {
+    setImages([]);
+    setFiles([]);
+  };
+
   const restore = async (sent: string): Promise<string> => {
     let out = '';
     let at = 0;
@@ -672,7 +702,7 @@ export function useAttachments({ channel, box, text, setText, finderDrops = true
       out += sent.slice(at, link.start);
       at = link.end;
       if (link.owner !== selfId) {
-        out += sent.slice(link.start, link.end);
+        keepLink(link.href, link.label, sent.slice(link.start, link.end));
         continue;
       }
       try {
@@ -689,8 +719,8 @@ export function useAttachments({ channel, box, text, setText, finderDrops = true
         if (!waiting.includes(n)) setImages([...waiting, n]);
         out += imageRef(n);
       } catch {
-        // Gone from this Mac: the link stays as it was.
-        out += sent.slice(link.start, link.end);
+        // Gone from this computer: a chip that goes out as the link it was.
+        keepLink(link.href, link.label, sent.slice(link.start, link.end));
       }
     }
     // Worktrees' links and chats' mentions back short, as they were typed.
@@ -758,7 +788,7 @@ export function useAttachments({ channel, box, text, setText, finderDrops = true
             const peek = chipText(f);
             const chip = (hover?: { readonly onMouseEnter: () => void; readonly onMouseLeave: () => void }) => (
               <span key={f.path} role="listitem" className={cx(s.fileChip, savingPastes.has(f.path) && s.fileSaving)} title={peek === undefined ? chipTitle(f) : undefined} aria-busy={savingPastes.has(f.path)} {...hover}>
-                <Icon name={f.kind === 'folder' ? 'folder' : f.snippet !== undefined || f.name.startsWith('Terminal ·') ? 'terminal' : f.pasted !== undefined ? 'fileText' : 'file'} size={11} />
+                <Icon name={f.kind === 'folder' ? 'folder' : f.path.startsWith(GONE) ? 'image' : f.path.startsWith(SENT) ? 'fileText' : f.snippet !== undefined || f.name.startsWith('Terminal ·') ? 'terminal' : f.pasted !== undefined ? 'fileText' : 'file'} size={11} />
                 <span className={s.fileName}>{f.name}</span>
                 {f.pasted !== undefined ? <span className={s.fileProgress}>{sizeWords(f.size)}</span> : null}
                 <button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x.path !== f.path))}>
@@ -839,6 +869,8 @@ export function useAttachments({ channel, box, text, setText, finderDrops = true
     take,
     onRefKey,
     restore,
+    restoreFiles,
+    clear,
     waiting,
     saved,
   };

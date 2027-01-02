@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { StepRecord } from '../../../shared/steps.js';
-import type { AgentRunInput } from '../../types.js';
+import type { AgentRunInput, SubAgentEvent } from '../../types.js';
+import { INTERRUPT_TIMEOUT_MS } from '../types.js';
 
 /** Task types that are Claude working (not a background shell or a watcher). */
 const AGENT_TASKS = new Set(['local_agent', 'local_workflow', 'remote_agent']);
@@ -70,9 +71,13 @@ interface TaskMessage {
   readonly task_id?: string;
   readonly task_type?: string;
   readonly status?: string;
+  readonly state?: string;
   readonly patch?: { status?: string };
   readonly tasks?: ReadonlyArray<{ task_id: string; task_type: string; description?: string; ambient?: boolean; parent_task_id?: string }>;
 }
+
+/** Makes Claude Code say when it has nothing left to do (session_state_changed, see BackgroundAgents.unreported). */
+export const SAYS_IDLE_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: '1' };
 
 /**
  * Whether Claude still has background work running, from the SDK stream. Prefers the level
@@ -87,9 +92,23 @@ export class BackgroundAgents {
   private live = new Set<string>();
   /** The main conversation's shells and watches still running → what each is for. */
   private shellIds = new Map<string, string>();
+  /** This Claude Code says when it is idle (an older one doesn't). */
+  private saysIdle = false;
+  /** Something ran in the background since it was last idle. */
+  private ran = false;
 
   observe(msg: TaskMessage): void {
     if (msg.type !== 'system') return;
+    if (msg.subtype === 'session_state_changed') {
+      this.saysIdle = true;
+      if (msg.state === 'idle') this.ran = this.busy;
+      return;
+    }
+    this.track(msg);
+    this.ran ||= this.busy;
+  }
+
+  private track(msg: TaskMessage): void {
     if (msg.subtype === 'background_tasks_changed' && msg.tasks) {
       const active = msg.tasks.filter((t) => !t.ambient);
       this.live = new Set(active.filter((t) => AGENT_TASKS.has(t.task_type) || t.parent_task_id).map((t) => t.task_id));
@@ -111,6 +130,14 @@ export class BackgroundAgents {
     return this.live.size > 0 || this.shellIds.size > 0;
   }
 
+  /**
+   * Work that ended while Claude was writing gets a turn of its own after that answer, and nothing in
+   * the answer's result says so. Until Claude Code is idle, that turn may still come.
+   */
+  get unreported(): boolean {
+    return this.saysIdle && this.ran;
+  }
+
   /** Agents (or what they started) are working: worth the long wait. */
   get agents(): boolean {
     return this.live.size > 0;
@@ -119,6 +146,45 @@ export class BackgroundAgents {
   /** What the main conversation's shells still running are for (B2-161: said when the run ends without them). */
   get shells(): string[] {
     return [...this.shellIds.values()];
+  }
+}
+
+/**
+ * Stops one background command by hand (Steer.stopBackground), with Claude Code's own stop for one
+ * task. Claude Code answers the same for a task that just ended, so how the task's row ends says
+ * whether this stopped it.
+ */
+export class BackgroundStops {
+  /** Rows being stopped → how each one ended. */
+  private readonly stopping = new Map<string, (stopped: boolean) => void>();
+
+  constructor(
+    private readonly stopTask: (taskId: string) => Promise<void>,
+    private readonly taskOf: (row: string) => string | undefined,
+  ) {}
+
+  async stop(row: string): Promise<boolean> {
+    const task = this.taskOf(row);
+    if (task === undefined || this.stopping.has(row)) return false;
+    let timer: NodeJS.Timeout | undefined;
+    const end = new Promise<boolean>((resolve) => this.stopping.set(row, resolve));
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('the agent didn’t answer')), INTERRUPT_TIMEOUT_MS)));
+    try {
+      return await Promise.race([end, late, this.stopTask(task).then(() => end)]);
+    } finally {
+      clearTimeout(timer);
+      this.stopping.delete(row);
+    }
+  }
+
+  /** The run is over: nothing says any more how one ends, so none is waited for. */
+  close(): void {
+    for (const end of this.stopping.values()) end(false);
+  }
+
+  /** The rows' news, as they come from the run. */
+  observe(events: readonly SubAgentEvent[]): void {
+    for (const e of events) if (e.phase === 'done') this.stopping.get(e.id)?.(Boolean(e.stopped));
   }
 }
 

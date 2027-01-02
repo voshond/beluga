@@ -24,6 +24,8 @@ const THINK_MINUTES = 6;
 const AGAIN_MS = 2 * 3_600_000;
 /** Moments that come together start at most so many thoughts at once. */
 const AT_ONCE = 3;
+/** Loose ends one thought looks at again. */
+const ENDS_AT_ONCE = 4;
 const TALK_LINES = 12;
 const RUN_LINES = 8;
 
@@ -38,6 +40,8 @@ export interface GoingThought extends ActiveRun {
   readonly set?: boolean;
   /** For a moment out of your chat with it. */
   readonly own?: boolean;
+  /** You asked it something, and wait for the answer. */
+  readonly waited?: true;
   decision?: Decision;
   moments: Moment[];
 }
@@ -83,8 +87,13 @@ export interface ThinkerDeps {
   readonly told?: (s: Sentinel) => Sentinel | undefined;
   /** On a factory: what looks after its work there, and where the end of a failed run it looked into goes (its owner reads it on their own computer). */
   readonly care?: PlaceCare;
+  /** Its loose ends (pod.ts): those to look at again now, that it did, and what its agent is told of them. */
+  readonly ends?: { readonly due: (id: string) => ReadonlyArray<{ readonly id: string; readonly title: string }>; readonly looked: (ids: readonly string[]) => void; readonly brief: (s: Sentinel) => readonly string[] };
   readonly lookedInto?: (runId: string, say?: string) => void;
 }
+
+/** What came of a question: words to say, its own job to do now, or that it takes more than looking. None: it was stopped. */
+export type Asked = { readonly say: string } | { readonly run: true } | { readonly later: true } | undefined;
 
 /** Why it thinks now: the line that is kept, and what its agent is told when that is more. */
 interface About {
@@ -96,17 +105,21 @@ interface About {
   readonly moments?: readonly string[];
   /** One of them came out of your chat with it. */
   readonly own?: boolean;
+  /** The loose ends it looks at again. */
+  readonly ends?: readonly string[];
 }
 
 export class Thinker {
   private readonly going = new Map<string, GoingThought>();
+  /** Questions it was asked and thinks about now, beside its own thoughts. */
+  private readonly asks = new Set<GoingThought>();
   private closed = false;
 
   constructor(private readonly deps: ThinkerDeps) {}
 
   /** The thought whose conversation this is. */
   at(channel: string): GoingThought | undefined {
-    return [...this.going.values()].find((g) => g.claude?.channel === channel);
+    return [...this.going.values(), ...this.asks].find((g) => g.claude?.channel === channel);
   }
 
   /** How often it thinks: never one another device or a factory's member asked for (its owner isn't here to hear it). */
@@ -135,6 +148,12 @@ export class Thinker {
       const mind = neverIdle(had, this.deps.newId('mo'), now, nextDayAt(now, 9, this.deps.tz?.(s.id)));
       if (mind !== had) this.deps.chats.setMind(s.id, mind);
       const due = this.holds(s, now) ? [] : dueMoments(mind, this.pace(s), now);
+      // Nothing it set itself: what it keeps open and hasn't looked at for a while. A question that waits doesn't hold that back.
+      const open = due.length || this.going.size >= AT_ONCE || freeAt(mind, this.pace(s), now) > now ? [] : (this.deps.ends?.due(s.id) ?? []).slice(0, ENDS_AT_ONCE);
+      if (open.length) {
+        void this.think(s, { line: `Look again: ${open.map((e) => e.title).join('; ')}`, brief: `It is time to look again at these loose ends of yours: ${open.map((e) => e.id).join(', ')}. Look whether each still holds. Settled: close it and say what you looked at. Changed: note what is new. The same as before: decide nothing, they know.`, ends: open.map((e) => e.id) });
+        continue;
+      }
       // After a night the whole pod has something to look at: a few at a time, the others on the next looks.
       if (!due.length || this.going.size >= AT_ONCE) continue;
       void this.think(s, { ...aboutMoments(due, now, this.deps.awakeSince(), this.deps.tz?.(s.id)), moments: due.map((m) => m.id), ...(due.some((m) => m.own) ? { own: true } : {}) });
@@ -204,7 +223,7 @@ export class Thinker {
 
   /** What a thought's agent decided (sentinel_conclude): kept until it ends. → what the agent is told. */
   decide(g: GoingThought, d: Decision): string {
-    const no = refused(d, g.how, g.failed);
+    const no = refused(d, g.how, g.failed, g.waited);
     if (no) throw new Error(no);
     g.moments = (d.think_again ?? []).map((m) => this.moment(g.sentinel.id, m));
     g.decision = d;
@@ -213,12 +232,46 @@ export class Thinker {
 
   stop(): void {
     this.closed = true;
-    for (const g of this.going.values()) g.abort.abort();
+    for (const g of [...this.going.values(), ...this.asks]) g.abort.abort();
   }
 
   /** Its sentinel is gone, or paused: the thought is of no use. */
   letGo(id: string): void {
     this.going.get(id)?.abort.abort();
+    for (const g of this.asks) if (g.sentinel.id === id) g.abort.abort();
+  }
+
+  /**
+   * Someone who may (its owner) asked it something where its own chat isn't, and waits: it looks, and
+   * answers. Also one that doesn't think by itself, and it counts as none of its own thoughts. Throws
+   * when it couldn't be thought through.
+   */
+  async asked(s: Sentinel, question: string, signal: AbortSignal): Promise<Asked> {
+    const { deps } = this;
+    if (this.closed || signal.aborted) return undefined;
+    const since = deps.now();
+    const g = this.thought(s, { line: 'You asked me something' }, 'suggest', since, question);
+    const stop = (): void => g.abort.abort();
+    signal.addEventListener('abort', stop, { once: true });
+    this.asks.add(g);
+    let ended: Run | undefined;
+    try {
+      ended = await runAsAsker(undefined, () => deps.runner().execute(g, () => undefined));
+    } finally {
+      signal.removeEventListener('abort', stop);
+      this.asks.delete(g);
+      deps.folders.remove(g.run.id);
+      for (const p of Object.values(g.places)) void deps.places()?.deleteChat?.(p.channel).catch(() => undefined);
+    }
+    if (this.closed || g.abort.signal.aborted) return undefined;
+    if (this.pace(s) !== 'off') for (const m of g.moments) deps.chats.setMind(s.id, withMoment(deps.chats.mindOf(s.id), m));
+    const d = g.decision;
+    if (d?.decide === 'run') return { run: true };
+    if (d?.decide === 'later') return { later: true };
+    // One that answered in words instead of deciding has answered.
+    const say = d ? [d.say?.trim() ?? '', ...(d.decide === 'ask' && d.answers?.length ? [d.answers.map((a) => `- ${a}`).join('\n')] : [])].join('\n\n').trim() : ended?.state === 'done' ? (ended.steps[0]?.output ?? '').trim() : '';
+    if (!say) throw new Error(ended?.why ?? 'It ended without an answer');
+    return { say: deps.clean(s.id, say) };
   }
 
   /** Its own computer is back: a thought going on stops, and is due again there. */
@@ -232,16 +285,23 @@ export class Thinker {
     this.deps.chats.setMind(id, withMoment(this.deps.chats.mindOf(id), { id: this.deps.newId('mo'), why: firstLine(g.run.trigger.summary, 160), setAt: at, at }));
   }
 
-  private async think(s: Sentinel, about: About): Promise<void> {
+  /** A thought about to go on: a run nobody records, that only looks unless it may act by itself. */
+  private thought(s: Sentinel, about: About, how: GoingThought['how'], since: number, asked?: string): GoingThought {
     const { deps } = this;
-    const how = botOf(s).initiative ?? 'suggest';
-    const since = deps.now();
     const id = deps.newId('th');
     // Its own thoughts have a choice of their own; what is chosen for its work isn't meant for them.
     const { minds: _minds, ...bot } = botOf(s);
     const sentinel: Sentinel = { ...s, bot, access: how === 'act' && !deps.covers && !s.friend ? s.access : 'look', steps: [{ id: 'think', kind: 'claude', name: 'Think', where: 'mac', prompt: 'Think now, then decide.', ...thoughtFields(botOf(s)) }], limits: { ...s.limits, minutes: THINK_MINUTES } };
     const run: Run = { id, sentinelId: s.id, by: 'schedule', trigger: { kind: 'manual', summary: firstLine(about.line, 200) }, state: 'running', startedAt: since, headline: '', steps: [{ id: 'think', state: 'waiting' }], tasks: [] };
-    const g: GoingThought = { thinks: true, how, ...(about.failed ? { failed: about.failed } : {}), ...(about.late ? { late: about.late } : {}), ...(about.moments?.length ? { set: true } : {}), ...(about.own ? { own: true } : {}), moments: [], run, sentinel, abort: new AbortController(), deadline: since + THINK_MINUTES * 60_000, places: {}, brief: this.brief(s, about, how, since) };
+    const g: GoingThought = { thinks: true, how, ...(about.failed ? { failed: about.failed } : {}), ...(about.late ? { late: about.late } : {}), ...(about.moments?.length ? { set: true } : {}), ...(about.own ? { own: true } : {}), moments: [], run, sentinel, abort: new AbortController(), deadline: since + THINK_MINUTES * 60_000, places: {}, ...(asked === undefined ? {} : { waited: true as const }), brief: this.brief(s, about, how, since, asked) };
+    return g;
+  }
+
+  private async think(s: Sentinel, about: About): Promise<void> {
+    const { deps } = this;
+    const since = deps.now();
+    const g = this.thought(s, about, botOf(s).initiative ?? 'suggest', since);
+    const { id } = g.run;
     this.going.set(s.id, g);
     deps.shows(s.id, { since });
     let ended: Run | undefined;
@@ -256,6 +316,7 @@ export class Thinker {
     const now = deps.items().find((x) => x.id === s.id);
     if (!this.closed && now) {
       if (!g.abort.signal.aborted) {
+        if (about.ends?.length) deps.ends?.looked(about.ends);
         if (about.moments?.length) deps.chats.setMind(s.id, about.moments.reduce(withoutMoment, deps.chats.mindOf(s.id)));
         this.came(now, g, about.line, ended);
       }
@@ -284,7 +345,7 @@ export class Thinker {
     const failed = !d && ended?.state !== 'done';
     const words = failed ? (g.failed ? 'I couldn’t find out why.' : 'I couldn’t finish this thought. I’ll come back to it.') : deps.clean(s.id, d?.thought ?? undecided(ended?.steps[0]?.output));
     const looked = ended?.steps[0]?.looked;
-    let mind: Mind = withThought(deps.chats.mindOf(s.id), { id: g.run.id, at, about: firstLine(about, 200), words, did: failed ? 'failed' : (d?.decide ?? 'nothing'), ms: at - g.run.startedAt, ...(looked?.length ? { looked } : {}), ...(g.late ? { late: g.late } : {}), ...(g.own ? { own: true as const } : {}) });
+    let mind: Mind = withThought(deps.chats.mindOf(s.id), { id: g.run.id, at, about: firstLine(about, 200), words, did: failed ? 'failed' : d && d.decide !== 'later' ? d.decide : 'nothing', ms: at - g.run.startedAt, ...(looked?.length ? { looked } : {}), ...(g.late ? { late: g.late } : {}), ...(g.own ? { own: true as const } : {}) });
     // What it wants to look at next for that is from your chat too.
     for (const m of g.moments) mind = withMoment(mind, g.own ? { ...m, own: true } : m);
     if (failed && !g.failed) mind = withMoment(mind, { id: deps.newId('mo'), why: firstLine(about, 160), setAt: at, at: at + AGAIN_MS });
@@ -307,7 +368,7 @@ export class Thinker {
     }
   }
 
-  private brief(its: Sentinel, about: About, how: GoingThought['how'], now: number): string {
+  private brief(its: Sentinel, about: About, how: GoingThought['how'], now: number, asked?: string): string {
     const { deps } = this;
     const told = deps.told?.(its);
     const s = told ?? its;
@@ -319,6 +380,7 @@ export class Thinker {
       job: s.name,
       does: doesLine(s),
       about: about.brief ?? about.line,
+      ...(asked === undefined ? {} : { asked }),
       how,
       ...(about.failed ? { failed: about.failed } : {}),
       ...(deps.care ? { place: deps.care.limits() } : {}),
@@ -329,6 +391,7 @@ export class Thinker {
       talk: told ? '' : deps.talk(botChannel(s.id), TALK_LINES),
       learned: s.learned ?? [],
       manner: mannerLines(botOf(s)),
+      ends: deps.ends?.brief(its) ?? [],
       ahead: mind.moments.filter((m) => !about.moments?.includes(m.id)).map((m) => momentLine(m, metrics, tz)),
       thoughts: mind.thoughts.slice(-6).map((t) => `${timeText(t.at, tz)} (${t.did}): ${t.words}`),
     });

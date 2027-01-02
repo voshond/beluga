@@ -7,7 +7,7 @@ import type { PlanView } from './progress.js';
 /**
  * A plan moving to another computer (BLG-806), as the daemons see it. The old computer packs it:
  * the plan (its draft and approved body, its runs and activity), its conversation, its board tasks
- * and their proof files, and the branches its work is on. The new one unpacks it into the matching
+ * and their files, and the branches its work is on. The new one unpacks it into the matching
  * project there, made ready to carry on: the plan's next agents start there, each open milestone
  * from the branch its agent left. Your app moves it (src/machines/move-plan.ts); the old copy is
  * only archived once the new one is in. Browser-safe.
@@ -22,7 +22,7 @@ export interface PlanPackage {
   readonly issues: readonly Issue[];
   /** What its agents handed each other (a check's screenshots): kept with the plan or a task of it (handed-files.ts). */
   readonly handed?: readonly HandedCarry[];
-  /** Their proof files that came along (by proof id). */
+  /** Their files that came along (by file id). */
   readonly files: Readonly<Record<string, CarriedFile>>;
   /** The project it's in, as the other computer finds it (by origin, else by name). */
   readonly project: { readonly name: string; readonly origin?: string };

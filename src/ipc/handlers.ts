@@ -6,7 +6,7 @@ import type { LogItem } from '../core/store.js';
 import { residueSoon } from '../factory/residue-run.js';
 import { heavyStatus, runHeavyNow } from '../workspaces/heavy-work.js';
 import { saveProjectPlanDone } from '../workspaces/scripts.js';
-import { git, tryGit } from '../workspaces/git.js';
+import { GitMissingError, git, gitRuns, tryGit } from '../workspaces/git.js';
 import { byYourHand } from '../core/by-hand.js';
 import { type WorktreeMover, worktreeMover } from '../core/worktree-move.js';
 import type { Session } from '../core/session.js';
@@ -42,11 +42,13 @@ import { SUGGEST_ALL, chooseProjectIcon, readProjectIcon, suggestProjects } from
 import type { Args, Method } from './api.js';
 import { NETWORK_HANDLERS } from './network-handlers.js';
 import { ACCOUNT_HANDLERS } from './account-handlers.js';
+import { OUTSIDE_HANDLERS } from './outside-handlers.js';
+import { PLUGINS_HANDLERS } from './plugins-handlers.js';
 import { SLACK_HANDLERS } from './slack-handlers.js';
 import { FACTORY_HANDLERS } from './factory-handlers.js';
 import { keepRunsWith, keptOwnPick, memberPolicyOf } from '../factory/host.js';
 import { noteTurnBy } from '../factory/turns.js';
-import { bringFirst, landHere } from './bring-first.js';
+import { bringFirst, byAddress, landHere } from './bring-first.js';
 import { MINE, landProject, packProject, senderOf } from '../machines/send-project.js';
 import { readyingOf } from '../machines/ready.js';
 import { currentAsker } from '../core/client-context.js';
@@ -138,7 +140,7 @@ const plasticAbove = (dir: string): string | undefined => {
 const bench = (s: Session): Workbench | undefined => s.workbench;
 
 /** Pull a file from a friend's share through this session's connection. */
-const fetchShared = (s: Session): FetchShared => (at, max) => fetchBytes(at, s.files.request.bind(s.files), max);
+const fetchShared = (s: Session): FetchShared => (at, max, small) => s.files.picture(at, max, small === true);
 
 /** A terminal program started (or already running), by key; undefined when it couldn't start. */
 const started = (pty: { id: string } | undefined): string | undefined => pty?.id;
@@ -219,6 +221,7 @@ export const HANDLERS = {
   'host.steerNow': (s, requestId) => s.host.steerNow(requestId),
   'host.cancelSteer': (s, requestId) => s.host.cancelSteer(requestId),
   'host.stopRun': (s, channel) => stopChat(s, channel),
+  'host.stopBackground': (s, channel, row) => s.host.stopBackground(channel, row),
   'threads.stop': (s, id): ReturnType<Session['host']['stopRun']> => {
     // A thread on another place (BLG-1683): a person's Stop goes there.
     const away = threadsOf(s)?.away.find(id);
@@ -325,9 +328,9 @@ export const HANDLERS = {
     const image = s.store.getState().viewer?.image;
     return image ? { width: image.width, height: image.height, data: Buffer.from(image.data.buffer, image.data.byteOffset, image.data.byteLength).toString('base64') } : undefined;
   },
-  'files.readImageFile': async (s, at) => {
-    const { mediaType, bytes } = await s.files.readImageFile(at);
-    return { mediaType, data: bytes.toString('base64') };
+  'files.readImageFile': async (s, at, opts) => {
+    const { mediaType, bytes, preview } = await s.files.readImageFile(at, opts?.small === true);
+    return { mediaType, data: bytes.toString('base64'), ...(preview ? { preview } : {}) };
   },
   'files.version': (s, at) => s.files.fileVersion(at),
   'files.localImage': (_s, file, have) => readLocalImage(file, have),
@@ -339,7 +342,7 @@ export const HANDLERS = {
   'workspaces.refresh': (s) => ctl(s)?.refresh(),
   'workspaces.newWorktree': async (s, projectId, name, opts) => (await ctl(s)?.newWorktree(projectId, name, { ...(opts?.base ? { base: opts.base } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.copy ? { copy: opts.copy } : {}) }))?.id,
   'workspaces.newChat': async (s, projectId, title, dir, opts) => (await ctl(s)?.newChat(projectId, title, dir ?? undefined, opts?.titleFrom ? { titleFrom: opts.titleFrom } : {}))?.id,
-  'workspaces.startChat': (s, projectId, text, dir, opts) => (maybeStatsOf(s)?.prompt(`new-chat:${projectId}`, text), byYourHand(text, () => withPlaces(text, opts?.places, () => bringFirst(s, text, opts?.bring, () => ctl(s)?.startChat(projectId, text, dir ?? undefined, { ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...chatMade(s, opts) }))))),
+  'workspaces.startChat': (s, projectId, text, dir, opts) => (maybeStatsOf(s)?.prompt(`new-chat:${projectId}`, text), byYourHand(text, () => withPlaces(text, opts?.places, () => bringFirst(s, text, opts?.bring, () => ctl(s)?.startChat(projectId, text, dir ?? undefined, { ...(opts?.stay ? { stay: true } : {}), ...(opts?.terminal ? { terminal: true } : {}), ...(opts?.plan ? { plan: true } : {}), ...(opts?.tasks ? { tasks: true } : {}), ...(opts?.agent ? { agent: opts.agent } : {}), ...(opts?.builder ? { builder: opts.builder } : {}), ...(opts?.starters ? { starters: opts.starters } : {}), ...ownPick(opts), ...chatMade(s, opts) }))))),
   // Keys pasted into its first message (BLG-965) are its own variables before it starts, so its first run has them.
   'workspaces.startWorktree': async (s, projectId, text, opts) => {
     const vars = opts?.vars?.filter((v) => v.key) ?? [];
@@ -374,11 +377,11 @@ export const HANDLERS = {
     if (!p || p.plastic?.native) throw new Error(p ? `${p.name} is a Plastic project: it can’t be sent. Get it ready there first` : 'Its project isn’t here');
     return moverIn(s).sendPackage(await packProject(p.root, p.name, currentAsker()?.kind === 'member'), 'This project');
   },
-  'workspaces.moveProjectLand': (s, token, name) => projectLandings(token, async () => {
+  'workspaces.moveProjectLand': (s, token, name, origin) => projectLandings(token, async () => {
     const by = senderOf() ?? MINE;
     const land = landHere(s, by);
     const had = new Set(land.projects().map((p) => p.id));
-    const id = await landProject(moverIn(s).takePackage(token), name, land);
+    const id = await landProject(moverIn(s).takePackage(token), name, land, byAddress(s, origin));
     const made = had.has(id) ? undefined : s.store.getState().projects.find((p) => p.id === id);
     // Its tools and setup are seen to beside the work, as for one a message brings.
     if (made) readyingOf(s).startHere(made, by === MINE ? undefined : by);
@@ -512,7 +515,7 @@ export const HANDLERS = {
   // On a factory, a member's pick is their own (BLG-1766): kept for their next turn while the chat is on another's.
   'workbench.setModel': (s, channel, value) => (keptOwnPick(s, channel, { model: value }) ? undefined : s.workbench ? s.workbench.setModel(channel, value) : s.setPrefs({ model: value || undefined })),
   'workbench.setEffort': (s, channel, effort) => (keptOwnPick(s, channel, { effort }) ? undefined : s.workbench ? s.workbench.setEffort(channel, effort) : s.setPrefs({ effort: effort === 'auto' ? undefined : effort })),
-  'workbench.createPr': (s, id, extra) => bench(s)?.createPr(id, extra),
+  'workbench.createPr': (s, id, extra, opts) => bench(s)?.createPr(id, extra, opts),
   'workbench.quickPr': (s, id, opts) => bench(s)?.quickPr(id, opts),
   'workbench.mergeToBase': (s, id, opts) => bench(s)?.mergeToBase(id, opts),
   'workbench.gitFix': (s, id, fix, retry) => bench(s)?.gitFix(id, fix, retry),
@@ -542,6 +545,11 @@ export const HANDLERS = {
   'workbench.resetPrompt': (s, id) => bench(s)?.resetPrompt(id),
   'workbench.measureDisk': (s) => bench(s)?.measureDisk(),
   'workbench.checkAgents': async (s) => (await bench(s)?.checkAgents()) ?? s.store.getState().runtimes,
+  'workbench.agentInstall': (s, runtime) => bench(s)?.agentInstall(runtime) ?? false,
+  'workbench.agentInstalls': async (s) => (await bench(s)?.agentInstalls()) ?? [],
+  'workbench.agentInstallStop': (s, runtime) => bench(s)?.agentInstallStop(runtime),
+  'workbench.agentSignIns': async (s) => (await bench(s)?.agentSignIns()) ?? [],
+  'workbench.agentSignInStep': (s, runtime, step) => bench(s)?.agentSignInStep(runtime, step),
   // The default subscription's, whose status its rows show.
   'workbench.agentSignIn': (s, runtime) => {
     const id = hasSubscriptions(runtime) ? s.subscriptions.chosen(runtime) : MAIN_SUBSCRIPTION;
@@ -619,9 +627,9 @@ export const HANDLERS = {
     return out.text;
   },
 
-  'attachments.read': async (s, owner, file) => {
-    const bytes = await readAttachment(owner, file, s.selfId, fetchShared(s));
-    return { mime: mediaTypeOf(file), size: bytes.byteLength, data: bytes.toString('base64') };
+  'attachments.read': async (s, owner, file, opts) => {
+    const { bytes, preview } = await readAttachment(owner, file, s.selfId, fetchShared(s), undefined, opts?.small === true);
+    return { mime: preview?.mime ?? mediaTypeOf(file), size: bytes.byteLength, data: bytes.toString('base64'), ...(preview ? { preview } : {}) };
   },
   'attachments.open': async (s, owner, file) => openWithSystem(await attachmentOnDisk(owner, file, s.selfId, fetchShared(s))),
 
@@ -654,6 +662,8 @@ export const HANDLERS = {
       return choice ? { ...added, tasks: { use: choice.use, via: 'plastic', ...(branch ? { branch } : {}) } } : added;
     }
     if (isMainCheckout(abs)) {
+      // Without git it would be added with nothing in it: refused, with what to do.
+      if (c && !(await gitRuns())) return { error: new GitMissingError().message };
       const added = (await c?.addProject(abs)) ?? {};
       // A Plastic workspace whose folder has git of its own: its tasks use that git.
       return added.project && isPlasticWorkspace(abs) && existsSync(path.join(abs, '.git')) ? { ...added, tasks: { use: 'full', via: 'folder_git' } } : added;
@@ -875,6 +885,8 @@ export const HANDLERS = {
   ...NETWORK_HANDLERS,
   ...ACCOUNT_HANDLERS,
   ...SLACK_HANDLERS,
+  ...OUTSIDE_HANDLERS,
+  ...PLUGINS_HANDLERS,
   ...FACTORY_HANDLERS,
   ...SUPPORT_HANDLERS,
   ...AGENT_SETUP_HANDLERS,

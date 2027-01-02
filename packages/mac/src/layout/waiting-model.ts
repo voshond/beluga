@@ -2,7 +2,7 @@ import { botOf } from '@beluga/core/sentinel/bot.js';
 import type { DomainState, View } from '../../../../src/core/store.js';
 import type { Notice } from '../../../../src/core/work-store.js';
 import type { NeedsYou } from '../../../../src/companion/protocol.js';
-import { allNeeds, needMatches, neededNow } from '../../../../src/companion/needs-you.js';
+import { allNeeds, givenStillOpen, needMatches, neededNow, noticeNeed } from '../../../../src/companion/needs-you.js';
 import { macViewFor, needView } from '../../../../src/companion/open-on-mac.js';
 import { giverOfNeed } from '../../../../src/core/team/model.js';
 import { planTitle } from '../../../../src/core/plans/model.js';
@@ -128,7 +128,7 @@ export function waitingSheet(id: string): NativeSheet | undefined {
 /** The tasks behind a teammate's one card, newest first (none: it's about one task, or something else). */
 function givenTasks(state: DomainState, need: string): Waiting['tasks'] {
   const giver = giverOfNeed(need);
-  const given = giver === undefined ? [] : state.team.assigned.filter((a) => a.byId === giver);
+  const given = giver === undefined ? [] : givenStillOpen(state).filter((a) => a.byId === giver);
   return given.length > 1 ? given.map((a) => ({ id: a.issueId, key: a.key, title: a.title })).reverse() : undefined;
 }
 
@@ -154,13 +154,6 @@ const WAITING_DEPTH = 16;
 
 /** Two waiting lists say the same (to the bottom of every answer: BLG-905), so the bell redraws only when one changes. */
 export const sameWaiting = (a: readonly Waiting[], b: readonly Waiting[]): boolean => sameDeep(a, b, WAITING_DEPTH);
-
-/** The request a notice is about: its `need`, or the approval or question it names (`ref`). */
-export function noticeNeed(n: Pick<Notice, 'need' | 'ref' | 'tag'>): string | undefined {
-  if (n.need) return n.need;
-  if (n.ref === undefined) return undefined;
-  return n.tag === 'approval' ? `approval:${n.ref}` : `question:${n.ref}`;
-}
 
 /** A notice about something still waiting: the waiting row stands for it, so the history leaves it out. */
 export function isCovered(n: Pick<Notice, 'need' | 'ref' | 'tag'>, waiting: readonly Waiting[]): boolean {

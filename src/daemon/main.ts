@@ -7,6 +7,7 @@ import { copyNative } from '../core/clipboard.js';
 import { currentClient } from '../core/client-context.js';
 import { belugaHome } from '../core/home.js';
 import { neverWaitForDisk } from '../core/shares.js';
+import { sharedVoice } from '../core/voice.js';
 import { lockedNow } from '../factory/lock.js';
 import { WEB_OFF_TAILNET } from '../factory/lock-door.js';
 import { isFactory, readFactoryFile } from '../factory/service.js';
@@ -40,11 +41,15 @@ import { publicWords } from './reach/public.js';
 import { tailscaleWords } from './reach/tailscale.js';
 import { dropAppImageEnv } from '../core/appimage-env.js';
 import { dropGitLocalEnv } from '../core/git-env.js';
+import { startCommandsAside } from '../core/proc.js';
+import { gitOntoPath } from '../workspaces/git.js';
 import { isFactoryHome, startFactoryRuns } from '../factory/runs-here.js';
 import { runningIn, stopStaleDaemons, systemDeps } from '../core/stale-daemons.js';
 
 /** How long the daemon waits after the last screen closes before leaving the room. */
 export const LINGER_MS = 3000;
+/** After Beluga started: its first screen comes first, then a model of the past makes way for TinyASR (voice.ts). */
+const VOICE_MOVES_AFTER_MS = 60_000;
 /** A daemon nobody attaches to (the screen that started it died) stops after this long. */
 export const FIRST_CLIENT_MS = 30_000;
 
@@ -134,6 +139,7 @@ export async function startDaemon(config: Config, opts: DaemonOptions): Promise<
     return stopping;
   };
 
+  const loadedAt = performance.now();
   const core = await buildCore(config, {
     // The clipboard tool on this computer first; else the screen that asked.
     copy: async (text) => {
@@ -157,6 +163,7 @@ export async function startDaemon(config: Config, opts: DaemonOptions): Promise<
     },
     // A preview your agent checks before it shows it: drawn off screen in the Mac window (a first build may take a while).
     drawPreview: (frame) => server.callMacCap('drawPreview', [frame], 25_000),
+    askPages: (plugin) => server.askPages(plugin),
     // Every screen closes: the app quits too, not starting Beluga again (#891).
     shutdown: () => void stop(STOPPED_REASON),
   }, { network: true });
@@ -201,6 +208,8 @@ export async function startDaemon(config: Config, opts: DaemonOptions): Promise<
   }
   writeDaemonInfo({ pid: process.pid, port, token, version: opts.version, ipc: IPC_VERSION, room: core.room, roomKey: roomKeyOf(config), startedAt: Date.now(), keepAlive: opts.keepAlive, ...(belugaEnv('SERVICE') === '1' ? { service: true } : {}), workspaces: core.workspacesHome });
   log(`listening on 127.0.0.1:${port} for ${core.room}${opts.keepAlive ? ' (kept alive)' : ''}`);
+  // Since this process began: what a slow start on someone's computer was waiting on.
+  log(`start: code loaded after ${Math.round(loadedAt)} ms, listening after ${Math.round(performance.now())} ms`);
 
   let linger: NodeJS.Timeout | undefined;
   let firstClient: NodeJS.Timeout | undefined;
@@ -231,6 +240,7 @@ export async function startDaemon(config: Config, opts: DaemonOptions): Promise<
   const record = opts.record;
   const stopActions = record ? core.session.store.onAction((a) => record.action(a.type)) : () => undefined;
   core.start();
+  if (config.mode !== 'demo') setTimeout(() => void sharedVoice().moveOver().catch((err: unknown) => log(`voice: ${errorText(err)}`)), VOICE_MOVES_AFTER_MS).unref();
   const waitAgain = neverWaitForDisk();
   const onPeriod = (lag: LagStats): void => {
     record?.period(lag, process.memoryUsage());
@@ -251,6 +261,9 @@ export async function runDaemon(config: Config, opts: DaemonOptions): Promise<vo
   dropGitLocalEnv();
   // Started from the Linux AppImage: what it runs uses the system's libraries, not the app's (appimage-env.ts).
   dropAppImageEnv();
+  // Git is installed but not on the PATH Beluga was started with: the agents it runs find it too.
+  if (process.platform === 'win32') gitOntoPath();
+  startCommandsAside();
   const write = (line: string): void => {
     if (opts.log) opts.log(line);
     else process.stderr.write(`${new Date().toISOString()} ${line}\n`);

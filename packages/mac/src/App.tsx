@@ -1,6 +1,7 @@
 import { TransferStack } from './chat/TransferStack.js';
 import type { SettingsSection } from '@beluga/ui/settings-menus.js';
 import { PagePill } from './voicepill/PagePill.js';
+import { DictationHistory } from './chat/DictationHistory.js';
 import { useDictationSetup } from './lib/dictation.js';
 import { useTypingPace } from './lib/typing-pace.js';
 import * as Tooltip from '@radix-ui/react-tooltip';
@@ -57,7 +58,9 @@ import { SelectionBar } from './components/SelectionBar.js';
 import s from './layout/Shell.module.css';
 import { CallLayer } from './call/CallLayer.js';
 import { Visitor } from './sentinel/bot/Visitor.js';
+import { Invite } from './sentinel/bot/Invite.js';
 import { NearbyOffer } from './machines/NearbyOffer.js';
+import { PluginLayer } from './plugins/PluginLayer.js';
 
 /** What the core asks to open (from a /command, or the first invite) shows as this window's own dialog. */
 function useOverlays() {
@@ -269,13 +272,18 @@ export function App() {
       <CallLayer />
       {/* A sentinel comes by with something for you (docs/sentinel-bots.md). */}
       {welcome.open ? null : <Visitor />}
+      {welcome.open ? null : <Invite />}
       <TransferStack />
+      {/* Your plugins (docs/plugins.md): their styles, background pages and mods. */}
+      <PluginLayer />
       <MessageBanner />
       {/* Undo for a few seconds after a settle, a Remind Me Later or an archive (⌘Z for the rest). */}
       <UndoBar />
       <ErrorLine />
       {/* In a browser: a dictation going on in a chat you left (BLG-1833). In the app, the pill over the screen shows it. */}
       <PagePill />
+      {/* Your past dictations, when they're kept (Settings › Voice › History). */}
+      <DictationHistory />
       {welcome.open ? <Onboarding start={welcome.start} fade={welcome.fade} onClose={welcome.close} onArrive={welcome.arrive} /> : null}
       {/*
        * Windows: the window's own minimize, maximize and close (it has no title bar there). Last on

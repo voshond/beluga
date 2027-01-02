@@ -84,6 +84,8 @@ export interface RunBriefInput {
   readonly reports: boolean;
   /** The names of the variables the sentinel holds itself. */
   readonly variables?: readonly string[];
+  /** Its loose ends, and how it keeps them (ends.ts). */
+  readonly ends?: readonly string[];
   /** Its own folder, and what is in it (none: in memory, or a friend's). */
   readonly files?: { readonly folder: string; readonly list: readonly WhaleFile[] };
 }
@@ -100,6 +102,7 @@ export function sentinelRunPrompt(input: RunBriefInput): string {
     `What it does: ${s.steps.map((st) => `${st.name} (${stepSentence(st)})`).join(' → ')}.`,
     'Nobody is watching this conversation while it runs: don’t ask the user questions here, decide and say what you decided.',
     ...botRunLines(s, input.variables),
+    ...(input.ends ?? []),
     ...(input.trigger.late ? lateLines(input.trigger.late, input.now ?? Date.now(), input.tz) : []),
     '<sentinel_trigger>',
     fence(input.trigger.summary),
@@ -119,7 +122,7 @@ export function sentinelRunPrompt(input: RunBriefInput): string {
       ? [`This whale keeps numbers: for each one you find, call mcp__beluga_dashboard__sentinel_measure(name, value, unit?)${measureNames(s)}. Only real numbers you looked up; never guess one.`]
       : []),
     input.reports
-      ? 'Your last message is this run’s report (Markdown). Start with one line that says what happened; it’s shown on the whale’s row and the phone.'
+      ? 'Your last message is this run’s report (Markdown). Start with one line that says what happened; it’s shown on the whale’s row and the phone. Then a blank line, and only what they need to know or do.'
       : 'Your last message is this step’s output for the next steps: keep it to what they need.',
   ].join('\n');
 }
@@ -355,18 +358,21 @@ export function sentinelAskBrief(s: Sentinel, items: readonly Sentinel[], recipe
 /** Sentinels one per line, for sentinel_list. */
 export function describeSentinels(items: readonly Sentinel[], extra: (s: Sentinel) => string): string {
   if (!items.length) return 'No whales yet.';
-  return items.map((s) => `${s.name} · called ${botOf(s).name} · ${scheduleSentence(s.trigger)} · ${s.paused ? (s.pausedWhy ?? 'paused') : 'watching'} · ${ACCESS_INFO[s.access].label}${extra(s)} · \`sentinel:${s.id}\``).join('\n');
+  return items.map((s) => `${s.name} · called ${botOf(s).name} · ${scheduleSentence(s.trigger)} · ${s.paused ? (s.pausedWhy ?? 'paused') : 'on'} · ${ACCESS_INFO[s.access].label}${extra(s)} · \`sentinel:${s.id}\``).join('\n');
 }
 
 /** How sentinels work, in Claude's words: triggers, steps and their fields, templates, access, recipes. */
 export function howSentinelsWork(others: readonly Sentinel[], recipes: readonly Recipe[]): string[] {
   const kinds = (Object.keys(STEP_INFO) as StepKind[]).filter(stepAvailable);
   return [
-    'When it runs: schedule (every: minutes with minutes 1 | 5 | 10 | 15 | 30 on the clock, hours | day | other-day | week | month, at "HH:MM",',
-    'days for week, day for month; a frequent one with an agent step uses the plan fast: prefer 15 or 30 minutes, or set limits.perDay), manual (only when',
+    'When it runs: schedule (every: minutes with minutes 1 | 5 | 10 | 15 | 30 on the clock, hours | day | other-day | week | month | cron, at "HH:MM",',
+    'days for week, day for month, cron as five fields for cron; a frequent one with an agent step uses the plan fast: prefer 15 or 30 minutes, or set limits.perDay), manual (only when',
     `the user presses Run), after (another whale’s run ends: on success, failure or always${others.length ? `; the others: ${others.map((o) => `${fence(o.name)} (${o.id})`).join(', ')}` : ''}),`,
     'or an event: beluga (what: task-done | pr-opened | pr-merged | milestone-passed | claude-finished | friend-asks), github (the project’s',
-    'repository, polled; what: issue-opened | issue-labelled with label | pr-opened | workflow-failed | deployment-failed), uptime',
+    'repository, polled; what: issue-opened | issue-labelled with label | pr-opened | workflow-failed | deployment-failed | commented | mentioned |',
+    'reviewed | pushed with branch | pr-labelled with label | checks-finished with result | pr-conflict | pr-merged | security-alert; skipOwn leaves',
+    'out what the user’s own account did), linear (what: assigned | mentioned | new-issue | state with state; team), mail (provider, user, password',
+    'as the $NAME of a variable, from, subject), calendar (url as the $NAME of a variable, before in minutes, match, allDay), uptime',
     '(url, minutes 1 | 5 | 15, expect a status; fires when it goes down and when it’s back), sentry (org, project, what: new-issue |',
     'regression | spike; needs $SENTRY_TOKEN), webhook (its URL is on the whale’s page; signature github), computer (what happens on',
     `${THE_COMPUTER}: wakes | file-added with folder and match like *.pdf | app-opened or app-quit with app | battery-low with percent | plugged-in |`,

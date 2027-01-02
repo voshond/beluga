@@ -7,12 +7,14 @@ import { Suspense, createContext, lazy, memo, useContext, useEffect, useMemo, us
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import { ATTACHMENT_SCHEME } from '@beluga/core/attachment-share.js';
+import { attachmentRest } from '@beluga/core/attachment-share.js';
 import type { LinkTarget } from '@beluga/shared/link-target.js';
 import { parseAttachmentHref } from '@beluga/shared/attachment-links.js';
 import { Icon } from '../components/Icon.js';
 import { type ChatImage, openLightbox } from './images.js';
-import { Thumb } from './ChatImages.js';
+import { AnswerPicture, PictureRow } from './AnswerPicture.js';
+import { ChatSound } from './ChatSound.js';
+import { ChatVideo } from './ChatVideo.js';
 import { ImageChip } from './ImageChip.js';
 import { imageSource, keepWindowsPaths, localImage, messageImages, sharedImage } from './md-images.js';
 import { useActions } from '../lib/actions.js';
@@ -53,6 +55,7 @@ import { PREVIEW_FENCE, parsePreviewRef } from '@beluga/shared/preview/ref.js';
 import { PreviewNotice, usePreviewHere } from '../components/preview/PreviewNotice.js';
 import { linkPaths, parsePathHref } from '@beluga/shared/render/path-refs.js';
 import { PathLink } from './PathLink.js';
+import { CodeRefs } from '../plugins/code-refs.js';
 import s from './chat.module.css';
 import { thisComputer } from '../lib/os-words.js';
 
@@ -125,8 +128,8 @@ function Code({ code, lang, onRun }: { code: string; lang?: string; onRun?: ((co
 /** Where a markdown link goes: a web page, an image someone sent, or a file in a share. */
 function targetOf(href: string): LinkTarget {
   if (/^https?:\/\//i.test(href)) return { kind: 'url', url: href };
-  if (href.startsWith(ATTACHMENT_SCHEME)) {
-    const rest = href.slice(ATTACHMENT_SCHEME.length);
+  const rest = attachmentRest(href);
+  if (rest !== undefined) {
     const at = rest.indexOf('/');
     return { kind: 'attachment', owner: rest.slice(0, at), file: rest.slice(at + 1), label: 'image' };
   }
@@ -135,28 +138,30 @@ function targetOf(href: string): LinkTarget {
 }
 
 /** An image in the text: a file on this Mac as a thumbnail (click for full size), else a quiet chip. */
-function MdImage({ src, alt, all, local }: { src: string; alt: string; all: readonly ChatImage[]; local: boolean }) {
+function MdImage({ src, alt, all, local, live }: { src: string; alt: string; all: readonly ChatImage[]; local: boolean; live: boolean }) {
   const actions = useActions();
   const source = imageSource(src);
   // Someone else's message never makes this Mac read its own files (a path to your screenshot, say).
-  if (source.kind === 'local' && !local) {
+  if ((source.kind === 'local' || source.kind === 'video' || source.kind === 'sound') && !local) {
     return (
-      <span className={s.imageRef} title={`${source.path} (pictures on ${thisComputer()} show only in your own and your agent’s messages)`}>
+      <span className={s.imageRef} title={`${source.path} (files on ${thisComputer()} show only in your own and your agent’s messages)`}>
         <Icon name="image" size={11} />
         {alt || baseName(source.path)}
       </span>
     );
   }
+  if (source.kind === 'video') return <ChatVideo path={source.path} alt={alt} />;
+  if (source.kind === 'sound') return <ChatSound path={source.path} alt={alt} />;
   if (source.kind === 'local') {
     const index = all.findIndex((i) => i.local === source.path);
     const image = all[index] ?? localImage(source.path, alt);
-    return <Thumb image={image} all={index < 0 ? [image] : all} index={Math.max(0, index)} tiled={false} />;
+    return <AnswerPicture key={image.href} image={image} all={index < 0 ? [image] : all} live={live} />;
   }
   // A copy its computer serves to the people reading it (an agent's picture): fetched like a sent image.
   if (source.kind === 'attachment') {
     const index = all.findIndex((i) => i.href === source.href);
     const image = all[index] ?? sharedImage(source, alt);
-    return <Thumb image={image} all={index < 0 ? [image] : all} index={Math.max(0, index)} tiled={false} />;
+    return <AnswerPicture key={image.href} image={image} all={index < 0 ? [image] : all} live={live} />;
   }
   // The window only loads what Beluga reads for it, so a web image opens in the browser instead.
   if (source.kind === 'remote') {
@@ -181,7 +186,7 @@ const LiveText = createContext(false);
 const MessageImages = createContext<readonly ChatImage[]>([]);
 
 function MessageImage({ src, alt, local }: { src: string; alt: string; local: boolean }) {
-  return <MdImage src={src} alt={alt} all={useContext(MessageImages)} local={local} />;
+  return <MdImage src={src} alt={alt} all={useContext(MessageImages)} local={local} live={useContext(LiveText)} />;
 }
 
 /** A graph block in a message (its own component, so it stays mounted while the text grows). */
@@ -310,6 +315,8 @@ export const Markdown = memo(function Markdown({ text, paths = false, localImage
   const { client } = useBeluga();
   // The board's keys as one string, so a task changing doesn't draw every message again.
   const keys = useApp((st) => (tasks ? boardKeys(st.board.issues) : ''));
+  // A plugin's own codes, in a chat it shows (plugins/PluginChat.tsx).
+  const codes = useContext(CodeRefs);
   const worktrees = useApp((st) => (tasks ? worktreeIds(st.projects) : ''));
   // Paths relative to a worktree link only where there's one on screen to open them in.
   const inWorktree = useApp((st) => paths && st.view.kind === 'workspace');
@@ -334,8 +341,8 @@ export const Markdown = memo(function Markdown({ text, paths = false, localImage
     const withChats = codeChatRefs(withMentions);
     const withPaths = paths ? linkPaths(withChats, { relative: inWorktree }) : withChats;
     const board = new Set(keys.split(' '));
-    return math.restore(keys ? linkTaskKeys(withPaths, (k) => board.has(k)) : withPaths);
-  }, [text, keys, worktrees, mentions, paths, inWorktree, typed, keyNames]);
+    return math.restore(keys || codes ? linkTaskKeys(withPaths, (k) => board.has(k) || Boolean(codes?.has(k))) : withPaths);
+  }, [text, keys, worktrees, mentions, paths, inWorktree, typed, keyNames, codes]);
   // Every local image in the message, so the lightbox steps from one to the next.
   const images = useMemo(() => messageImages(text, localImages), [text, localImages]);
   // The same renderers from one render to the next: a new one would remount what it drew (a graph
@@ -346,9 +353,9 @@ export const Markdown = memo(function Markdown({ text, paths = false, localImage
     p: ({ node, children }) => {
       const count = imagesOnly(node as HastNode | undefined);
       return count ? (
-        <div className={s.mdImages} data-count={count > 1 ? 'many' : 'one'}>
+        <PictureRow className={s.mdImages} count={count}>
           {children}
-        </div>
+        </PictureRow>
       ) : (
         <p>{children}</p>
       );
@@ -357,7 +364,16 @@ export const Markdown = memo(function Markdown({ text, paths = false, localImage
       const mention = parseMentionHref(href);
       if (mention) return <MentionPill mention={mention} />;
       // A bare task key (shared/task-refs.ts linkTaskKeys): the board's small chip.
-      if (href.startsWith(TASK_LINK_SCHEME)) return <TaskKeyChip taskKey={href.slice(TASK_LINK_SCHEME.length)} />;
+      if (href.startsWith(TASK_LINK_SCHEME)) {
+        const key = href.slice(TASK_LINK_SCHEME.length);
+        if (codes?.has(key))
+          return (
+            <button type="button" className={s.codeRef} onClick={() => codes.open(key)}>
+              {key}
+            </button>
+          );
+        return <TaskKeyChip taskKey={key} />;
+      }
       // A key this chat keeps: its chip (the words say $NAME; the agent has the key in its environment).
       if (href.startsWith(KEY_LINK))
         return (
@@ -436,7 +452,7 @@ export const Markdown = memo(function Markdown({ text, paths = false, localImage
         }
       />
     ),
-  }), [actions, localImages]);
+  }), [actions, localImages, codes]);
   return (
     <LiveText.Provider value={live}>
       <MessageImages.Provider value={images}>

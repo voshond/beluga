@@ -96,7 +96,9 @@ export async function startDemo({ home, claude, port, linkMs = 0, scene }: { hom
   // A junction on Windows, where a folder symlink needs admin rights (other systems ignore the type).
   symlinkSync(path.join(os.tmpdir(), cache), path.join(tmp, cache), 'junction');
   // node itself, not npx tsx (two processes fewer per daemon).
-  const child = spawn(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'daemon', '--keep-alive', 'demo'], {
+  // `npm run e2e:shipped` runs the engine as a release has it (playwright.shipped.config.ts).
+  const engine = process.env.BELUGA_E2E_ENGINE;
+  const child = spawn(process.execPath, [...(engine ? [path.join(engine, 'dist/cli.js')] : ['--import', 'tsx', 'src/cli.ts']), 'daemon', '--keep-alive', 'demo'], {
     cwd: repo,
     // GitHub is a stand-in (e2e/fake-gh.mjs): its PRs are whatever a test writes to fake-gh.json. So is
     // Tailscale (e2e/fake-tailscale.mjs), and each daemon's web port is a free one (never the real 7777).
@@ -110,7 +112,7 @@ export async function startDemo({ home, claude, port, linkMs = 0, scene }: { hom
       TMP: tmp,
       // The daemon stops when its input ends; a parent that passes this setting on would stop it at once, so it is cleared.
       BELUGA_STOP_ON_INPUT_END: '',
-      ...both({ HOME: home, CLAUDE_HOME: claude, GH: path.join(import.meta.dirname, 'fake-gh.mjs'), TAILSCALE: path.join(import.meta.dirname, 'fake-tailscale.mjs'), WEB_PORT: '0', FAKE_GH: path.join(home, 'fake-gh.json'), DEMO_PACE: process.env.E2E_DEMO_PACE ?? '0.3', ALLOW_ORIGINS: `http://localhost:${port}`, NETWORK: '', COMPUTER: e2ePlatform(), DEMO_LINK_MS: String(linkMs), EXTERNAL_PORT: '0', ...(scene ? { DEMO_SCENE: scene } : {}) }),
+      ...both({ HOME: home, CLAUDE_HOME: claude, GH: path.join(import.meta.dirname, 'fake-gh.mjs'), TAILSCALE: path.join(import.meta.dirname, 'fake-tailscale.mjs'), WEB_PORT: '0', FAKE_GH: path.join(home, 'fake-gh.json'), DEMO_PACE: process.env.E2E_DEMO_PACE ?? '0.3', ALLOW_ORIGINS: `http://localhost:${port}`, NETWORK: '', COMPUTER: e2ePlatform(), DEMO_LINK_MS: String(linkMs), EXTERNAL_PORT: '0', PLUGINS_HOME: path.join(claude, 'made-plugins'), ...(scene ? { DEMO_SCENE: scene } : {}) }),
     },
     stdio: ['ignore', out, out],
   });

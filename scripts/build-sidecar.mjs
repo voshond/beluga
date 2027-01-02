@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { bundleEngine } from './bundle-engine.mjs';
 
 /** One place for the Node version: native modules' prebuilds must match its ABI. */
 export const NODE_VERSION = '24.22.0';
@@ -39,6 +40,12 @@ const out = path.resolve(flag('--out', path.join(tauri, 'resources/daemon')));
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 cpSync(path.join(root, 'dist'), path.join(out, 'dist'), { recursive: true });
+// The voice model's engine (src/core/tinyasr.ts), with its licenses: one build for every system.
+mkdirSync(path.join(out, 'native/tinyasr'), { recursive: true });
+for (const f of ['tinyasr.wasm', 'tinyasr-relaxed.wasm', 'LICENSE', 'NOTICE.md']) copyFileSync(path.join(root, 'native/tinyasr', f), path.join(out, 'native/tinyasr', f));
+// The example plugin, which Settings › Plugins lists (src/plugins/launch.ts).
+// (A release built again from an older tag has none.)
+if (existsSync(path.join(root, 'examples/plugins/notes'))) cpSync(path.join(root, 'examples/plugins/notes'), path.join(out, 'examples/plugins/notes'), { recursive: true });
 copyFileSync(path.join(root, 'package.json'), path.join(out, 'package.json'));
 copyFileSync(path.join(root, 'package-lock.json'), path.join(out, 'package-lock.json'));
 // The root package.json's postinstall (node scripts/patch-hyperdht.mjs) runs in this install too.
@@ -65,25 +72,11 @@ run('npm', ['ci', '--omit=dev', '--no-audit', '--no-fund', `--cpu=${arch}`, `--o
   if (!entry?.resolved || !entry?.integrity) throw new Error(`${name} isn't in package-lock.json`);
   writeFileSync(path.join(out, 'claude-code.json'), JSON.stringify({ version: entry.version, url: entry.resolved, integrity: entry.integrity }, null, 2) + '\n');
   rmSync(path.join(out, 'node_modules', name), { recursive: true, force: true });
-  // The voice models' graphics card support, the same way (src/core/voice-gpu.ts). A Mac's engine has it.
-  if (platform !== 'darwin') {
-    const gpu = `@fugood/node-whisper-${platform}-${arch}-vulkan`;
-    const it = lock.packages[`node_modules/${gpu}`];
-    if (!it?.resolved || !it?.integrity) throw new Error(`${gpu} isn't in package-lock.json`);
-    writeFileSync(path.join(out, 'voice-gpu.json'), JSON.stringify({ name: gpu, version: it.version, url: it.resolved, integrity: it.integrity }, null, 2) + '\n');
-  }
 }
 rmSync(path.join(out, 'package-lock.json'), { force: true });
 // Nothing loads these at run time (BLG-383): cloudflared's binary (downloaded to ~/.beluga/bin when
-// the relay fallback first needs it), mathjax's es5 build (math-svg.ts uses mathjax-full/js), and
-// whisper's C++ sources and wasm fallback (the native build is there).
-for (const dir of ['cloudflared/bin', 'mathjax-full/es5', '@fugood/whisper.node/src', '@fugood/node-whisper-wasm']) rmSync(path.join(out, 'node_modules', dir), { recursive: true, force: true });
-// Nor whisper's GPU builds: its CUDA one is 210 MB and needs NVIDIA's own libraries, and its Vulkan
-// one is downloaded when someone asks for it in Settings › Voice (voice-gpu.json, pinned above).
-{
-  const fugood = path.join(out, 'node_modules', '@fugood');
-  if (existsSync(fugood)) for (const name of readdirSync(fugood)) if (/^node-whisper-.+-(cuda|vulkan|snapdragon)$/.test(name)) rmSync(path.join(fugood, name), { recursive: true, force: true });
-}
+// the relay fallback first needs it), and mathjax's es5 build (math-svg.ts uses mathjax-full/js).
+for (const dir of ['cloudflared/bin', 'mathjax-full/es5']) rmSync(path.join(out, 'node_modules', dir), { recursive: true, force: true });
 // Nor type declarations, source maps, TypeScript sources or docs (licenses stay).
 const junk = /\.(d\.[cm]?ts|[cm]?ts|map|md|markdown)$/i;
 const strip = (dir) => {
@@ -106,6 +99,9 @@ const prune = (dir) => {
   }
 };
 prune(path.join(out, 'node_modules'));
+// The engine's start, joined from about 2,000 modules into far fewer files (scripts/bundle-engine.mjs). With
+// the packages it ships with, so after they're installed and trimmed.
+console.log(`The engine starts from ${await bundleEngine(path.join(out, 'dist'))} files`);
 // node-pty's helper must stay executable (some copies drop the bit).
 const helper = path.join(out, `node_modules/@lydell/node-pty-${platform}-${arch}/prebuilds/${platform}-${arch}/spawn-helper`);
 if (existsSync(helper)) chmodSync(helper, 0o755);

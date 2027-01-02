@@ -26,7 +26,11 @@ export type NativeSheet =
   /** "Are you sure?" before a menu option that removes something; Confirm picks it. */
   | { readonly kind: 'confirm_option'; readonly menu: MenuKind; readonly index: number; readonly id: string }
   /** "Are you sure?" for something that isn't a menu option (from the palette). */
-  | { readonly kind: 'confirm'; readonly title: string; /** Instead of the warning sign, for a question that warns of nothing. */ readonly icon?: import('../components/Icon.js').IconName; readonly message: string; /** Under the message, a line for each: how it went in each worktree. */ readonly list?: ReadonlyArray<{ readonly name: string; readonly text: string }>; readonly confirm: string; /** false: no Cancel (a notice with one button). */ readonly cancel?: string | false; readonly destructive?: boolean; /** The chats an archive or a delete is about: it says what goes with them (FamilyNotice.tsx). */ readonly family?: { readonly ids: readonly string[]; readonly action: 'archive' | 'delete'; /** The picked worktrees' own losses are named too (a sidebar batch). */ readonly own?: boolean }; /** What a merge ends, when it came from Slack: a summary is offered (lib/slack-offer.tsx). With `family`, that has it. */ readonly slack?: { readonly ids: readonly string[]; readonly what: 'merge' }; /** `told`: the threads whose losses the dialog named. */ readonly run: (told: readonly string[]) => void }
+  | { readonly kind: 'confirm'; readonly title: string; /** Instead of the warning sign, for a question that warns of nothing. */ readonly icon?: import('../components/Icon.js').IconName; readonly message: string; /** Under the message, a line for each: how it went in each worktree. */ readonly list?: ReadonlyArray<{ readonly name: string; readonly text: string }>; readonly confirm: string; /** false: no Cancel (a notice with one button). */ readonly cancel?: string | false; readonly destructive?: boolean; /** The chats an archive or a delete is about: it says what goes with them (FamilyNotice.tsx). */ readonly family?: { readonly ids: readonly string[]; readonly action: 'archive' | 'delete'; /** The picked worktrees' own losses are named too (a sidebar batch). */ readonly own?: boolean }; /** `told`: the threads whose losses the dialog named. */ readonly run: (told: readonly string[]) => void }
+  /** After a merge, an archive or a delete was confirmed: whether the Slack threads of the chats it ends get a summary (lib/slack-offer.tsx). `run`: go on, with that answer. */
+  | { readonly kind: 'slack_summary'; readonly what: 'merge' | 'archive' | 'delete'; /** Where it goes, in words: "Slack #payments". */ readonly to: string; /** How many chats. */ readonly count: number; readonly run: (send: boolean) => void }
+  /** Something you want Beluga to do: an idea for everyone (an issue), or a plugin of your own (plugins/IdeaSheet.tsx). */
+  | { readonly kind: 'idea' }
   /** Surface check: a program clicked in the chat, with Run, Show in its folder and Copy Path (lib/link-check.ts). */
   | { readonly kind: 'surface_check'; readonly path: string }
   /** At Send, in a chat another person owns, when the words name chats of yours: give their agent a copy, or not (BLG-152). */
@@ -51,7 +55,7 @@ export type NativeSheet =
   /** A new label in a project's set (a name, an icon, a color), put on a task too when it's opened from one; and its own labels, to remove. */
   | { readonly kind: 'new_label'; readonly projectId: string; readonly issueId?: string }
   /** Sync a project's tasks with Linear: connect a key and a team, or see how it syncs. */
-  | { readonly kind: 'task_sync'; readonly projectId: string }
+  | { readonly kind: 'task_sync'; readonly projectId: string; /** Opens on who to invite from the tracker. */ readonly people?: true }
   /** About This Project: what Claude reads when it writes a task there, shared with teammates (BLG-298). */
   | { readonly kind: 'project_context'; readonly projectId: string }
   | { readonly kind: 'task_pipeline'; readonly boardId: string }
@@ -66,6 +70,8 @@ export type NativeSheet =
   | { readonly kind: 'new_plan'; readonly projectId?: string; readonly projectIds?: readonly string[] }
   /** A new sentinel (docs/sentinel.md §3): from a recipe, or built yourself; `projectId` 'mac' is Your Mac. */
   | { readonly kind: 'new_dashboard' }
+  /** A bot of another app, brought over as a whale (docs/sentinel-bots.md, Bring one from another app). */
+  | { readonly kind: 'bring_whale' }
   /** Share a whale with a friend (docs/sentinel-bots.md, Shared with a friend). */
   | { readonly kind: 'share_whale'; readonly sentinelId: string }
   /** Make a schedule that wakes this chat (BLG-400): the message box's Schedule mode › When › Custom…. `moment`: where its time starts (an hour from now when unset). `onMade`: once it's made. */
@@ -77,6 +83,8 @@ export type NativeSheet =
   | { readonly kind: 'sentinel_data'; readonly sentinelId: string; readonly metric: string }
   /** The variables every whale gets (docs/sentinel-bots.md). */
   | { readonly kind: 'pod_env' }
+  /** Add Whales to Slack…: which ones get a Slack user of their own. */
+  | { readonly kind: 'whales_to_slack' }
   /** Your planning style (how you like plans cut). */
   | { readonly kind: 'plan_style' }
   /** Not yet: what a milestone still needs, for the plan's head Claude. */
@@ -134,6 +142,15 @@ export function closeSheet(): void {
   current = undefined;
   currentMachine = undefined;
   for (const l of [...listeners]) l();
+}
+
+/** Calls `fn` once, when `sheet` is no longer the one showing. */
+export function whenSheetGoes(sheet: NativeSheet, fn: () => void): void {
+  const off = subscribe(() => {
+    if (current === sheet) return;
+    off();
+    fn();
+  });
 }
 
 const subscribe = (l: Listener): (() => void) => {

@@ -1,4 +1,6 @@
+import { GhError, ghGate } from '../core/low-bandwidth/gh-gate.js';
 import { execFile } from '../core/proc.js';
+import { shQuote } from '../core/sign-in-script.js';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -10,11 +12,15 @@ import { belugaEnv, runnable } from '../core/beluga-env.js';
 import { type GitSetup, type GitTroubleKind, classifyGitError, httpsRemoteOf } from '../shared/git-trouble.js';
 import { ghAs, gitAs } from './git-as.js';
 import { rememberSshRoute, sshArgsFor, withSshRoutes } from './ssh-routes.js';
+import { HOMEBREW_BINS, findTool, toolCommand } from './tools.js';
+export { HOMEBREW_BINS, findTool, toolCommand, windowsBins } from './tools.js';
+import os from 'node:os';
 import { type GitHubRepo, PR_TARGET_KEY, ghRepoEnv, gitCommonDir, originRepo, originRepoEnv, prTargetOf, pullOfBranch, repoSlug } from './github.js';
 import { cnbCreatePr, cnbFindPr, cnbListPrs, cnbMergePr, cnbRepoOf } from './cnb.js';
 import { azureRepoOf } from './azure.js';
 import { azureCreatePr, azureDisableAutoComplete, azureFindPr, azureListPrs, azureMarkReady, azureMergePr, azurePrBranches } from './azure-api.js';
 export { describePr } from '../shared/format.js';
+import { type ForkPush, forkRefusal } from '../shared/fork-push.js';
 import { prTitleRuleText } from '../shared/naming.js';
 import { DEFAULT_PR_PROMPT, fillPrompt } from '../shared/editable-prompts.js';
 import { customPrompt, ensurePromptFile, promptFile, promptText, resetPrompt } from './prompts.js';
@@ -54,6 +60,8 @@ export interface PrContext {
   readonly template?: string;
   /** The title rule in force (shared/naming.ts: the project's, else Settings'; BLG-1033). */
   readonly titleRule?: string;
+  /** It goes to the repository this fork was made from: where that is, and the fork's owner (its branch is named owner:branch there). */
+  readonly original?: { readonly to: Pick<GitHubRepo, 'host' | 'owner' | 'repo' | 'url'> & { readonly branch: string }; readonly from: string };
 }
 
 /** The full prompt Claude gets for one PR. */
@@ -67,15 +75,25 @@ export function buildPrPrompt(ctx: PrContext, template = customPrPrompt() ?? DEF
   const ticket = ctx.ticket ? `\n\nThis work is for ticket ${ctx.ticket}: start the pull request's title with "${ctx.ticket}: " so the tracker links it.` : '';
   const body = ctx.template?.trim() ? `\n\n${prTemplateStep(ctx.template)}` : '';
   const guide = ctx.reviewGuide ? `\n\n${buildReviewGuidePrStep(ctx.reviewGuide, Boolean(body))}` : '';
-  return `${filled}${body}${guide}${project}${yours}${title}${extra}${ticket}`;
+  return `${filled}${body}${guide}${ctx.original ? originalPrText(ctx.branch, ctx.original) : ''}${project}${yours}${title}${extra}${ticket}`;
+}
+
+/** Said after the instructions (yours may be your own text, written for origin): this one goes to the fork's original. */
+function originalPrText(branch: string, { to, from }: NonNullable<PrContext['original']>): string {
+  const name = `${to.owner}/${to.repo}`;
+  return `\n\nThis pull request goes to ${name}, the repository this fork was made from, not to origin. Where the steps above differ, do this instead:
+- Compare with its ${to.branch}: git fetch ${to.url}.git ${to.branch} (no new remote), then git log FETCH_HEAD..HEAD and git diff FETCH_HEAD...HEAD.
+- Push ${branch} to origin (the fork) only, never to ${name}.
+- Create it with: gh pr create --repo ${repoSlug(to)} --base ${to.branch} --head ${from}:${branch} --title "<title>" --body-file <file>
+- Give gh pr view and gh pr edit the same --repo.`;
 }
 
 /**
  * GitHub says the PR conflicts with its base: Claude brings the base in, resolves, and pushes. A PR
  * on a fork's original (`original`) conflicts with the original's branch, fetched from there.
  */
-export const resolvePrConflictsPrompt = (pr: PullRequest, base: string, original?: { readonly url: string; readonly branch: string }): string =>
-  promptText('resolve-conflicts', {
+export const resolvePrConflictsPrompt = (pr: PullRequest, base: string, original?: { readonly url: string; readonly branch: string }, fork?: ForkPush): string =>
+  pushingPrompt('resolve-conflicts', fork, {
     number: String(pr.number),
     url: pr.url,
     against: original ? `${original.url.replace(/^https:\/\/[^/]+\//, '')}'s ${original.branch}` : base,
@@ -86,71 +104,34 @@ export const resolvePrConflictsPrompt = (pr: PullRequest, base: string, original
 export const catchUpPrompt = (pr: PullRequest, base: string): string => promptText('catch-up', { number: String(pr.number), base });
 
 /** Ask Claude to fix the failing checks on a PR. */
-export const fixChecksPrompt = (pr: PullRequest): string => promptText('fix-checks', { number: String(pr.number), url: pr.url });
+export const fixChecksPrompt = (pr: PullRequest, fork?: ForkPush): string => pushingPrompt('fix-checks', fork, { number: String(pr.number), url: pr.url });
+
+/**
+ * A prompt whose work ends on the pull request. {{push}} says how: a plain push, a fork's own command,
+ * or that the fork takes none (BLG-1989). An owner's own copy may say `git push` instead, which never
+ * reaches a fork: there the right way is added at the end.
+ */
+function pushingPrompt(id: 'resolve-conflicts' | 'fix-checks', fork: ForkPush | undefined, vars: Readonly<Record<string, string>>): string {
+  const push = !fork
+    ? 'Push it with `git push` (never force-push).'
+    : fork.command
+      ? `Push it to the fork with \`${fork.command}\` (never force-push).`
+      : `Don't push: ${forkRefusal(fork)}. Say that the work is committed here and not on the pull request.`;
+  const text = promptText(id, { ...vars, push });
+  return !fork || text.includes(push) ? text : `${text}\n\nThis pull request comes from a fork, so this replaces any push step above: ${push}`;
+}
 
 // Never wait on a username prompt nobody can answer (the daemon has no terminal): fail and say so.
 const QUIET_ENV = { ...GIT_IN_ENGLISH, GIT_TERMINAL_PROMPT: '0', GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1' };
 
 const run = (cmd: string, args: readonly string[], cwd: string, timeoutMs = 20_000, extraEnv: Readonly<Record<string, string>> = {}): Promise<string> =>
+  cmd === 'git' ? start(cmd, args, cwd, timeoutMs, extraEnv) : ghGate.run(args, () => start(cmd, args, cwd, timeoutMs, extraEnv));
+
+const start = (cmd: string, args: readonly string[], cwd: string, timeoutMs: number, extraEnv: Readonly<Record<string, string>>): Promise<string> =>
   new Promise((resolve, reject) => {
     // git that reaches a remote goes over SSH where https was found not to work (ssh-routes.ts).
-    execFile(...runnable(cmd, cmd === 'git' ? withSshRoutes(args) : args), { windowsHide: true, cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...(cmd === 'git' ? gitAs(cwd, args) : ghAs(cwd)), ...extraEnv, ...QUIET_ENV } }, (err, stdout, stderr) => (err ? reject(new Error((stderr || err.message).trim())) : resolve(stdout)));
+    execFile(...runnable(cmd, cmd === 'git' ? withSshRoutes(args) : args), { windowsHide: true, cwd, timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, ...(cmd === 'git' ? gitAs(cwd, args) : ghAs(cwd)), ...extraEnv, ...QUIET_ENV } }, (err, stdout, stderr) => (err ? reject(new GhError((stderr || err.message).trim(), err.killed === true)) : resolve(stdout)));
   });
-
-/** Where Homebrew puts programs: a Mac app started from the Dock gets a PATH without them. */
-export const HOMEBREW_BINS = ['/opt/homebrew/bin', '/usr/local/bin'] as const;
-
-/** How a system lists PATH's folders: ";" between them on Windows, ":" elsewhere. */
-const pathDirs = (pathEnv: string, platform: NodeJS.Platform): string[] => pathEnv.split(platform === 'win32' ? ';' : ':').filter(Boolean);
-
-/**
- * Where Windows installers put programs: the GitHub CLI's own installer (for everyone or one user),
- * winget's links, scoop's shims and Chocolatey's bin. A daemon started before an install keeps its old
- * PATH, so gh installed since read as missing and every project showed "Merge to main".
- */
-export function windowsBins(env: NodeJS.ProcessEnv = process.env): string[] {
-  const join = path.win32.join;
-  const home = env.USERPROFILE;
-  const local = env.LOCALAPPDATA ?? (home ? join(home, 'AppData', 'Local') : undefined);
-  return [
-    join(env.ProgramFiles ?? 'C:\\Program Files', 'GitHub CLI'),
-    env['ProgramFiles(x86)'] ? join(env['ProgramFiles(x86)'], 'GitHub CLI') : undefined,
-    local ? join(local, 'Programs', 'GitHub CLI') : undefined,
-    local ? join(local, 'Microsoft', 'WinGet', 'Links') : undefined,
-    env.SCOOP ? join(env.SCOOP, 'shims') : home ? join(home, 'scoop', 'shims') : undefined,
-    join(env.ProgramData ?? 'C:\\ProgramData', 'chocolatey', 'bin'),
-  ].filter((d): d is string => Boolean(d));
-}
-
-/**
- * The first `name` on `pathEnv`, else in Homebrew's folders (Windows: its installers' folders), as a full
- * path (undefined: none). On Windows a program is found with the endings PATHEXT lists (gh.exe for "gh"),
- * as cmd finds it.
- */
-export function findTool(name: string, pathEnv = process.env.PATH ?? '', exists: (file: string) => boolean = existsSync, platform: NodeJS.Platform = process.platform, pathExt = process.env.PATHEXT, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const win = platform === 'win32';
-  const join = win ? path.win32.join : path.posix.join;
-  const dirs = [...pathDirs(pathEnv, platform), ...(win ? windowsBins(env) : HOMEBREW_BINS)];
-  const endings = win && !/\.\w+$/.test(name) ? (pathExt || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean).map((e: string) => e.toLowerCase()) : [''];
-  for (const dir of [...new Set(dirs)]) {
-    for (const ending of endings) {
-      const file = join(dir, `${name}${ending}`);
-      if (exists(file)) return file;
-    }
-  }
-  return undefined;
-}
-
-/** How to run `name`: by its name when it's on PATH, else its full path in Homebrew's (Windows: installers') folders (else the name, which fails with ENOENT). */
-export function toolCommand(name: string, pathEnv = process.env.PATH ?? '', exists: (file: string) => boolean = existsSync, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
-  const found = findTool(name, pathEnv, exists, platform, env.PATHEXT, env);
-  if (!found) return name;
-  const win = platform === 'win32';
-  // Windows writes PATH's folders with a trailing "\\" or in any letter case: the same folder.
-  const same = (dir: string): string => (win ? dir.replace(/[\\/]+$/, '').toLowerCase() : dir);
-  const dir = same((win ? path.win32 : path.posix).dirname(found));
-  return pathDirs(pathEnv, platform).some((d) => same(d) === dir) ? name : found;
-}
 
 /** The GitHub CLI to run: BELUGA_GH (the Mac app's end-to-end tests point it at a stand-in), else gh on PATH or in Homebrew's folders. */
 const gh = (): string => belugaEnv('GH') || toolCommand('gh');
@@ -447,17 +428,37 @@ async function pushOnce(dir: string, head: string, opts: { readonly https?: bool
   }
 }
 
+/** git's arguments that push HEAD to a fork's pull request. Undefined: origin isn't on GitHub. */
+function forkPushArgs(dir: string, fork: Pick<PrFork, 'owner' | 'repo' | 'branch'>): string[] | undefined {
+  const origin = originRepo(dir);
+  return origin ? [...ghCredentials(), 'push', `https://${origin.host}/${fork.owner}/${fork.repo}.git`, `HEAD:refs/heads/${fork.branch}`] : undefined;
+}
+
+/**
+ * For an agent: how `branch` is pushed when it follows a fork's pull request (BLG-1989), with the same
+ * push as pushToFork and its kept head moved along. Undefined: it follows none. The fork's author named
+ * its branch, so every word is quoted for the shell.
+ */
+export function forkPushOf(dir: string, branch: string, pr: Pick<PullRequest, 'fork'>): ForkPush | undefined {
+  const pull = pullOfBranch(dir, branch);
+  if (pull === undefined) return undefined;
+  const args = pr.fork?.canPush ? forkPushArgs(dir, pr.fork) : undefined;
+  return {
+    ...(pr.fork ? { owner: pr.fork.owner } : {}),
+    ...(args ? { command: `git ${args.map(shQuote).join(' ')} && git update-ref ${pullHeadRef(pull)} HEAD` } : {}),
+  };
+}
+
 /**
  * Push HEAD to a fork's pull request (BLG-948), which its author lets maintainers edit: straight to
  * its branch on the fork, over HTTPS with gh's login (the one Beluga already asks GitHub with), never
  * forced. Then the kept head moves along, so those commits read as on the pull request at once.
  */
 export async function pushToFork(dir: string, fork: Pick<PrFork, 'owner' | 'repo' | 'branch'>, pull: number): Promise<void> {
-  const origin = originRepo(dir);
-  if (!origin) throw new Error('origin isn’t on GitHub, so there’s no fork to push to');
-  const url = `https://${origin.host}/${fork.owner}/${fork.repo}.git`;
+  const args = forkPushArgs(dir, fork);
+  if (!args) throw new Error('origin isn’t on GitHub, so there’s no fork to push to');
   try {
-    await run('git', [...ghCredentials(), 'push', url, `HEAD:refs/heads/${fork.branch}`], dir, 120_000);
+    await run('git', args, dir, 120_000);
   } catch (err) {
     const raw = err instanceof Error ? err.message : String(err);
     throw new PushError(pushWhy(raw), raw);
@@ -599,6 +600,34 @@ export async function findPr(dir: string, branch: string): Promise<PullRequest |
     if (err instanceof Error && /no pull requests? found/i.test(err.message)) return undefined;
     throw err;
   }
+}
+
+/** A pull request looked up by its number, and the branch it merges into. */
+export interface PrOfRepo {
+  readonly pr: PullRequest;
+  readonly into: string;
+}
+
+const ghApart = (args: readonly string[]): Promise<string> => run(gh(), args, os.homedir(), 20_000);
+
+/** A repository's pull request by number, with no checkout of it. Undefined: there is none. Throws when gh couldn't tell. */
+export async function prOfRepo(repo: GitHubRepo, number: number): Promise<PrOfRepo | undefined> {
+  try {
+    const out = await ghApart(['pr', 'view', String(number), '--repo', repoSlug(repo), '--json', `${PR_FIELDS},baseRefName`]);
+    const pr = parsePr(out);
+    return pr && { pr, into: (JSON.parse(out) as { baseRefName?: string }).baseRefName || 'main' };
+  } catch (err) {
+    if (err instanceof Error && /could not resolve to a pullrequest/i.test(err.message)) return undefined;
+    throw err;
+  }
+}
+
+/** The pull request an Actions run checks: found by its commit, as a fork's run doesn't name it. Undefined: it runs for none. */
+export async function prNumberOfRun(repo: GitHubRepo, runId: number): Promise<number | undefined> {
+  const at = JSON.parse(await ghApart(['api', '--hostname', repo.host, `repos/${repo.owner}/${repo.repo}/actions/runs/${runId}`])) as { event?: string; head_sha?: string };
+  if (!at.event?.startsWith('pull_request') || !at.head_sha) return undefined;
+  const list = JSON.parse(await ghApart(['pr', 'list', '--repo', repoSlug(repo), '--state', 'all', '--search', at.head_sha, '--json', 'number,headRefOid'])) as Array<{ number: number; headRefOid?: string }>;
+  return (list.find((p) => p.headRefOid === at.head_sha) ?? list[0])?.number;
 }
 
 /**
@@ -763,20 +792,27 @@ export function titleOfBranch(branch: string): string {
   return words ? `${words[0]!.toUpperCase()}${words.slice(1)}` : branch;
 }
 
+/** A message's last paragraph when it is only trailers (Co-Authored-By, Signed-off-by, Tested-on…). */
+const TRAILERS = /(?:^|\n\s*\n)(?:[a-z]+(?:-[a-z]+)+: .*(?:\n|$))+$/i;
+
 /**
- * A pull request's title and description without Claude, from the branch's commits (newest first,
- * as `git log` gives them): one commit is its subject, several are the branch's name with each listed.
+ * A pull request's title and description without Claude, from the branch's commit messages (newest
+ * first, as `git log` gives them): one commit is its subject and the rest of its message, several are
+ * the branch's name with each subject listed.
  */
-export function prFromCommits(branch: string, subjects: readonly string[]): { title: string; body: string } {
-  const list = subjects.map((s) => s.trim()).filter(Boolean);
-  if (list.length === 1) return { title: list[0]!, body: '' };
-  return { title: titleOfBranch(branch), body: list.length ? list.reverse().map((s) => `- ${s}`).join('\n') : '' };
+export function prFromCommits(branch: string, messages: readonly string[]): { title: string; body: string } {
+  const list = messages.map((m) => m.replace(/\r/g, '').trim()).filter(Boolean).map((m) => {
+    const [subject = ''] = m.split(/\n\s*\n/, 1);
+    return { subject: subject.replace(/\s*\n\s*/g, ' '), rest: m.slice(subject.length).trim().replace(TRAILERS, '').trim() };
+  });
+  const body = list.length === 1 && list[0]!.rest ? list[0]!.rest : [...list].reverse().map((c) => `- ${c.subject}`).join('\n');
+  return { title: list.length === 1 ? list[0]!.subject : titleOfBranch(branch), body };
 }
 
-/** The subjects of the commits on HEAD that aren't in `base`, newest first. */
-export async function commitSubjects(dir: string, base: string): Promise<string[]> {
-  const out = await run('git', ['log', '--format=%s', `${base}..HEAD`], dir);
-  return out.split('\n').filter((l) => l.trim());
+/** The messages of the commits on HEAD that aren't in `base`, newest first. */
+export async function commitMessages(dir: string, base: string): Promise<string[]> {
+  const out = await run('git', ['log', '--format=%B%x00', `${base}..HEAD`], dir);
+  return out.split('\0').filter((m) => m.trim());
 }
 
 /** GitHub's pull requests for a commit (`repos/{o}/{r}/commits/<sha>/pulls`): whether one merged with `sha` as its head. */

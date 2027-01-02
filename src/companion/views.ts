@@ -1,18 +1,20 @@
+import { type LooseEnd, piecesOf, shownEnds, withoutMarks } from '../core/sentinel/ends.js';
+import { silentOf, silentWords } from '../core/sentinel/last-heard.js';
 import { botChannel, botOf, isNewborn, moodOf, sentinelOfBotChannel } from '../core/sentinel/bot.js';
-import { chatProjectsOf, chatWorktreesOf, ownerChatOf } from '../ui/workspace-models.js';
+import { chatProjectsOf, chatWorktreesOf, ownerChatOf, severalWorktreesOf } from '../ui/workspace-models.js';
 import { listedProjectOf } from '../workspaces/listed-in.js';
 import { phoneFactories } from './factory-views.js';
-import path from 'node:path';
 import { splitStarters } from '../shared/starters.js';
-import { STILLS_DIR, STILL_SCHEME } from '../shared/preview/ref.js';
-import { SCRATCH_DIR } from '../shared/scratch-dir.js';
 import { dialogueHeader } from '../core/dialogues/view.js';
-import { agentPicker, pickedAgent, projectAgent } from '../shared/agent-picker.js';
+import { agentPicker, agentPickerIn, pickedAgent, projectAgent } from '../shared/agent-picker.js';
 import { phoneModels } from '../shared/model-search.js';
 import { takenNames } from '../core/taken-names.js';
 import { placeTags } from '../shared/place-mentions.js';
 import { type Place, elsewhere } from '../shared/places.js';
+import { whalesIn } from '../core/slack/model.js';
+import { OUTSIDE_NAMES } from '../shared/outside.js';
 import { roomAgentTags } from '../shared/agent-tags.js';
+import type { Notice } from '../core/work-store.js';
 import { type Approval, type DomainState, type LogItem, type SubAgent, isRunning } from '../core/store.js';
 import { agentLabel, agentName } from '../shared/agent-label.js';
 import { waitingNote } from '../core/friend-share-people.js';
@@ -32,11 +34,12 @@ import { type Plan, type PlanPr, draftRepoPlan, isMultiRepo, milestoneRepos, pla
 import { autopilotIn } from '../core/autopilot/model.js';
 import { verifyProgress } from '../core/plans/verify-progress.js';
 import { planOwnerOf } from '../core/plans/owner.js';
-import { boardOptions, branchState, notOnPr, worktreeTasks } from '../core/branch-state.js';
+import { type BranchStep, boardOptions, branchState, notOnPr, worktreeTasks } from '../core/branch-state.js';
 import { worktreeSharedWith } from '../ui/worktree-share.js';
-import { type RunSummary, type Sentinel, type SentinelState, activeSentinelChat, awayWords, chatSchedules, firstLine, isLive, isSentinelChat, lastRunOf, pausedWords, runsOf, scheduleSentence, sentinelById, sentinelChatTitle } from '../core/sentinel/model.js';
+import { type BotMark, type RunSummary, type Sentinel, type SentinelState, activeSentinelChat, awayWords, chatSchedules, firstLine, isLive, isSentinelChat, lastRunOf, pausedWords, runsOf, scheduleSentence, sentinelById, sentinelChatTitle } from '../core/sentinel/model.js';
 import { type Dashboard, type Tile, autoTiles, metricOf, outputLook, tileColumns, tileCompare, tileDays, tileLines, tileMetrics, tileParts, tileOutput, tileStateIn, tileTitle } from '../core/sentinel/dashboard-model.js';
 import { documentMime, isDocumentKind, storageName, storageSources } from '../core/sentinel/columns.js';
+import { MADE_KEPT, type RunMade, baseName } from '../core/sentinel/whale-file-model.js';
 import { sentinelGraph } from '../core/sentinel/workflow.js';
 import { livesWords } from '../core/friend-share/whale-model.js';
 import { widgetSnapshot } from '../core/sentinel/widgets.js';
@@ -45,7 +48,7 @@ import type { Workspace } from '../workspaces/types.js';
 import { type MilestoneView, type PlanView as PlanProgress, type TaskView, agentNowWords, liveFrom, planView } from '../core/plans/progress.js';
 import { taskTimes } from '../core/plans/times.js';
 import { planAgentsQuiet, taskAgentSeen } from '../core/plans/task-agent.js';
-import { lastLogAt, triageFacts } from '../core/triage/facts.js';
+import { lastLogAt, mutedByAgent, triageFacts } from '../core/triage/facts.js';
 import { categoryOf, inboxAt, triageKey } from '../core/triage/model.js';
 import { shortVersion } from '../net/mesh/features.js';
 import type { LiveClaude, MessageView, PersonView } from '../net/mesh/views.js';
@@ -72,6 +75,7 @@ import {
   type AgentPickerView,
   type ConvView,
   type HomeView,
+  type InboxView,
   type LiveView,
   type MergeView,
   type NeedsYou,
@@ -84,6 +88,7 @@ import {
   type SentinelPageView,
   type SentinelRunView,
   type BotView,
+  type EndView,
   type SentinelSummary,
   type SentinelsView,
   type DashboardTileView,
@@ -100,13 +105,15 @@ import {
   type LearnedView,
   type UsageView,
   VIEW_TURNS,
+  type WhaleFileView,
   type WorkView,
 } from './protocol.js';
+import { fileShower } from './shown-files.js';
 import { HIDDEN_STEP, humanizeDoing, humanizeStep, plainLine, stepWords, stripCode, summaryWords } from './strip.js';
 import { withMath } from './math-svg.js';
 import { askedByOfChannel } from '../machines/attention.js';
 import { copyWords } from '../machines/copy-words.js';
-import { agentRefView, chatTopic, clip, convTopic, dashboardTopic, myId, nameOf, needsYou, planTopic, progressOf, sentinelTopic, taskTopic } from './needs-you.js';
+import { agentRefView, chatTopic, clip, convTopic, dashboardTopic, myId, nameOf, needMatches, needsYou, noticeNeed, planTopic, progressOf, sentinelTopic, taskTopic } from './needs-you.js';
 import { familyOf, threadFamilyOf, threadRowOf } from './thread-family.js';
 
 export { chatTopic, convTopic, dashboardTopic, planTopic, sentinelTopic, taskTopic } from './needs-you.js';
@@ -122,38 +129,19 @@ import { TASK_RUN_WORDS, type TaskRunMark, oldTaskRunNotice, taskRunText, taskRu
 import type { SetupRun } from '../machines/setup-model.js';
 import { setupNeeds } from './setup-needs.js';
 import { failureText } from '../shared/run-failure.js';
+import { whaleMessage, withoutWhaleNotice } from '../shared/whale-message.js';
+import { placeOfChannel } from '../plugins/team/model.js';
 
 /** Words for a turn: code taken out (strip.ts), math typeset (math-svg.ts). */
 const proseOf = (markdown: string) => withMath(stripCode(markdown));
-
-/** A picture in Claude's words: `![alt](src)`, or `![alt](<src with spaces>)`. */
-const PICTURE = /!\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^)\s]+))\)/g;
-
-/**
- * Pictures Claude showed by their path on this Mac (`![Home](/…/.beluga/scratch/home.png)`) as a
- * ref the phone fetches (`![Home](out:…)`): the phone can't open a Mac path, and saw only "!Home".
- * The ref is handed out by the same rules as any output (pictures, never secrets), checked again
- * when it's fetched; anything else (a web picture, a path that isn't one) is left as written.
- */
-export function withPictures(prose: ProseView, refs: ViewContext['refs'], cwd?: string): ProseView {
-  if (!prose.text.includes('![')) return prose;
-  const text = prose.text.replace(PICTURE, (all, alt: string, angled: string | undefined, bare: string | undefined) => {
-    // A live preview (strip.ts): its newest picture, from the worktree's scratch folder, else in words.
-    if (bare?.startsWith(STILL_SCHEME)) {
-      const name = bare.slice(STILL_SCHEME.length);
-      const still = cwd && /^[\w.-]+\.png$/.test(name) ? refs.output(path.join(cwd, SCRATCH_DIR, STILLS_DIR, name), { cwd }) : undefined;
-      return still?.kind === 'image' ? `![${alt}](${still.ref})` : `_${alt}._`;
-    }
-    // file:///C:/x is C:/x on Windows; ~ is your home there too (USERPROFILE: Windows has no $HOME).
-    let p = (angled ?? bare ?? '').replace(/^file:\/\//, '').replace(/^\/(?=[A-Za-z]:[\\/])/, '').replace(/^~(?=[\\/])/, () => process.env.HOME || process.env.USERPROFILE || '~');
-    try {
-      p = decodeURI(p);
-    } catch {}
-    const out = p.startsWith('/') || /^[A-Za-z]:[\\/]|^\\\\/.test(p) ? refs.output(p, cwd ? { cwd } : {}) : undefined;
-    return out?.kind === 'image' ? `![${alt}](${out.ref})` : all;
-  });
-  return text === prose.text ? prose : { ...prose, text };
+/** What another chat or a whale sent, as its card shows it: a whale's with its steps as a list, and a lead when it is long. */
+function originWords(item: AgentItem): Pick<NonNullable<TurnView['origin']>, 'prose' | 'lead'> {
+  if (!item.origin?.sentinel) return { prose: proseOf(item.prompt ?? '') };
+  const { text, lead } = whaleMessage(item.prompt ?? '');
+  return { prose: proseOf(text), ...(lead !== undefined ? { lead: proseOf(lead) } : {}) };
 }
+/** Claude's own words: the pictures sent along with them stay links, for `fileShower` to hand out. */
+const claudeProse = (markdown: string) => withMath(stripCode(markdown, { pictures: true }));
 
 /**
  * What the phone sees: small, finished views of the Mac's shared state, one per topic
@@ -179,7 +167,7 @@ export interface ConvOutput {
 
 export interface ViewContext {
   /** Hands out refs for paths (files.ts RefTable). */
-  readonly refs: { output(path: string, extra?: { size?: number; ts?: number; by?: string; cwd?: string }): OutputView | undefined; docRef?(doc: DocKey): string };
+  readonly refs: { output(path: string, extra?: { size?: number; ts?: number; by?: string; cwd?: string }): OutputView | undefined; /** A picture's copy made for the others who read the answer (core/answer-images.ts), by its file name. */ copy?(file: string): OutputView | undefined; docRef?(doc: DocKey): string };
   readonly mac: { readonly name: string; readonly version: string };
   /** Outputs per conversation (channel), newest first. */
   readonly outputs?: (channel: string) => readonly ConvOutput[];
@@ -300,7 +288,7 @@ export function conversations(state: DomainState): Conversation[] {
       .map((w) => {
         // In the project the Mac's sidebar lists it in.
         const at = state.projects.find((x) => x.id === listedProjectOf(state.projects, w)) ?? p;
-        return { channel: `ws:${w.id}`, title: w.name, project: at.name, projectId: at.id, cwd: w.path, mine: true };
+        return { channel: `ws:${w.id}`, title: w.name, project: at.name, projectId: at.id, cwd: chatWorktreesOf(state.projects, w)[0]?.path ?? w.path, mine: true };
       }),
   );
   const shared = state.shared.map((w) => ({ channel: `ws:${w.id}`, title: w.name, project: `${nameOf(state, w.owner) ?? 'a friend'} · ${w.project}`, mine: w.role === 'contribute' }));
@@ -560,7 +548,7 @@ function othersChat(state: DomainState, channel: string, member: string | undefi
   return by?.kind === 'member' && by.id !== member;
 }
 
-function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[], cc: ReadonlyMap<string, CcAgent> = new Map(), steer?: SteeredMessage, pictures: (prose: ProseView) => ProseView = (p) => p, appSteps?: ViewContext['appSteps'], member?: string): TurnView | undefined {
+function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[], cc: ReadonlyMap<string, CcAgent> = new Map(), steer?: SteeredMessage, shows: (prose: ProseView) => ProseView = (p) => p, appSteps?: ViewContext['appSteps'], member?: string, refs?: ViewContext['refs']): TurnView | undefined {
   const me = myId(state);
   // A task-run notice saved as your message before BLG-1258: Beluga's line, not yours.
   const oldNotice = item.type === 'chat' ? oldTaskRunNotice(item, me) : undefined;
@@ -568,11 +556,11 @@ function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[
   if (item.type === 'chat') {
     const writer = writerOf(item, { selfId: me, member, othersChat: othersChat(state, item.channel, member) });
     const who = item.byAgent ? 'claude' : writer.mine ? 'you' : 'friend';
-    const prose = who === 'claude' ? pictures(proseOf(item.text)) : proseOf(withStartersNamed(item.text));
-    const edit = who === 'you' && !steer && !item.via && !item.fromApp ? editOf(state, item.channel, item.text, prose) : undefined;
+    const prose = who === 'claude' ? shows(claudeProse(item.bot ? withoutMarks(item.text) : item.text)) : proseOf(withStartersNamed(item.text));
+    const edit = who === 'you' && !steer && !item.via && !item.fromApp && !item.outside ? editOf(state, item.channel, item.text, prose) : undefined;
     const reactions = reactableChannel(item.channel) ? chipsView(state, chatReactions(item), me) : undefined;
     const bot = item.bot ? sentinelOfBotChannel(state.sentinel.items, item.channel) : undefined;
-    return { id: item.id, who, name: clip(bot ? botOf(bot).name : who === 'you' && !item.by ? myName(state) : item.byAgent ? item.name : writer.name, 100), ...(who === 'claude' ? { agent: item.agent ?? CLAUDE_AGENT } : {}), ...(item.via ? { via: clip(item.via.name, 80) } : item.fromApp ? { via: clip(`the ${item.fromApp} app`, 80) } : {}), prose, ts: item.ts, ...(steer && who === 'you' ? { steer: { request: clip(steer.request, 200), waiting: steer.waiting } } : {}), ...(edit ? { edit } : {}), ...(reactableChannel(item.channel) ? { reactable: true } : {}), ...(reactions ? { reactions } : {}), ...(item.bot?.thought ? { thought: clip(item.bot.thought, 300) } : {}), ...(item.bot?.mended && bot && bot.updatedAt <= item.ts ? { mended: clip(bot.id, 200) } : {}) };
+    return { id: item.id, who, name: clip(bot ? botOf(bot).name : who === 'you' && !item.by ? myName(state) : item.byAgent ? item.name : writer.name, 100), ...(who === 'claude' ? { agent: item.agent ?? CLAUDE_AGENT } : {}), ...(item.via ? { via: clip(item.via.name, 80) } : item.fromApp ? { via: clip(`the ${item.fromApp} app`, 80) } : item.outside ? { via: clip(`${OUTSIDE_NAMES[item.outside.app]}${item.outside.where ? ` (${item.outside.where})` : ''}`, 80) } : {}), prose, ts: item.ts, ...(steer && who === 'you' ? { steer: { request: clip(steer.request, 200), waiting: steer.waiting } } : {}), ...(edit ? { edit } : {}), ...(reactableChannel(item.channel) ? { reactable: true } : {}), ...(reactions ? { reactions } : {}), ...(item.bot?.thought ? { thought: clip(item.bot.thought, 300) } : {}), ...(item.bot?.mended && bot && bot.updatedAt <= item.ts ? { mended: clip(bot.id, 200) } : {}), ...(bot ? endsOf(state, bot, item) : {}), ...(bot && !member ? madeOf(state, bot, item.bot, refs) : {}) };
   }
   if (item.type === 'system') {
     // Earlier lines of a shared workspace's conversation ("bob: …") read as that person's turn.
@@ -622,9 +610,9 @@ function turnOf(state: DomainState, item: LogItem, outputs: readonly OutputView[
     name: clip(item.owner === me || !item.owner ? agentName(item.agent) : agentLabel(item.agent, item.ownerName, false), 100),
     agent: item.agent ?? CLAUDE_AGENT,
     // A failed turn's words without the facts the Mac keeps for Show details (shared/run-failure.ts).
-    prose: pictures(proseOf(item.status === 'error' ? failureText(item.text) : item.text)),
+    prose: shows(claudeProse(item.status === 'error' ? failureText(item.text) : item.text)),
     ts: item.ts,
-    ...(item.origin ? { origin: { ref: clip(item.origin.ref, 400), title: clip(item.origin.title, 200), agent: clip(item.origin.agent.label, 64), ...(item.origin.sentinel ? { sentinel: clip(item.origin.sentinel.name, 200) } : {}), prose: proseOf(item.prompt ?? '') } } : {}),
+    ...(item.origin ? { origin: { ref: clip(item.origin.ref, 400), title: clip(item.origin.title, 200), agent: clip(item.origin.agent.label, 64), ...(item.origin.sentinel ? { sentinel: clip(item.origin.sentinel.name, 200) } : {}), ...originWords(item) } } : {}),
     ...(status ? { status } : {}),
     ...(step ? { step } : {}),
     steps: item.steps.length,
@@ -719,7 +707,7 @@ function summaryOf(state: DomainState, conv: Conversation, waiting: ReadonlySet<
     ...(liveLine && status === 'working' ? { last: liveLine } : lastText ? { last: plainLine(refWords(state, lastText), 300) } : {}),
     ...(lastAt ? { lastAt } : {}),
     ...(unread ? { unread } : {}),
-    ...(asks ? { needsYou: true } : {}),
+    ...(asks ? { needsYou: true } : mutedByAgent(state, conv.channel) ? { hushed: true as const } : {}),
     ...(subs ? { agents: subs } : {}),
     ...(conv.projectId && conv.projectId !== 'asked' ? { projectId: clip(conv.projectId, 200), ...iconOf(ctx, conv.projectId) } : {}),
     ...(fresh ? { fresh } : {}),
@@ -800,6 +788,50 @@ const waitingTopics = (items: readonly NeedsYou[]): Set<string> => new Set(items
 
 // ---- the views
 
+/** An agent that finished this long ago is still news on Home. */
+const FINISHED_MS = 12 * 3_600_000;
+const FINISHED_MAX = 6;
+
+/** 1.97: conversations whose agent finished in the last hours, newest first; not ones you settled or put off till later, nor a muted external agent's. */
+function justFinished(state: DomainState, convs: readonly Conversation[], summaries: readonly ConvSummary[], now: number): ConvSummary[] {
+  const ended = new Map<string, number>();
+  for (const c of convs) {
+    const topic = convTopic(c.channel);
+    const last = itemsOf(state, c.channel).filter((l): l is AgentItem => l.type === 'agent').at(-1);
+    const at = last && !isRunning(last.status) ? last.endTs : undefined;
+    const category = topic ? triageFields(state, c.channel, { topic, title: c.title, status: 'idle' }).category : undefined;
+    if (topic && at && at > now - FINISHED_MS && category !== 'settled' && category !== 'snoozed') ended.set(topic, at);
+  }
+  return summaries
+    .filter((s) => (s.status === 'idle' || s.status === 'failed') && !s.hushed && ended.has(s.topic))
+    .sort((a, b) => ended.get(b.topic)! - ended.get(a.topic)!)
+    .slice(0, FINISHED_MAX);
+}
+
+/** The bell's notices, less those about something that still waits for you (they're listed as that). */
+function pastNotices(state: DomainState): readonly Notice[] {
+  const live = needsYou(state).map((n) => n.id);
+  return state.inbox.filter((n) => {
+    const need = noticeNeed(n);
+    return need === undefined || !live.some((id) => needMatches(id, need));
+  });
+}
+const unreadNotices = (state: DomainState): number => pastNotices(state).filter((n) => !n.read).length;
+
+/** 1.97: the phone's inbox: what the bell lists, in words (never code), newest first. */
+export function inboxView(state: DomainState, ctx: Pick<ViewContext, 'member'>): InboxView {
+  // A factory's bell is its whole team's: a member's phone neither reads nor clears it.
+  if (ctx.member) return { notices: [] };
+  const notices = [...pastNotices(state)].sort((a, b) => b.ts - a.ts).slice(0, 100);
+  return {
+    notices: notices.map((n) => {
+      const topic = n.tag === 'sentinel' || !n.plan ? (n.channel ? (/^(dm|group):/.test(n.channel) ? chatTopic(n.channel) : placeOfChannel(n.channel) ? undefined : convTopic(n.channel)) : undefined) : planTopic(n.plan);
+      const body = plainLine(n.body.replace(/```[\s\S]*?(```|$)/g, '(code)'), 300);
+      return { id: n.id, kind: n.kind, ...(n.tag ? { tag: n.tag } : {}), title: clip(plainLine(n.title, 200) || 'Beluga', 200), ...(body ? { body: clip(body, 300) } : {}), at: n.ts, read: n.read, ...(topic ? { topic } : {}) };
+    }),
+  };
+}
+
 export function homeView(state: DomainState, ctx: ViewContext): HomeView {
   const here = ctx.oneYou?.();
   const items = [...copyNeed(here?.copy), ...setupNeeds(here?.setups), ...needsYou(state)].slice(0, 50);
@@ -807,7 +839,7 @@ export function homeView(state: DomainState, ctx: ViewContext): HomeView {
   const convs = rowsOf(state, waiting);
   const summaries = convs.flatMap((c) => summaryOf(state, c, waiting, ctx) ?? []);
   const running = summaries.filter((s) => s.status === 'working' || s.status === 'waiting').sort((a, b) => (b.lastAt ?? 0) - (a.lastAt ?? 0));
-  const work = summaries.reduce((n, c) => n + (c.unread ?? 0), 0);
+  const work = summaries.reduce((n, c) => n + (c.hushed ? 0 : (c.unread ?? 0)), 0);
   const chats = state.network.friends.reduce((n, f) => n + f.unread, 0) + state.network.groups.reduce((n, g) => n + g.unread, 0);
   const review = boardIssues(state).filter((i) => i.status === 'in_review');
   const first = review[0] ? taskTopic(review[0].id) : undefined;
@@ -826,7 +858,8 @@ export function homeView(state: DomainState, ctx: ViewContext): HomeView {
     running: running.slice(0, 20),
     // Outputs live with their conversation now (ConvView `outputs`); Home only hints (`fresh`).
     outputs: [],
-    unread: { work, chats },
+    unread: { work, chats, notices: ctx.member ? 0 : unreadNotices(state) },
+    finished: justFinished(state, convs, summaries, Date.now()),
     ...(review.length ? { review: { count: review.length, ...(first ? { first: { topic: first, key: clip(review[0]!.key, 40), title: clip(plainLine(review[0]!.title, 300), 300) } } : {}) } } : {}),
     ...oneYouOf(here),
   };
@@ -944,8 +977,9 @@ export function convTurns(state: DomainState, ctx: ViewContext, named: string, o
   const task = taskOf(state, channel);
   const outputs = task ? [] : outputsOf(ctx, conv);
   const cc = ccAgents(state, channel);
-  const pictures = (p: ProseView) => withPictures(p, ctx.refs, 'cwd' in conv ? conv.cwd : undefined);
-  const turned = task ? taskTurns(state, ctx, task) : withLateOutputs(withSteers(state, itemsOf(state, channel)).flatMap(({ item, steer }) => (turnOf(state, item, outputs, cc, steer, pictures, ctx.appSteps, ctx.member) ?? [])), outputs);
+  const cwd = 'cwd' in conv ? conv.cwd : undefined;
+  const shows = fileShower({ refs: ctx.refs, outputs: task ? [] : (ctx.outputs?.(channel) ?? []), ...(state.selfId ? { selfId: myId(state) } : {}), ...(cwd ? { cwd } : {}) });
+  const turned = task ? taskTurns(state, ctx, task) : withLateOutputs(withSteers(state, itemsOf(state, channel)).flatMap(({ item, steer }) => (turnOf(state, item, outputs, cc, steer, shows, ctx.appSteps, ctx.member, ctx.refs) ?? [])), outputs);
   // A run stopped by your usage limit: when it continues on its own (1.42).
   const resume = task ? undefined : resumeOf(state, channel, Date.now());
   // A joined turn goes by its first run's id; the limit stopped its last one.
@@ -1000,6 +1034,7 @@ export function convView(state: DomainState, ctx: ViewContext, topic: Topic): Co
     working,
     ...(conv?.projectId && conv.projectId !== 'asked' ? { projectId: clip(conv.projectId, 200), ...iconOf(ctx, conv.projectId) } : {}),
     outputs: outputs.slice(0, 100),
+    ...foldersOf(state, channel),
     ...(queue.length ? { queue } : {}),
     ...mergeOf(state, ctx, channel),
     ...threadFamilyOf(state, channel),
@@ -1015,6 +1050,21 @@ export function convView(state: DomainState, ctx: ViewContext, topic: Topic): Co
     ...autopilotOf(state, channel),
     ...botChatOf(state, channel),
   };
+}
+
+/** The folders of a chat that works in worktrees, for Files: the worktrees by their project's name, then its own. */
+function foldersOf(state: DomainState, channel: string): Pick<ConvView, 'folders'> {
+  const ws = channel.startsWith('ws:') ? state.projects.flatMap((p) => p.workspaces).find((w) => w.id === channel.slice(3)) : undefined;
+  if (ws?.kind !== 'chat') return {};
+  const several = new Map(severalWorktreesOf(state.projects, ws).map((w) => [w.ws.id, w.name]));
+  const rows = [
+    ...chatWorktreesOf(state.projects, ws).filter((w) => w.path && !w.pending).map((w) => ({ id: w.id, name: several.get(w.id) ?? state.projects.find((p) => p.id === w.projectId)?.name ?? w.name })),
+    { id: ws.id, name: 'This chat' },
+  ].flatMap(({ id, name }) => {
+    const topic = convTopic(`ws:${id}`);
+    return topic ? [{ topic, name: clip(name, 200) }] : [];
+  });
+  return rows.length > 1 ? { folders: rows.slice(-20) } : {};
 }
 
 /** A sentinel's own conversation: whose, for its face and name on top, and Turn On while it sleeps. */
@@ -1081,7 +1131,7 @@ function pickerOf(state: DomainState, channel: string, mine: boolean): { agent?:
   if (mine && isSentinelChat(channel)) return { agent: pickerView(agentPicker(state, channel, defaultAgentOf(state.self).runtime)) };
   const id = channel.startsWith('ws:') ? channel.slice(3) : undefined;
   if (!mine || !id || !state.projects.some((p) => p.workspaces.some((w) => w.id === id))) return {};
-  return { agent: pickerView(agentPicker(state, channel)) };
+  return { agent: pickerView(agentPickerIn(state, channel)) };
 }
 
 /**
@@ -1164,9 +1214,18 @@ function branchViewOf(state: DomainState, ws: Workspace): BranchView | undefined
   const b = branchState(state, ws, { planned: Boolean(planOwnerOf(state.plans, state.board, ws.id)), task: worktreeTasks(state.board.issues, ws.id).length > 0, ...boardOptions(state.board, ws), pins: state.prefs.branchPins });
   if (!b) return undefined;
   const url = state.prs[ws.id]?.url;
-  // Create PR with Your Agent opens a sheet on the Mac; the phone runs it at once, so no "…".
+  // Create PR with Your Agent opens a sheet on the Mac; the phone runs it at once, so no "…", and the sheet's
+  // choice in a fork (your fork or the original) is a step of its own.
   // Squash, Merge and Push is the Mac's merge sheet only (the phone's Merge doesn't push yet), even when it's your Main button.
-  const phoneSteps = b.steps.filter((s) => s.id !== 'merge_push').map((s) => (s.id === 'pr_claude' ? { ...s, label: s.label.replace(/…$/, '') } : s));
+  const fork = state.projects.find((p) => p.id === ws.projectId)?.fork;
+  const original = fork && `${fork.owner}/${fork.repo}`;
+  const phoneSteps = b.steps
+    .filter((s) => s.id !== 'merge_push')
+    .flatMap((s): Array<Omit<BranchStep, 'id'> & { readonly id: string }> =>
+      s.id !== 'pr_claude'
+        ? [s]
+        : [{ ...s, label: s.label.replace(/…$/, '') }, ...(fork ? [{ id: 'pr_claude_original', label: `Create PR on ${original} with Your Agent`, hint: `Your agent writes the PR and opens it into ${original}’s ${fork.branch} for its maintainers`, claude: true as const }] : [])],
+    );
   const next = phoneSteps[0];
   return {
     kind: b.kind,
@@ -1188,7 +1247,7 @@ function queueOf(state: DomainState, channel: string): NonNullable<ConvView['que
   return state.log
     .filter((l): l is AgentItem => l.type === 'agent' && l.channel === channel && l.status === 'queued' && !l.fromBeluga && l.owner === me && (l.requester !== undefined ? l.requester === me : l.requesterName === l.ownerName))
     .slice(0, 20)
-    .map((l) => ({ id: clip(l.requestId, 200), text: plainLine(l.prompt ?? '', 300) || 'A message', ...(l.slotWait ? { waiting: clip(slotWaitDetail(l.slotWait), 300) } : {}), ...(l.origin ? { origin: { ref: clip(l.origin.ref, 400), title: clip(l.origin.title, 200), agent: clip(l.origin.agent.label, 64), ...(l.origin.sentinel ? { sentinel: clip(l.origin.sentinel.name, 200) } : {}) } } : {}) }));
+    .map((l) => ({ id: clip(l.requestId, 200), text: plainLine(l.origin?.sentinel ? withoutWhaleNotice(l.prompt ?? '') : (l.prompt ?? ''), 300) || 'A message', ...(l.slotWait ? { waiting: clip(slotWaitDetail(l.slotWait), 300) } : {}), ...(l.origin ? { origin: { ref: clip(l.origin.ref, 400), title: clip(l.origin.title, 200), agent: clip(l.origin.agent.label, 64), ...(l.origin.sentinel ? { sentinel: clip(l.origin.sentinel.name, 200) } : {}) } } : {}) }));
 }
 
 const planState = (plan: Plan, progress: PlanProgress): string => (plan.closedAt ? 'closed' : plan.status === 'active' && plan.paused ? 'paused' : plan.status === 'active' && progress.next.kind === 'done' ? 'done' : plan.status);
@@ -1508,10 +1567,47 @@ export function taskPageView(state: DomainState, id: string, ctx?: ViewContext):
 /** Runs that ended, across sentinels, for Home's "ran since you looked". */
 const RECENT_RUNS = 20;
 
+const endView = (e: LooseEnd): EndView => ({ id: clip(e.id, 60), title: clip(e.title, 100), why: clip(e.why, 400), state: e.state, at: Math.round(e.at), ...(e.project ? { project: clip(e.project, 200) } : {}), options: e.options.map((o) => ({ label: clip(o.label, 40), plan: clip(o.plan, 600) })), ...(e.picked ? { picked: clip(e.picked.label, 40) } : {}) });
+
+/** The loose ends a whale's message is about: those it names, those of its run, or the one it reminds of. */
+function endsOf(state: DomainState, bot: Sentinel, item: { readonly text: string; readonly bot?: BotMark | undefined }): Pick<TurnView, 'ends'> {
+  const mine = (state.sentinel.pod?.ends ?? []).filter((e) => e.sentinelId === bot.id);
+  if (!mine.length || !item.bot) return {};
+  const named = new Set(piecesOf(item.text).flatMap((p) => ('end' in p ? [p.end] : [])));
+  const { runId, endId, kind } = item.bot;
+  const about = mine.filter((e) => named.has(e.key) || named.has(e.id) || e.id === endId || (kind === 'run' && runId !== undefined && e.runId === runId && e.state !== 'closed'));
+  return about.length ? { ends: about.slice(0, 10).map(endView) } : {};
+}
+
+/** A file a whale made for you, by ref. A kind that isn't a document may be source: it stays on the computer. */
+export function whaleFileView(docRef: (doc: DocKey) => string, sentinelId: string, f: RunMade): WhaleFileView | undefined {
+  const mime = documentMime(f.name);
+  return mime === 'application/octet-stream' ? undefined : { name: f.name, label: baseName(f.name).slice(0, 256), size: f.size, ref: docRef({ file: f.name, sentinelId }), mime };
+}
+
+/** The files a whale's message is about, as the Mac shows them under it: its own, or those of the run it reports. */
+function madeOf(state: DomainState, bot: Sentinel, mark: BotMark | undefined, refs: ViewContext['refs'] | undefined): Pick<TurnView, 'made'> {
+  const files = mark?.made ?? (mark?.kind === 'run' ? state.sentinel.runs.find((r) => r.id === mark.runId)?.made : undefined);
+  const docRef = refs?.docRef?.bind(refs);
+  const made = docRef ? (files ?? []).slice(0, MADE_KEPT).flatMap((f) => whaleFileView(docRef, bot.id, f) ?? []) : [];
+  return made.length ? { made } : {};
+}
+
 /** The friend it is shared with, or whose it is. */
 function friendOf(state: DomainState, sn: Sentinel): Pick<SentinelSummary, 'friend'> {
   const share = state.whales.shares.find((x) => x.sentinelId === sn.id);
   return share ? { friend: { name: clip(share.name, 100), home: share.home, where: clip(livesWords(share), 400) } } : {};
+}
+
+/** Where a whale can be talked to outside Beluga, in words: a line for each app. */
+function elsewhereOf(state: DomainState, sn: Sentinel): Pick<SentinelSummary, 'elsewhere'> {
+  const inSlack = whalesIn(state.slack).each[sn.id];
+  const lines = (sn.outside?.apps ?? []).filter((app) => app !== 'slack' || !inSlack).map((app) => (app === 'slack' ? 'In Slack, under its reports' : `On ${OUTSIDE_NAMES[app]}`));
+  const slack = !inSlack || inSlack.state === 'leaving' ? [] : [inSlack.state === 'on' ? `In Slack as @${inSlack.name}` : inSlack.state === 'approval' ? 'Slack: waits for your Slack admin' : inSlack.state === 'adding' ? 'Joining Slack' : 'Slack: needs a look on your computer'];
+  const { cover } = state.sentinel;
+  const talk = cover?.talk?.on && !cover.talk.why && (slack.length || lines.length) ? [`From ${cover.factory} while your computers are off`] : [];
+  const all = [...slack, ...lines, ...talk];
+  return all.length ? { elsewhere: all.map((l) => clip(l, 200)) } : {};
 }
 
 function sentinelSummary(state: DomainState, s: SentinelState, sn: Sentinel): SentinelSummary | undefined {
@@ -1520,6 +1616,9 @@ function sentinelSummary(state: DomainState, s: SentinelState, sn: Sentinel): Se
   const project = sn.projectId ? state.projects.find((p) => p.id === sn.projectId) : undefined;
   const last = lastRunOf(s, sn.id);
   const next = s.nextAt[sn.id];
+  const now = Date.now();
+  const silent = silentOf(s, sn, now);
+  const ends = shownEnds(s.pod?.ends, now, sn.id);
   return {
     id: clip(sn.id, 200),
     topic,
@@ -1531,13 +1630,15 @@ function sentinelSummary(state: DomainState, s: SentinelState, sn: Sentinel): Se
     sentence: clip(scheduleSentence(sn.trigger, (id) => sentinelById(s, id)?.name), 300),
     paused: sn.paused,
     ...(pausedWords(sn) ? { pausedWhy: clip(pausedWords(sn)!, 300) } : {}),
-    ...(sn.away ? { trouble: clip(awayWords(sn.away), 300) } : !sn.paused && s.troubles?.[sn.id] ? { trouble: clip(s.troubles[sn.id]!, 300) } : {}),
+    ...(sn.away ? { trouble: clip(awayWords(sn.away), 300) } : !sn.paused && s.troubles?.[sn.id] ? { trouble: clip(s.troubles[sn.id]!, 300) } : silent ? { trouble: clip(silentWords(silent, now), 300) } : {}),
+    ...(ends.length ? { ends: ends.slice(0, 10).map(endView) } : {}),
     ...(last ? { last: { state: last.state, headline: firstLine(last.headline, 300), at: Math.round(last.endedAt ?? last.startedAt) } } : {}),
-    ...(next !== undefined && !sn.paused ? { nextAt: Math.round(next) } : {}),
+    ...(next !== undefined && !sn.paused && !silent ? { nextAt: Math.round(next) } : {}),
     live: s.runs.some((r) => r.sentinelId === sn.id && isLive(r.state)),
     bot: botView(state, sn),
     ...numberOf(s, sn),
     ...friendOf(state, sn),
+    ...elsewhereOf(state, sn),
     // A teammate's you only follow has no conversation of yours.
     ...(sn.from?.edit === false ? {} : lastSaid(state, sn)),
   };
@@ -1571,7 +1672,7 @@ function lastSaid(state: DomainState, sn: Sentinel): Pick<SentinelSummary, 'chat
   const unread = state.unread[channel];
   return {
     ...(chat ? { chat } : {}),
-    ...(last && 'text' in last ? { said: { text: clip(plainLine(stripCode(last.text ?? '').text, 300), 300), at: Math.round(last.ts), you: last.type === 'chat' && !last.byAgent } } : {}),
+    ...(last && 'text' in last ? { said: { text: clip(plainLine(stripCode(withoutMarks(last.text ?? '')).text, 300), 300), at: Math.round(last.ts), you: last.type === 'chat' && !last.byAgent } } : {}),
     ...(unread ? { unread } : {}),
   };
 }
@@ -1676,7 +1777,7 @@ function lookOfTile(s: SentinelState, t: Tile, bot: MoodOf): Partial<DashboardTi
     return { ...who, pod: all.slice(0, 24).flatMap((x) => { const topic = sentinelTopic(x.id); return topic ? [{ bot: bot(x), topic, name: clip(x.name, 100), runs: went(x) }] : []; }), wrong: wrong.slice(0, 6) };
   }
   if (t.kind === 'next') {
-    const next = s.items.flatMap((x) => { const topic = sentinelTopic(x.id); const at = s.nextAt[x.id]; return at !== undefined && !x.paused && topic ? [{ bot: bot(x), topic, name: clip(x.name, 100), at: Math.round(at) }] : []; });
+    const next = s.items.flatMap((x) => { const topic = sentinelTopic(x.id); const at = s.nextAt[x.id]; return at !== undefined && !x.paused && topic && !silentOf(s, x, Date.now()) ? [{ bot: bot(x), topic, name: clip(x.name, 100), at: Math.round(at) }] : []; });
     return { ...who, next: next.sort((a, b) => a.at - b.at).slice(0, 6) };
   }
   return who;
@@ -1888,11 +1989,12 @@ function sentinelThoughts(prev: DomainState, state: DomainState): Array<{ title:
     const sn = sentinelOfBotChannel(state.sentinel.items, l.channel);
     if (!sn || (sn.notify !== 'phone' && sn.notify !== 'both')) return [];
     const topic = sentinelTopic(sn.id);
-    return [{ title: clip(botOf(sn).name, 200), body: clip(firstLine(l.text, 300), 300), ...(topic ? { topic } : {}), channel: l.channel, run: l.id }];
+    return [{ title: clip(botOf(sn).name, 200), body: clip(firstLine(withoutMarks(l.text), 300), 300), ...(topic ? { topic } : {}), channel: l.channel, run: l.id }];
   });
 }
 
-const lastLine = (m: MessageView | undefined): string | undefined => (m ? plainLine(m.text || (m.files?.length ? `${m.files.length} file${m.files.length === 1 ? '' : 's'}` : ''), 300) || undefined : undefined);
+/** A chat's last message in its row; one an agent wrote for its owner starts with the agent's name ("Claude: …"). */
+const lastLine = (m: MessageView | undefined): string | undefined => (m ? plainLine((m.wrote ? `${agentName(m.wrote.agent)}: ${m.text}` : m.text) || (m.files?.length ? `${m.files.length} file${m.files.length === 1 ? '' : 's'}` : ''), 300) || undefined : undefined);
 
 export function chatsView(state: DomainState): ChatsView {
   const net = state.network;
@@ -1947,7 +2049,8 @@ function messageView(state: DomainState, ctx: ViewContext, m: MessageView): Chat
     text,
     ts: m.ts,
     ...(m.edited ? { edited: m.edited } : {}),
-    ...(m.via ? { sentBy: m.via.name } : {}),
+    // A phone before 1.101 doesn't know `wrote`: `sentBy` says it there, under the message.
+    ...(m.wrote ? { wrote: m.wrote.agent, sentBy: clip(agentLabel(m.wrote.agent, m.mine ? myName(state) : m.name, false), 80) } : m.via ? { sentBy: m.via.name } : {}),
     ...(m.mine && !m.claude && !m.task && m.conversation.startsWith('dm:') && text === m.text && text.trim() ? { editable: true } : {}),
     ...(files.length ? { files: files.slice(0, 20) } : {}),
     ...(m.reactions?.length ? { reactions: reactionsView(state, m) } : {}),
@@ -2148,5 +2251,6 @@ export function viewOf(state: DomainState, ctx: ViewContext, topic: Topic): unkn
   if (topic.startsWith('sentinel:')) return sentinelPageView(state, topic.slice('sentinel:'.length), ctx);
   if (topic.startsWith('dashboard:')) return dashboardView(state, topic.slice('dashboard:'.length), ctx);
   if (topic === 'widgets') return widgetsView(state, ctx);
+  if (topic === 'inbox') return inboxView(state, ctx);
   return undefined;
 }

@@ -8,7 +8,7 @@ import { pickFolders } from '../lib/projects.js';
 import { useClock } from '../lib/window-active.js';
 import s from './add-project.module.css';
 
-export const CloneProject = ({ onDone }: { onDone: () => void }) => {
+export const CloneProject = ({ onDone, gitHere }: { onDone: () => void; /** Git came or went (GitMissing.tsx): an error from before is old news. */ gitHere: boolean | undefined }) => {
   const api = useApi();
   const actions = useActions();
   const [repositories, setRepositories] = useState<Awaited<ReturnType<typeof api.projects.github>>>();
@@ -34,6 +34,7 @@ export const CloneProject = ({ onDone }: { onDone: () => void }) => {
   const listNote = !repositories ? (listError ? null : 'Loading GitHub repositories…') : shownRepositories?.length === 0 ? (refreshing ? 'Looking for more on GitHub…' : 'No repositories found.') : null;
 
   const tick = useClock(busy, 500);
+  useEffect(() => setError(''), [gitHere]);
 
   useEffect(() => {
     if (!busy) return;

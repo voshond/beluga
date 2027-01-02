@@ -20,7 +20,9 @@ import { type DockerSeen, dockerFor } from '../shared/docker-seen.js';
 import { agentTermId, githubId, runId, setupId, shellId } from '../shared/terminal-keys.js';
 import { formatBytes } from '../workspaces/disk.js';
 import { worktreeOrigin } from '../workspaces/origin.js';
-import { pullOfBranch } from '../workspaces/github.js';
+import type { PrTouch } from '../agent/pr-commands.js';
+import { repoOfTouch, withLink } from './chat-prs.js';
+import { repoSlug } from '../workspaces/github.js';
 import os from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -31,7 +33,8 @@ import { SESSION_RUNTIME_DEFAULT, carrySession, resumeFor } from '../agent/sessi
 import { sessionBefore } from '../agent/runtime/claude/session-rewind.js';
 import { promptRef, restoreSnapshot, snapshot, snapshotAt } from '../workspaces/snapshots.js';
 import type { AgentPlace, MergedHere, MergedPr, OpenPr } from '../agent/types.js';
-import type { AgentRef } from '../protocol.js';
+import { type AgentRef, CLAUDE_AGENT } from '../protocol.js';
+import { chosenAgent } from './settings.js';
 import type { AgentPick, BuildWithPick, Effort } from '../shared/settings-schema.js';
 import { resetDraftMode } from './draft-mode.js';
 import { placeAgent } from '../shared/agent-picker.js';
@@ -39,15 +42,15 @@ import { agentName } from '../shared/agent-label.js';
 import { MOVED_TRANSCRIPT, carriedPrompt, movedPrompt, transcriptOf } from './agent-switch.js';
 import { type ArrangeTarget, CHATS_PROJECT, type WorkspaceManager, projectId, real } from '../workspaces/manager.js';
 import { defaultProjectsHome, scratchHome } from '../workspaces/new-project.js';
-import { runGh } from '../workspaces/pr.js';
+import { forkPushOf, runGh } from '../workspaces/pr.js';
 import { moveToTrash as moveFolderToTrash } from '../workspaces/trash.js';
 import { type ScratchSweepInput, insideFolder, makeScratchProject, scratchName, scratchSweep } from '../workspaces/scratch-projects.js';
 import type { ThreadRecord } from '../shared/threads.js';
-import { familyHolds, familyIds, handmadeIn, ownerIdOf, projectFamily, restoreIds } from './threads/family.js';
+import { familyHolds, familyIds, handmadeIn, ownerIdOf, projectFamily, restoreIds, scratchGoing } from './threads/family.js';
 import { type FamilyTally, familyWord, lossWords } from '../shared/threads.js';
 import { within } from '../workspaces/bounded-run.js';
 import { type EnvChange, envNotCopiedWords, scanEnvFiles } from '../workspaces/env.js';
-import { type BranchList, type DeleteLoss, type DeletePlan, type Project, type PullHead, type RenameResult, type Workspace, inMainFolder } from '../workspaces/types.js';
+import { type BranchList, type ChatPrLink, type DeleteLoss, type DeletePlan, type Project, type PullHead, type RenameResult, type Workspace, inMainFolder } from '../workspaces/types.js';
 import { type MergeResult, git, gitEnv, onRemote, tryGit } from '../workspaces/git.js';
 import type { KeptMergeResult } from '../workspaces/merge-keep.js';
 import { HAND_MERGE_GRACE_MS, handMergeDue } from './hand-merge.js';
@@ -84,6 +87,9 @@ import { nothingAhead, pendingWorktree, withAhead } from './optimistic.js';
 /** Names a new worktree from what it's for, following your rule for names when there is one (BLG-1230). */
 /** `project`: its id, for its subscription. */
 export type NameTask = (prompt: string, rule?: string, project?: string) => Promise<string>;
+
+/** The settings that say which agent work runs on when it picked none. */
+type AgentPrefs = Parameters<typeof chosenAgent>[0] & { readonly model?: string };
 
 export interface AddResult {
   readonly project?: { readonly id: string; readonly name: string };
@@ -208,6 +214,8 @@ export interface ContinueOptions {
   readonly project?: string;
   /** Its agent asked for it, not you: the screen stays where it is. */
   readonly quiet?: boolean;
+  /** Told why it couldn't be made, for the agent that asked (the chat says it too). */
+  readonly failed?: (why: string) => void;
 }
 
 /** The same message, ignoring spacing differences (the sheet trims and may rewrap it). */
@@ -235,9 +243,11 @@ import { FILE_MANAGER, THIS_COMPUTER } from '../shared/assistant.js';
 import { fallbackFor } from '../shared/runtime-fallbacks.js';
 import { SCRATCH_DIR, type ScratchFile, type ScratchTotal, ensureScratch, scratchTotalSoon } from '../workspaces/scratch.js';
 import { scratchListing } from '../workspaces/scratch-listing.js';
+import { type TempFile, tempOutputs } from './claude-code/temp-outputs.js';
 import { isUnder } from '../shared/path-inside.js';
 import { goesOnLine, listedLine, makingLine, workingLine } from '../shared/joined-turns.js';
 import { listedProjectOf } from '../workspaces/listed-in.js';
+import { chatWorkFolder } from './plain-chat-files.js';
 import { randomUUID } from 'node:crypto';
 import { type HeldAsk, HeldAsks } from './held-asks.js';
 import type { BeforeStep, Preparing } from './before-run.js';
@@ -436,7 +446,7 @@ export class WorkspaceController {
     return () => void this.worktreeListeners.delete(listener);
   }
 
-  /** Hear about a workspace about to be archived or deleted, while its folder is still there (the board keeps proof files from it). */
+  /** Hear about a workspace about to be archived or deleted, while its folder is still there (the board keeps tasks' files from it). */
   onWorktreeGoing(listener: (ws: Workspace) => void): () => void {
     this.goingListeners.add(listener);
     return () => void this.goingListeners.delete(listener);
@@ -605,6 +615,19 @@ export class WorkspaceController {
     if (this.deps.manager.noteMadeWorktrees(channel.slice(WS_PREFIX.length), dirs)) this.publish();
   }
 
+  /** A chat's agent worked on existing pull requests (agent/pr-commands.ts): the chat shows them (chat-prs.ts). A worktree shows its own. */
+  notePrWork(channel: string, touches: readonly PrTouch[]): void {
+    const ws = channel.startsWith(WS_PREFIX) && touches.length ? this.deps.manager.find(channel.slice(WS_PREFIX.length)) : undefined;
+    if (ws?.kind !== 'chat') return;
+    const links = touches.reduce<readonly ChatPrLink[]>((all, t) => {
+      const repo = repoOfTouch(t);
+      return repo ? withLink(all, { repo: repoSlug(repo), ...(t.number !== undefined ? { number: t.number } : { run: t.run! }), at: Date.now() }) : all;
+    }, ws.chatPrs ?? []);
+    if (links === ws.chatPrs || !links.length) return;
+    this.deps.manager.setChatPrLinks(ws.id, links);
+    this.publish();
+  }
+
   /** A step of an agent in a task's conversation: a main-folder task keeps which files its agent wrote (manager.noteMainStep), and its docker commands say what is its. */
   noteStep(channel: string, step: Parameters<WorkspaceManager['noteMainStep']>[1] & Parameters<WorkspaceManager['noteDockerStep']>[1], cwd?: string): void {
     if (!channel.startsWith(WS_PREFIX) || !step.tool) return;
@@ -664,7 +687,10 @@ export class WorkspaceController {
           // People you invited into a workspace can browse its folder; nobody else can.
           const allowed = Object.keys(members[w.id] ?? {});
           if (w.archived) this.deps.shares.remove(name);
-          else this.deps.shares.upsert({ name, root: w.path, writable: false, private: true, allowed });
+          else {
+            const scratch = w.kind === 'chat' ? chatWorkFolder(projects, w) : undefined;
+            this.deps.shares.upsert({ name, root: w.path, writable: false, private: true, allowed, ...(scratch ? { scratch } : {}) });
+          }
         }
       }
       this.publish();
@@ -1459,8 +1485,8 @@ export class WorkspaceController {
     const state = this.deps.store.getState();
     const pr = state.prs[ws.id];
     if (ws.kind !== 'worktree' || ws.askOnly || !ws.branch || pr?.state !== 'OPEN') return {};
-    const fork = pullOfBranch(ws.path, ws.branch) !== undefined;
-    return { openPr: { number: pr.number, url: pr.url, branch: ws.branch, push: state.prefs.pushToPr !== false, ...(fork ? { fork: true } : {}) } };
+    const fork = forkPushOf(ws.path, ws.branch, pr);
+    return { openPr: { number: pr.number, url: pr.url, branch: ws.branch, push: state.prefs.pushToPr !== false, ...(fork ? { fork } : {}) } };
   }
 
   /**
@@ -1678,6 +1704,27 @@ export class WorkspaceController {
     if (!this.deps.defaultAgent) return undefined;
     const project = this.deps.manager.list.find((p) => p.workspaces.some((w) => w.id === wsId));
     return this.deps.defaultAgent(project?.name);
+  }
+
+  /**
+   * Your default agent (or a project's) changed: it is for new chats, so each conversation that already
+   * started and picked none stays with the agent it had, and with that agent's model.
+   */
+  keepStartedAgents(before: AgentPrefs, after: AgentPrefs): void {
+    let kept = false;
+    for (const p of this.deps.manager.list) {
+      const had = chosenAgent(before, p.name);
+      if (had.runtime === chosenAgent(after, p.name).runtime) continue;
+      const theirs = had.model ?? (had.runtime === CLAUDE_AGENT.runtime ? before.model : undefined);
+      for (const ws of p.workspaces) {
+        if (ws.agent || (!ws.sessionId && !ws.forkFromSession)) continue;
+        const model = ws.model ?? theirs;
+        const { model: _own, ...agent } = had;
+        this.deps.manager.keepAgent(ws.id, { ...agent, ...(model ? { model } : {}) });
+        kept = true;
+      }
+    }
+    if (kept) this.show();
   }
 
   /** The agent a workspace conversation of yours runs when it picked none: its project's, else your default. */
@@ -1992,9 +2039,9 @@ export class WorkspaceController {
    */
   /** `quiet`: made from elsewhere (Slack), so the Mac's window and its new-chat page stay as they are. `title`: its quick name (else from the message). → the chat. */
   /** `tasks`: Advanced Planning, its conversation is a draft plan's home before the message goes (where none can be made, it plans first). */
-  async startChat(projectId: string, firstMessage: string, inDir?: string, opts: { terminal?: boolean; plan?: boolean; tasks?: boolean; agent?: AgentRef; builder?: BuildWithPick; starters?: readonly string[]; quiet?: boolean; title?: string } & OwnPick = {}): Promise<Workspace | undefined> {
+  async startChat(projectId: string, firstMessage: string, inDir?: string, opts: { terminal?: boolean; plan?: boolean; tasks?: boolean; agent?: AgentRef; builder?: BuildWithPick; starters?: readonly string[]; quiet?: boolean; stay?: boolean; title?: string } & OwnPick = {}): Promise<Workspace | undefined> {
     const titleFrom = opts.title ?? firstMessage;
-    const ws = await this.newChat(projectId, chatTitleFrom(titleFrom), inDir, { titleFrom, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.quiet ? { quiet: true } : {}) });
+    const ws = await this.newChat(projectId, chatTitleFrom(titleFrom), inDir, { titleFrom, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.quiet || opts.stay ? { quiet: true } : {}) });
     // Its page's mode was this chat's alone: the next new one starts as Settings says.
     if (!opts.quiet) resetDraftMode(this.deps.store);
     if (!ws) return undefined;
@@ -2156,7 +2203,7 @@ export class WorkspaceController {
     // The task is often word-for-word what you asked last, already in the conversation: start
     // Claude with it without showing it a second time.
     const repeat = Boolean(task) && asked?.type === 'chat' && sameText(asked.text, task!);
-    if (chat) return this.attachTo(source, project, name, proper, { task, repeat, about, base: opts.base, after: opts.after, agent: opts.agent, quiet: opts.quiet });
+    if (chat) return this.attachTo(source, project, name, proper, { task, repeat, about, base: opts.base, after: opts.after, agent: opts.agent, quiet: opts.quiet, failed: opts.failed });
     this.deps.store.dispatch({ type: 'system', channel: from, text: "Moving to a new worktree…" });
     this.saver.flush(); // the copy gets everything said so far
     const fromName = this.nameIn(id);
@@ -2198,7 +2245,7 @@ export class WorkspaceController {
     project: { id: string; name: string; base: string },
     name: string,
     proper: Promise<string | undefined> | undefined,
-    opts: { task?: string | undefined; repeat: boolean; about: string; base?: string | undefined; after?: Promise<void> | undefined; agent?: AgentRef | undefined; quiet?: boolean | undefined },
+    opts: { task?: string | undefined; repeat: boolean; about: string; base?: string | undefined; after?: Promise<void> | undefined; agent?: AgentRef | undefined; quiet?: boolean | undefined; failed?: ((why: string) => void) | undefined },
   ): Promise<Workspace | undefined> {
     const channel = `${WS_PREFIX}${source.id}`;
     this.deps.store.dispatch({ type: 'system', channel, text: makingLine(project.name) });
@@ -2207,7 +2254,12 @@ export class WorkspaceController {
     const land = this.landsByDefault(project.id);
     const mark = actingSentinel();
     const listedBefore = listedProjectOf(this.deps.manager.list, source);
-    const made = await this.act("Couldn't create the worktree", () => this.deps.manager.attachWorktree(source.id, name, { base: opts.base ?? project.base, project: project.id, ...(land ? { landOnBase: true } : {}), ...withMark(mark) }), undefined, { failed: (why) => this.deps.store.dispatch({ type: 'system', channel, text: `Couldn’t make this chat a worktree: ${why}` }) });
+    const made = await this.act("Couldn't create the worktree", () => this.deps.manager.attachWorktree(source.id, name, { base: opts.base ?? project.base, project: project.id, ...(land ? { landOnBase: true } : {}), ...withMark(mark) }), undefined, {
+      failed: (why) => {
+        this.deps.store.dispatch({ type: 'system', channel, text: `Couldn’t make this chat a worktree: ${why}` });
+        opts.failed?.(why);
+      },
+    });
     if (!made) return undefined;
     // Started with another agent (BLG-506): it goes on from the next turn.
     if (opts.agent) this.deps.manager.setAgent(source.id, opts.agent);
@@ -2929,6 +2981,8 @@ export class WorkspaceController {
       this.deps.toast(`Work that goes with “${ws!.name}” was not named: ${untold.map(lossText).join(', ')}. Beluga deleted nothing. Archive the chat, or use Delete… in the app, which names this work first.`, 'warn');
       return false;
     }
+    // Read while the chat is still listed: nothing says whose they were once it went.
+    const scratch = can ? scratchGoing(this.deps.manager.list, [id]) : [];
     const gone = await this.removeOne(id, quiet);
     if (!gone) return false;
     let went: FamilyCount = { count: 0, worktrees: 0 };
@@ -2957,9 +3011,41 @@ export class WorkspaceController {
     // What was in there of a thread's is gone now too.
     if (ws?.kind === 'chat' && !ws.projectRoot) await this.deps.manager.clearChatFolder(ws.path);
     const kept = stayed.length ? `Kept ${stayed.join(', ')}: ${stayed.length === 1 ? 'it has work that was not named, or it could not go' : 'they have work that was not named, or they could not go'}.` : undefined;
-    if (!quiet) this.deps.toast(['Deleted.', familyText('deleted', went), ...gone.also, kept].filter(Boolean).join(' '), 'success');
-    else if (kept) this.deps.toast(kept, 'info');
+    const trashed = await this.trashScratch(scratch);
+    if (!quiet) this.deps.toast(['Deleted.', familyText('deleted', went), ...gone.also, trashed, kept].filter(Boolean).join(' '), 'success');
+    else if (kept || trashed) this.deps.toast([trashed, kept].filter(Boolean).join(' '), 'info');
     return true;
+  }
+
+  /**
+   * The scratch projects of a chat that just went: to the Trash, each looked at again now. One that
+   * got a worktree or a chat meanwhile, was talked in itself, is at work, has a remote or is not in
+   * Beluga's scratch folder stays. → what to say.
+   */
+  private async trashScratch(projects: readonly Project[]): Promise<string | undefined> {
+    if (!projects.length) return undefined;
+    await this.refresh();
+    const home = real(scratchHome());
+    const went: string[] = [];
+    const stayed: string[] = [];
+    for (const { id, root, name } of projects) {
+      const now = this.deps.manager.list.find((p) => p.id === id);
+      if (!now?.scratch) continue;
+      const busy = busyChannels(this.deps.store.getState().log);
+      const used = now.workspaces.some((w) => w.kind !== 'main' || busy.has(`${WS_PREFIX}${w.id}`) || this.answersIn(w.id).length > 0);
+      // No answer from git is no "no remote".
+      const remote = await tryGit(root, ['remote']);
+      if (used || remote === undefined || remote.trim() || !insideFolder(home, real(root)) || !(await this.removeProject(id, true, true))) {
+        // The Trash refused the folder after the project left the list: it is still a project.
+        if (existsSync(root) && !this.deps.manager.list.some((p) => p.id === id)) (this.deps.manager.addProject(root), await this.refresh());
+        stayed.push(name);
+        continue;
+      }
+      this.deps.manager.setScratch(root, undefined);
+      went.push(name);
+    }
+    const many = (names: readonly string[]): string => `scratch project${names.length === 1 ? '' : 's'} ${names.join(', ')}`;
+    return [went.length ? `Its ${many(went)} ${went.length === 1 ? 'is' : 'are'} in the Trash.` : '', stayed.length ? `Kept its ${many(stayed)}: still in use, it has a remote, or it could not go to the Trash.` : ''].filter(Boolean).join(' ') || undefined;
   }
 
   /** One workspace deleted, with what is in its own folder; its threads are the caller's. Undefined: it could not go (and a toast says why). */
@@ -3332,19 +3418,19 @@ export class WorkspaceController {
   /**
    * Delete Project: it leaves Beluga (its worktrees archived first, losslessly); with `trash`, its
    * folder goes to the Trash too. A chat of it with threads is archived with them, wherever they
-   * work (threads/family.ts). False: it couldn't (and says why).
+   * work (threads/family.ts). `quiet`: no toast of its own when it went. False: it couldn't (and says why).
    */
-  async removeProject(projectId: string, trash = false): Promise<boolean> {
+  async removeProject(projectId: string, trash = false, quiet = false): Promise<boolean> {
     // Its chats from Slack are asked about in themselves, unless the dialog did (the command line, an external agent).
     const chats = this.deps.manager.list.find((p) => p.id === projectId)?.workspaces.filter((w) => w.kind !== 'main' && !w.archived) ?? [];
     const asked = chats.flatMap((w) => this.endSummaries?.ask(w.id, 'archive') ?? []);
     if (asked.length) await Promise.all(asked);
     const project = this.deps.manager.list.find((p) => p.id === projectId);
-    if (!project?.root) return this.removeProjectNow(project, projectId, trash);
+    if (!project?.root) return this.removeProjectNow(project, projectId, trash, quiet);
     const key = real(project.root);
     const running = this.removing.get(key);
     if (running) return running;
-    const job = this.removeProjectNow(project, projectId, trash);
+    const job = this.removeProjectNow(project, projectId, trash, quiet);
     this.removing.set(key, job);
     try {
       return await job;
@@ -3353,7 +3439,7 @@ export class WorkspaceController {
     }
   }
 
-  private async removeProjectNow(project: Project | undefined, projectId: string, trash: boolean): Promise<boolean> {
+  private async removeProjectNow(project: Project | undefined, projectId: string, trash: boolean, quiet: boolean): Promise<boolean> {
     const family = projectFamily(this.deps.manager.list.flatMap((p) => p.workspaces), projectId);
     const tops = new Set(family.tops);
     // Stop what runs in its folders (shells, dev servers) and close their tabs first (an archive does its own).
@@ -3404,7 +3490,7 @@ export class WorkspaceController {
     const kept =
       (worktrees ? ` ${worktrees} worktree${worktrees === 1 ? '' : 's'} archived (nothing lost).` : '') +
       (away === 1 ? ' 1 thread in another project was archived with its chat.' : away ? ` ${away} threads in other projects were archived with their chats.` : '');
-    this.deps.toast(`Removed ${project?.name ?? 'the project'} from Beluga.${res.trashed ? ' Its folder is in the Trash.' : ''}${kept}`, 'success');
+    if (!quiet) this.deps.toast(`Removed ${project?.name ?? 'the project'} from Beluga.${res.trashed ? ' Its folder is in the Trash.' : ''}${kept}`, 'success');
     return true;
   }
 
@@ -3449,13 +3535,17 @@ export class WorkspaceController {
     const project = this.deps.manager.list.find((p) => p.id === ws.projectId);
     const mainFolder = project?.root ?? ws.projectRoot;
     const side = gitEnv(mainFolder);
+    // What a clean merge replaces without a word (B2-74), its agent replaces too: unnamed, it asks you about each one.
+    const taken = await this.deps.manager.takenInMain(ws, branch).catch((): string[] => []);
+    const mine = dirty?.filter((f) => !taken.includes(f));
     this.open(id);
     this.deps.askClaude(
       mergeIntoMainPrompt({
         branch,
         mainFolder,
         conflicts,
-        ...(dirty?.length ? { dirty } : {}),
+        ...(taken.length ? { taken } : {}),
+        ...(mine?.length ? { dirty: mine } : {}),
         ...(this.plasticOf(ws.projectId) ? { plastic: true } : {}),
         ...(side.GIT_DIR && side.GIT_WORK_TREE ? { sideGit: { gitDir: side.GIT_DIR, workTree: side.GIT_WORK_TREE } } : {}),
       }),
@@ -3567,15 +3657,16 @@ export class WorkspaceController {
   }
 
   /** A workspace's scratch folder and what's in it, newest first (nothing when it's gone). */
-  async scratch(id: string): Promise<{ root: string; dir: string; files: readonly ScratchFile[]; total?: ScratchTotal } | undefined> {
+  /** `temp`: what its agent saved in the system's temp folder instead (full paths; claude-code/temp-outputs.ts). */
+  async scratch(id: string): Promise<{ root: string; dir: string; files: readonly ScratchFile[]; total?: ScratchTotal; temp?: readonly TempFile[] } | undefined> {
     const ws = this.deps.manager.find(id);
     if (!ws || !existsSync(ws.path)) return undefined;
     // Made when you look (kept out of git), so there's a folder to drop things in and show in Finder.
     // (Never in a sub-agent's own worktree: that's Claude Code's, looked at, not written to.)
     if (!ws.askOnly && worktreeOrigin(ws) !== 'agent') await ensureScratch(ws.path);
     // A folder too big to count in a moment is listed now, its total coming with a later look.
-    const [files, total] = await Promise.all([scratchListing(ws.path), scratchTotalSoon(ws.path)]);
-    return { root: ws.path, dir: path.join(ws.path, SCRATCH_DIR), files, ...(total ? { total } : {}) };
+    const [files, total, temp] = await Promise.all([scratchListing(ws.path), scratchTotalSoon(ws.path), tempOutputs(ws.path, ws.sessionId, this.deps.claudeHome)]);
+    return { root: ws.path, dir: path.join(ws.path, SCRATCH_DIR), files, ...(total ? { total } : {}), ...(temp.length ? { temp } : {}) };
   }
 
   openInFinder(id: string): void {
@@ -3614,9 +3705,10 @@ export class WorkspaceController {
    * A scratch project for work that fits no project, set up with no questions: a git folder in
    * Beluga's scratch folder named from `words` (the task, or a model's name for it), on main, with a
    * .gitignore for what it builds, a README saying what it's for (`purpose`), one commit. Added and
-   * marked scratch: keep it later (keepProject), or it is archived when unused.
+   * marked scratch: keep it later (keepProject), or it goes when its `chat` is deleted, or when unused.
+   * `failed`: told why it couldn't be made (the toast says it too).
    */
-  async newScratchProject(purpose: string, words: string = purpose): Promise<Project | undefined> {
+  async newScratchProject(purpose: string, words: string = purpose, chat?: string, failed?: (why: string) => void): Promise<Project | undefined> {
     const parent = scratchHome();
     mkdirSync(parent, { recursive: true });
     // Two chats may pick the same free name at once: the one that finds it taken takes the next.
@@ -3630,14 +3722,14 @@ export class WorkspaceController {
         }
       }
     };
-    const dir = await this.act("Couldn't make the project", made);
+    const dir = await this.act("Couldn't make the project", made, undefined, failed ? { failed } : {});
     if (!dir) return undefined;
     const project = await this.act("Couldn't add the project", async () => {
       this.deps.manager.addProject(dir);
       return this.deps.manager.loadAdded(dir);
-    });
+    }, undefined, failed ? { failed } : {});
     if (!project) return undefined;
-    this.deps.manager.setScratch(real(dir), { purpose: purpose.slice(0, 500), at: Date.now() });
+    this.deps.manager.setScratch(real(dir), { purpose: purpose.slice(0, 500), at: Date.now(), ...(chat ? { chat } : {}) });
     this.publish();
     void this.refresh().catch(() => undefined);
     return this.deps.manager.list.find((p) => p.id === project.id);
@@ -3711,7 +3803,7 @@ export class WorkspaceController {
       const entry = this.deps.manager.scratchProjects.find((e) => e.root === root);
       if (!entry) continue;
       if (act === 'archive') {
-        this.deps.manager.setScratch(root, { ...(entry.purpose ? { purpose: entry.purpose } : {}), at: entry.at, archivedAt: now });
+        this.deps.manager.setScratch(root, { ...(entry.purpose ? { purpose: entry.purpose } : {}), ...(entry.chat ? { chat: entry.chat } : {}), at: entry.at, archivedAt: now });
         if (project) this.deps.manager.hideProject(project.id);
       } else if (act === 'delete') {
         // Archived first, so it's hidden: its folder goes to the Trash (never deleted outright).

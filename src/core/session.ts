@@ -76,6 +76,8 @@ import { type Intent, IntentBus } from './intents.js';
 import { AttentionRegistry } from './attention.js';
 import { currentAsker, currentClient } from './client-context.js';
 import { ATTACHMENT_SHARE } from './attachments.js';
+import { forOlderBelugas } from './older-links.js';
+import { openLinkedImage } from './linked-images.js';
 import { Notifier } from './notify.js';
 import { Workbench } from './workbench.js';
 import { RemoteWork } from './remote-work.js';
@@ -88,6 +90,8 @@ import { type SharedDiff, guestMayDo } from './shared-diff.js';
 import { chatFilesRefusal } from './plain-chat-files.js';
 import { coalesce } from './coalesce.js';
 import { PowerSaver, paced } from './power-saver.js';
+import { SlowLink } from './low-bandwidth/detector.js';
+import { ghGate } from './low-bandwidth/gh-gate.js';
 import type { EnvVars } from './env-vars.js';
 import { gatewayOf } from './gateway/registry.js';
 import { receiveFriendOffer } from './friend-offers.js';
@@ -275,6 +279,7 @@ export class Session {
   private usageFetched = false;
   private readonly usageCheck = coalesce(() => this.readUsage(), () => (this.store.getState().powerSaving ? USAGE_SAVING_GAP_MS : USAGE_MIN_GAP_MS));
   private powerSaver?: PowerSaver;
+  private slowLink?: SlowLink;
   /** The room welcomed you at least once (a later outage is "lost", not "can’t reach yet"). */
   private everConnected = false;
   /** The room chat's last connection line, when nothing was said after it: a quick next drop or return says itself there (see wire). */
@@ -489,6 +494,8 @@ export class Session {
     this.restoreShares();
     this.sync.start();
     this.powerSaver ??= new PowerSaver({ store: this.store });
+    this.slowLink ??= new SlowLink({ store: this.store });
+    ghGate.configure({ single: () => this.store.getState().lowBandwidth, noAnswer: () => this.connectionFailed('gh') });
     // Tests and builds your agents start take turns on this computer (workspaces/heavy-work.ts).
     configureHeavyWork(this.store.getState().prefs.heavyWork);
     this.usageTimer = setInterval(() => void this.refreshUsage(), USAGE_REFRESH_MS);
@@ -521,6 +528,8 @@ export class Session {
     this.usageCheck.stop();
     this.subscriptions.stop();
     this.powerSaver?.stop();
+    this.slowLink?.stop();
+    ghGate.configure(undefined);
     clearInterval(this.workspaceTimer);
     this.workspaces?.stop();
     this.workbench?.stop();
@@ -1556,7 +1565,8 @@ export class Session {
     return this.handle({ id: `mesh:${from}:${frameId}`, from, ts: now, sentAt: now, body }).catch((err: unknown) => this.system(`Error handling ${body.kind}: ${errorText(err)}`, 'error'));
   }
 
-  send(body: BodyInput, opts: { to?: string; keep?: boolean } = {}): boolean {
+  send(said: BodyInput, opts: { to?: string; keep?: boolean } = {}): boolean {
+    const body = opts.to === this.selfId ? said : forOlderBelugas(said);
     if (opts.to !== undefined && opts.to !== this.selfId) {
       const routed = this.meshRoute?.(opts.to, body);
       if (routed !== undefined) return routed;
@@ -1775,6 +1785,7 @@ export class Session {
       case 'fs_list':
       case 'fs_read':
       case 'fs_fetch':
+        openLinkedImage(this, from, body);
         if (!this.opts.shares.canAccess(body.share, from, this.selfId)) {
           const reply = body.kind === 'fs_list' ? 'fs_list_result' : body.kind === 'fs_read' ? 'fs_read_result' : 'fs_chunk';
           this.send({ kind: reply, reqId: body.reqId, ok: false, error: 'That folder is not shared with you' }, { to: from });
@@ -1890,10 +1901,16 @@ export class Session {
     }
   }
 
+  /** Beluga's own work met a failed connection (a chat's channel, or gh): it may be a slow link. */
+  connectionFailed(source: string): void {
+    void this.slowLink?.failed(source);
+  }
+
   /** Update a display preference and remember it. */
   /** Change preferences; a null (or undefined) one goes back to its default. */
   setPrefs(prefs: { readonly [K in keyof Prefs]?: Prefs[K] | null }): void {
     // Unset travels as null, so every screen clears it too (JSON drops undefined).
+    const before = this.store.getState().prefs;
     const forScreens = Object.fromEntries(Object.entries(prefs).map(([k, v]) => [k, v === undefined ? null : v]));
     this.store.dispatch({ type: 'prefs', prefs: forScreens });
     this.opts.saveSettings?.(Object.fromEntries(Object.entries(prefs).map(([k, v]) => [k, v === null ? undefined : v])) as Partial<Settings>);
@@ -1904,6 +1921,7 @@ export class Session {
     // Your default agent rides on your peer card: friends see the change at once, no reconnect.
     if ('defaultAgent' in prefs || 'projectAgents' in prefs) {
       const chosen = this.store.getState().prefs;
+      this.workspaces?.keepStartedAgents(before, chosen);
       this.updateProfile({ defaultAgent: chosenAgent(chosen), agents: publishedAgents(chosen) });
     }
   }

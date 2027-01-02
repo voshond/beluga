@@ -65,14 +65,14 @@ export const BOARD_HANDLERS = {
     const work = needBoard(s);
     return work.board.relate(ref, relation, other, on, work.me());
   },
-  'board.addProof': (s, ref, proof) => {
+  'board.addProof': (s, ref, { kind, title, path }) => {
     const work = needBoard(s);
-    if (proof.path && isSecretHere(proof.path)) throw new Error('That file holds secrets: it can’t be attached');
-    return work.board.addProof(ref, proof, work.me());
+    if (isSecretHere(path)) throw new Error('That file holds secrets: it can’t be attached');
+    return work.board.addFile(ref, { kind, title, path }, work.me());
   },
-  'board.removeProof': (s, ref, proofId) => {
+  'board.removeProof': (s, ref, fileId) => {
     const work = needBoard(s);
-    return work.board.removeProof(ref, proofId, work.me());
+    return work.board.removeFile(ref, fileId, work.me());
   },
   'board.remove': (s, ref) => needBoard(s).board.remove(ref),
   'board.setAgent': (s, ref, agent) => needBoard(s).setAgent(ref, agent ?? null),
@@ -117,6 +117,7 @@ export const BOARD_HANDLERS = {
   // While a sync runs, one more follows it (a press is never lost); the sheet shows it.
   'board.syncNow': async (s, projectId) => syncOf(s).syncNow(projectId),
   'board.syncAuto': (s, projectId, on) => syncOf(s).setAuto(projectId, on),
+  'board.syncPeople': (s, projectId) => answer(() => syncOf(s).people(projectId)),
 } satisfies BoardHandlers;
 
 /** `{ ok: true, … }`, or `{ ok: false, error }` when a key or team won't do (the sheet says why, by the field). */
